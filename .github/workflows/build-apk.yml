@@ -25,7 +25,7 @@ jobs:
           gradle-version: wrapper
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --stacktrace
 
       - name: Upload app-debug APK artifact
         uses: actions/upload-artifact@v4
