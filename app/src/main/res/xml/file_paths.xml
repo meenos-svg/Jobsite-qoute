@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_captures"
+        path="camera_captures/" />
+    <cache-path
+        name="shared_proposals"
+        path="shared_proposals/" />
+    <files-path
+        name="company_branding"
+        path="company_branding/" />
+    <files-path
+        name="project_gallery_photos"
+        path="project_gallery_photos/" />
+</paths>

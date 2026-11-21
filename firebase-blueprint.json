@@ -1,0 +1,1122 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Signed-in contractor account linking a Firebase Auth UID to a Company Workspace and role.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email address."
+        },
+        "companyId": {
+          "type": "string",
+          "description": "Linked Company Workspace ID, or null if not yet linked."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["none", "admin", "member"],
+          "description": "Role within the linked company workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "companyId",
+        "role",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyWorkspace": {
+      "title": "CompanyWorkspace",
+      "description": "Company workspace containing shared contractor branding, quoting rates, and active 6-character invite code.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Unique company identifier."
+        },
+        "name": {
+          "type": "string",
+          "description": "Company display name."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Active 6-character uppercase alphanumeric invite code."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the founding admin."
+        },
+        "contractorPhone": {
+          "type": "string",
+          "description": "Company phone number for proposals."
+        },
+        "contractorEmail": {
+          "type": "string",
+          "description": "Company contact email for proposals."
+        },
+        "contractorAddress": {
+          "type": "string",
+          "description": "Company street address for proposals and PDFs."
+        },
+        "contractorCity": {
+          "type": "string",
+          "description": "Company city for proposals and local defaults."
+        },
+        "contractorState": {
+          "type": "string",
+          "description": "Company state/province for proposals and local defaults."
+        },
+        "contractorZip": {
+          "type": "string",
+          "description": "Company ZIP/postal code used to localize estimate pricing and Hub weather."
+        },
+        "contractorWebsite": {
+          "type": "string",
+          "description": "Optional business website URL shown on client proposals."
+        },
+        "contractorLogoDataUrl": {
+          "type": "string",
+          "description": "Optional compressed company logo data URL (max 600px width) synced across company devices."
+        },
+        "contractorLicenses": {
+          "type": "array",
+          "description": "Up to 10 contractor license identifiers."
+        },
+        "hourlyLaborRate": {
+          "type": "number",
+          "description": "Shared company hourly labor rate in USD."
+        },
+        "emergencyRateMultiplier": {
+          "type": "number",
+          "description": "Shared multiplier for rush/after-hours labor (>= 1.0)."
+        },
+        "materialMarkupPct": {
+          "type": "number",
+          "description": "Shared company material markup percentage."
+        },
+        "laborMarkupPct": {
+          "type": "number",
+          "description": "Shared company labor markup percentage."
+        },
+        "taxRatePct": {
+          "type": "number",
+          "description": "Shared company sales tax percentage."
+        },
+        "taxMaterialsOnly": {
+          "type": "boolean",
+          "description": "Whether tax applies to materials only."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on company creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on each company update."
+        }
+      },
+      "required": [
+        "companyId",
+        "name",
+        "inviteCode",
+        "ownerUid",
+        "contractorPhone",
+        "contractorEmail",
+        "contractorLicenses",
+        "hourlyLaborRate",
+        "emergencyRateMultiplier",
+        "materialMarkupPct",
+        "laborMarkupPct",
+        "taxRatePct",
+        "taxMaterialsOnly",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyInvite": {
+      "title": "CompanyInvite",
+      "description": "Point-lookup invite code mapping a 6-character uppercase code to a companyId (no PII, get-only).",
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric invite code."
+        },
+        "companyId": {
+          "type": "string",
+          "description": "Target company workspace ID."
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Target company name shown during onboarding."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Admin UID who generated the code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set when the invite code was created."
+        }
+      },
+      "required": [
+        "inviteCode",
+        "companyId",
+        "companyName",
+        "createdByUid",
+        "createdAt"
+      ]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Linked team member belonging to a company workspace.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Member Firebase Auth UID."
+        },
+        "companyId": {
+          "type": "string",
+          "description": "Parent company workspace ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Team member display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Team member email address."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Workspace role."
+        },
+        "inviteCodeUsed": {
+          "type": "string",
+          "description": "6-character invite code verified when joining or creating the company."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile sync."
+        }
+      },
+      "required": [
+        "userId",
+        "companyId",
+        "displayName",
+        "email",
+        "role",
+        "inviteCodeUsed",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "CloudEstimate": {
+      "title": "CloudEstimate",
+      "description": "Company-scoped job estimate and proposal header shared across linked team members.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the team member who last updated this estimate."
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Display name of the team member who last updated this estimate."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable numeric estimate ID mirrored with local Room cache."
+        },
+        "clientLocalId": {
+          "type": "integer",
+          "description": "Optional linked client local ID."
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Client display name."
+        },
+        "jobAddress": {
+          "type": "string",
+          "description": "Jobsite street address."
+        },
+        "projectTitle": {
+          "type": "string",
+          "description": "Project estimate title."
+        },
+        "scopeNotes": {
+          "type": "string",
+          "description": "Contractor scope notes."
+        },
+        "proposalScopeNarrative": {
+          "type": "string",
+          "description": "Formatted client proposal scope narrative."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the estimate is archived."
+        },
+        "archivedAtMs": {
+          "type": "integer",
+          "description": "Optional epoch timestamp in ms when archived."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "finished", "denied"],
+          "description": "Workflow status of the estimate (also powers company P&L analytics)."
+        },
+        "scopeStatus": {
+          "type": "string",
+          "enum": ["draft", "in_progress", "finalized"],
+          "description": "Field scope readiness tag so crew members know whether a scope is finalized or still being priced."
+        },
+        "scheduled_date": {
+          "type": "integer",
+          "description": "Optional scheduled/target start date in epoch milliseconds for Hub job scheduling."
+        },
+        "clientUpdatedAtMs": {
+          "type": "integer",
+          "description": "Client edit timestamp in epoch milliseconds for merge ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "localId",
+        "clientName",
+        "jobAddress",
+        "projectTitle",
+        "scopeNotes",
+        "proposalScopeNarrative",
+        "archived",
+        "status",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudLineItem": {
+      "title": "CloudLineItem",
+      "description": "Company-scoped scope line item under an estimate.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the team member who last edited this line item."
+        },
+        "estimateLocalId": {
+          "type": "integer",
+          "description": "Parent estimate local ID."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable numeric line item ID."
+        },
+        "category": {
+          "type": "string",
+          "description": "Construction category."
+        },
+        "itemName": {
+          "type": "string",
+          "description": "Line item description."
+        },
+        "qty": {
+          "type": "number",
+          "description": "Base quantity."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of measure."
+        },
+        "wastePct": {
+          "type": "number",
+          "description": "Waste allowance percentage."
+        },
+        "unitMaterialCost": {
+          "type": "number",
+          "description": "Unit material cost in USD."
+        },
+        "laborHours": {
+          "type": "number",
+          "description": "Estimated labor hours."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["high", "medium", "low"],
+          "description": "Extraction confidence level."
+        },
+        "needsVerification": {
+          "type": "boolean",
+          "description": "Whether field verification is required."
+        },
+        "verificationNote": {
+          "type": "string",
+          "description": "Verification note for the estimator."
+        },
+        "matchedSkuCode": {
+          "type": "string",
+          "description": "Optional matched Price Book SKU."
+        },
+        "hiddenInClientProposal": {
+          "type": "boolean",
+          "description": "Whether the line item is hidden from itemized client proposal view."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display sort order."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "estimateLocalId",
+        "localId",
+        "category",
+        "itemName",
+        "qty",
+        "unit",
+        "wastePct",
+        "unitMaterialCost",
+        "laborHours",
+        "confidence",
+        "needsVerification",
+        "verificationNote",
+        "hiddenInClientProposal",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudClient": {
+      "title": "CloudClient",
+      "description": "Company-scoped client contact record shared across team members.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the team member who last updated this client."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable numeric client ID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Client full name."
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Optional client business name."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Client phone number."
+        },
+        "email": {
+          "type": "string",
+          "description": "Client email address."
+        },
+        "address": {
+          "type": "string",
+          "description": "Client property or billing address."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Client notes."
+        },
+        "clientUpdatedAtMs": {
+          "type": "integer",
+          "description": "Client edit timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "localId",
+        "name",
+        "companyName",
+        "phone",
+        "email",
+        "address",
+        "notes",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyPriceBookItem": {
+      "title": "CompanyPriceBookItem",
+      "description": "Company-scoped Price Book item shared in real time across all members of the same company, keyed by lowes_item_number (or CUSTOM-XXXX fallback ID).",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "lowes_item_number": {
+          "type": "string",
+          "description": "Primary item identifier & Firestore document ID (trimmed string preserving leading zeros, or CUSTOM-XXXX fallback for non-Lowe's materials)."
+        },
+        "itemName": {
+          "type": "string",
+          "description": "Material display name."
+        },
+        "category": {
+          "type": "string",
+          "description": "Material category."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Material unit."
+        },
+        "unit_price": {
+          "type": "number",
+          "description": "Shared company unit material price in USD."
+        },
+        "defaultLaborHrs": {
+          "type": "number",
+          "description": "Default installation labor hours per unit."
+        },
+        "last_updated": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest price update."
+        },
+        "lastUpdatedMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when pricing was last refreshed for offline merge ordering."
+        },
+        "sourceNote": {
+          "type": "string",
+          "description": "Origin or vendor note for the price."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the team member who last updated this item."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "lowes_item_number",
+        "itemName",
+        "category",
+        "unit",
+        "unit_price",
+        "defaultLaborHrs",
+        "last_updated",
+        "lastUpdatedMs",
+        "sourceNote",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyBatchRefreshRateLimit": {
+      "title": "CompanyBatchRefreshRateLimit",
+      "description": "Company-scoped daily batch price refresh quota record capped at 15 refreshes per UTC day per companyId.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "UTC date key in YYYY-MM-DD format."
+        },
+        "batchRefreshCount": {
+          "type": "integer",
+          "description": "Number of batch price refreshes consumed by the company on dateKey (1..15)."
+        },
+        "lastTriggeredByUid": {
+          "type": "string",
+          "description": "UID of the team member who triggered the latest batch refresh."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on each increment."
+        }
+      },
+      "required": [
+        "companyId",
+        "dateKey",
+        "batchRefreshCount",
+        "lastTriggeredByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudTemplate": {
+      "title": "CloudTemplate",
+      "description": "Company-scoped reusable estimate template header.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the team member who last updated this template."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable numeric template ID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Template name."
+        },
+        "category": {
+          "type": "string",
+          "description": "Template category."
+        },
+        "description": {
+          "type": "string",
+          "description": "Template description."
+        },
+        "starter": {
+          "type": "boolean",
+          "description": "Whether this is a starter built-in template."
+        },
+        "clientUpdatedAtMs": {
+          "type": "integer",
+          "description": "Client edit timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "localId",
+        "name",
+        "category",
+        "description",
+        "starter",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudTemplateItem": {
+      "title": "CloudTemplateItem",
+      "description": "Pre-defined line item belonging to a company's estimate template.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the team member who last updated this template item."
+        },
+        "templateLocalId": {
+          "type": "integer",
+          "description": "Parent template local ID."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable numeric template item ID."
+        },
+        "category": {
+          "type": "string",
+          "description": "Construction category."
+        },
+        "itemName": {
+          "type": "string",
+          "description": "Template line item name."
+        },
+        "qty": {
+          "type": "number",
+          "description": "Default quantity."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of measure."
+        },
+        "wastePct": {
+          "type": "number",
+          "description": "Default waste percentage."
+        },
+        "unitMaterialCost": {
+          "type": "number",
+          "description": "Unit material cost in USD."
+        },
+        "laborHours": {
+          "type": "number",
+          "description": "Default labor hours."
+        },
+        "matchedSkuCode": {
+          "type": "string",
+          "description": "Optional matched Price Book SKU."
+        },
+        "needsVerification": {
+          "type": "boolean",
+          "description": "Whether item requires onsite verification."
+        },
+        "verificationNote": {
+          "type": "string",
+          "description": "Verification note."
+        },
+        "hiddenInClientProposal": {
+          "type": "boolean",
+          "description": "Whether hidden in itemized client proposal."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display sort order."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "templateLocalId",
+        "localId",
+        "category",
+        "itemName",
+        "qty",
+        "unit",
+        "wastePct",
+        "unitMaterialCost",
+        "laborHours",
+        "needsVerification",
+        "verificationNote",
+        "hiddenInClientProposal",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyFinancialRecord": {
+      "title": "CompanyFinancialRecord",
+      "description": "Admin-only company financial analytics, overhead costs, and profit margin records isolated under companies/{companyId}/financials.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "recordType": {
+          "type": "string",
+          "enum": ["summary", "overhead"],
+          "description": "Financial record category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display label for the financial or overhead record."
+        },
+        "totalRevenue": {
+          "type": "number",
+          "description": "Aggregated company revenue excluding pass-through tax."
+        },
+        "totalMaterialCost": {
+          "type": "number",
+          "description": "Aggregated direct material cost."
+        },
+        "totalLaborCost": {
+          "type": "number",
+          "description": "Aggregated direct labor cost."
+        },
+        "monthlyOverheadCost": {
+          "type": "number",
+          "description": "Admin-configured monthly company overhead cost in USD."
+        },
+        "totalNetProfit": {
+          "type": "number",
+          "description": "Calculated net profit across tracked company estimates."
+        },
+        "profitMarginPct": {
+          "type": "number",
+          "description": "Calculated company profit margin percentage."
+        },
+        "targetMarginPct": {
+          "type": "number",
+          "description": "Admin target gross/net margin percentage."
+        },
+        "jobCount": {
+          "type": "integer",
+          "description": "Count of active/tracked estimates reflected in the snapshot."
+        },
+        "lowMarginCount": {
+          "type": "integer",
+          "description": "Number of jobs currently below the healthy margin threshold."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Admin-only overhead or financial notes."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID who last updated this record."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "recordType",
+        "title",
+        "totalRevenue",
+        "totalMaterialCost",
+        "totalLaborCost",
+        "monthlyOverheadCost",
+        "totalNetProfit",
+        "profitMarginPct",
+        "targetMarginPct",
+        "jobCount",
+        "lowMarginCount",
+        "notes",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudJobReceipt": {
+      "title": "CloudJobReceipt",
+      "description": "Internal company-scoped material receipt / expense logged against a job estimate for Budget vs. Actual tracking without altering the client proposal.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Owning company workspace ID."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the team member who logged or updated this receipt."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable numeric receipt ID mirrored with local Room cache."
+        },
+        "estimateLocalId": {
+          "type": "integer",
+          "description": "Local numeric ID of the linked job estimate."
+        },
+        "vendorName": {
+          "type": "string",
+          "description": "Store or supplier name (e.g. Lowe's, Home Depot, Supply House)."
+        },
+        "receiptDate": {
+          "type": "string",
+          "description": "Date printed on the receipt."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total actual dollar spend logged from the receipt."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Number of purchased items on the receipt."
+        },
+        "itemsSummary": {
+          "type": "string",
+          "description": "Summary of scanned materials and unit prices."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional internal notes about this purchase."
+        },
+        "loggedByName": {
+          "type": "string",
+          "description": "Display name of the team member who logged the receipt."
+        },
+        "clientUpdatedAtMs": {
+          "type": "integer",
+          "description": "Client epoch ms timestamp for conflict resolution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on update."
+        }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "localId",
+        "estimateLocalId",
+        "vendorName",
+        "receiptDate",
+        "totalAmount",
+        "itemCount",
+        "itemsSummary",
+        "notes",
+        "loggedByName",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudActiveJob": {
+      "title": "CloudActiveJob",
+      "description": "Active field job created when a quote is marked Won / In Progress, containing an immutable locked approved_scope baseline and crew-ready Material Shopping List.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "description": "Owning company workspace ID." },
+        "estimateLocalId": { "type": "integer", "description": "Source local estimate ID." },
+        "updatedByUid": { "type": "string", "description": "Auth UID of the team member who last updated the job." },
+        "updatedByName": { "type": "string", "description": "Display name of the last updater." },
+        "status": { "type": "string", "enum": ["won_in_progress", "completed"], "description": "Active job lifecycle status." },
+        "scopeStatus": { "type": "string", "enum": ["draft", "in_progress", "finalized"], "description": "Field scope execution status." },
+        "projectTitle": { "type": "string", "description": "Active job title." },
+        "clientName": { "type": "string", "description": "Client name." },
+        "jobAddress": { "type": "string", "description": "Jobsite address." },
+        "scopeNotes": { "type": "string", "description": "Field site notes." },
+        "proposalScopeNarrative": { "type": "string", "description": "Approved scope narrative." },
+        "wonAtMs": { "type": "integer", "description": "Immutable epoch ms when the quote was marked Won." },
+        "scheduled_date": { "type": "integer", "description": "Optional scheduled/target start date in epoch milliseconds for Hub job scheduling." },
+        "clientUpdatedAtMs": { "type": "integer", "description": "Client epoch ms for conflict resolution." },
+        "approved_scope": { "type": "object", "description": "Immutable locked baseline snapshot of original items, quantities, quoted material cost, quoted labor hours, and quoted total." },
+        "materialShoppingList": { "type": "array", "description": "Crew-ready material pull list without pricing or markup clutter." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on update." }
+      },
+      "required": [
+        "companyId",
+        "estimateLocalId",
+        "updatedByUid",
+        "updatedByName",
+        "status",
+        "scopeStatus",
+        "projectTitle",
+        "clientName",
+        "jobAddress",
+        "scopeNotes",
+        "proposalScopeNarrative",
+        "wonAtMs",
+        "clientUpdatedAtMs",
+        "approved_scope",
+        "materialShoppingList",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudChangeOrder": {
+      "title": "CloudChangeOrder",
+      "description": "Company-scoped mid-job Change Order tracked separately from the locked approved_scope baseline; only approved change orders roll into the Material Shopping List, Revised Contract Total, and admin P&L.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "description": "Owning company workspace ID." },
+        "updatedByUid": { "type": "string", "description": "Auth UID of the team member who last updated the change order." },
+        "localId": { "type": "integer", "description": "Stable numeric change order ID mirrored with local Room cache." },
+        "estimateLocalId": { "type": "integer", "description": "Parent active job / estimate local ID." },
+        "co_number": { "type": "string", "description": "Sequential change order identifier (e.g. CO-1, CO-2)." },
+        "title": { "type": "string", "description": "Short title describing the mid-job scope addition." },
+        "reason_note": { "type": "string", "description": "Explanation or site condition note for the change order." },
+        "status": { "type": "string", "enum": ["pending_approval", "approved"], "description": "Approval status controlling whether items roll into the shopping list, revised contract total, and P&L." },
+        "items": { "type": "array", "description": "Line items pulled from the Price Book or custom entered for this change order." },
+        "photo_ids": { "type": "array", "description": "Optional list of up to 12 linked job photoIds documenting the field change order request." },
+        "created_by": { "type": "string", "description": "Display name of the team member who created the change order." },
+        "created_by_uid": { "type": "string", "description": "Auth UID of the creator (immutable)." },
+        "created_at_ms": { "type": "integer", "description": "Creation epoch ms timestamp (immutable)." },
+        "approved_at_ms": { "type": "integer", "description": "Optional epoch ms timestamp set when toggled to approved." },
+        "clientUpdatedAtMs": { "type": "integer", "description": "Client epoch ms for conflict resolution." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on update." }
+      },
+      "required": [
+        "companyId",
+        "updatedByUid",
+        "localId",
+        "estimateLocalId",
+        "co_number",
+        "title",
+        "reason_note",
+        "status",
+        "items",
+        "created_by",
+        "created_by_uid",
+        "created_at_ms",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile storing linked companyId and role."
+    },
+    "/companyInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/CompanyInvite" },
+      "description": "Get-only point-lookup mapping a 6-character uppercase invite code to a companyId."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyWorkspace" },
+      "description": "Company workspace metadata, invite code, and shared quoting settings."
+    },
+    "/companies/{companyId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CompanyMember" },
+      "description": "Linked team members belonging to the company."
+    },
+    "/companies/{companyId}/estimates/{estimateId}": {
+      "schema": { "$ref": "#/entities/CloudEstimate" },
+      "description": "Company-scoped construction job estimates, proposals, and P&L source records."
+    },
+    "/companies/{companyId}/estimates/{estimateId}/lineItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CloudLineItem" },
+      "description": "Scope line items belonging to a company's estimate."
+    },
+    "/companies/{companyId}/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/CloudActiveJob" },
+      "description": "Active Won / In Progress field jobs with immutable locked approved_scope baselines and Material Shopping Lists."
+    },
+    "/companies/{companyId}/changeOrders/{changeOrderId}": {
+      "schema": { "$ref": "#/entities/CloudChangeOrder" },
+      "description": "Mid-job change orders tracked separately from the locked approved_scope baseline."
+    },
+    "/companies/{companyId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/CloudClient" },
+      "description": "Company-scoped client directory."
+    },
+    "/companies/{companyId}/price_book/{skuDocId}": {
+      "schema": { "$ref": "#/entities/CompanyPriceBookItem" },
+      "description": "Company-scoped Price Book shared across all linked team members (keyed by lowes_item_number doc ID preserving leading zeros, or CUSTOM-XXXX)."
+    },
+    "/companies/{companyId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CloudTemplate" },
+      "description": "Company-scoped reusable estimate templates."
+    },
+    "/companies/{companyId}/templates/{templateId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CloudTemplateItem" },
+      "description": "Line items belonging to a company's estimate template."
+    },
+    "/companies/{companyId}/rateLimits/{limitId}": {
+      "schema": { "$ref": "#/entities/CompanyBatchRefreshRateLimit" },
+      "description": "Company-scoped daily batch price refresh quota (capped at 15 per UTC day)."
+    },
+    "/companies/{companyId}/financials/{financialId}": {
+      "schema": { "$ref": "#/entities/CompanyFinancialRecord" },
+      "description": "Admin-only company financial analytics, overhead costs, and P&L records."
+    },
+    "/companies/{companyId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/CloudJobReceipt" },
+      "description": "Company-scoped internal job receipts and actual material spend linked to estimates."
+    }
+  }
+}

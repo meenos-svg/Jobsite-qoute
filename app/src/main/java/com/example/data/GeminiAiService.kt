@@ -1,0 +1,1070 @@
+package com.example.data
+
+import android.util.Log
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val TAG = "GeminiAiService"
+private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
+private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val SCOPE_EXTRACTION_TIMEOUT_MS = 45_000L
+private const val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS = 25_000L
+private const val PRIMARY_STREAM_TIMEOUT_MS = 45_000L
+private const val FALLBACK_STREAM_TIMEOUT_MS = 20_000L
+private const val AI_TIMEOUT_MS = 45_000L
+
+class GeminiAiService {
+
+    private val scopeItemSchema = Schema.obj(
+        properties = mapOf(
+            "category" to Schema.string(
+                description = "Trade category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, or General"
+            ),
+            "item_name" to Schema.string(
+                description = "Specific construction material or scope description including standard dimensions"
+            ),
+            "qty" to Schema.double(
+                description = "Estimated net quantity required before waste"
+            ),
+            "unit" to Schema.string(
+                description = "Unit of measure such as board, sheet, sq ft, ln ft, box, bag, bucket, roll, or each"
+            ),
+            "waste_pct" to Schema.double(
+                description = "Waste percentage: 10 for lumber, decking, drywall, sheathing, and trim; 0 for fasteners, boxes, hardware, and fixtures"
+            ),
+            "labor_hours" to Schema.double(
+                description = "Estimated crew labor hours to install or complete this line item"
+            ),
+            "confidence" to Schema.enumeration(
+                values = listOf("high", "medium", "low"),
+                description = "Estimator confidence based on clarity of photos and notes"
+            ),
+            "needs_verification" to Schema.boolean(
+                description = "True if dimensions, hidden conditions, permits, or finishes must be verified on site before finalizing"
+            ),
+            "verification_note" to Schema.string(
+                description = "Short field verification note if needs_verification is true; empty string otherwise"
+            ),
+            "matched_lowes_item_number" to Schema.string(
+                description = "Exact lowes_item_number (preserving leading zeros) from the provided Company Price Book if this item matches a saved catalog material; empty string otherwise"
+            )
+        ),
+        optionalProperties = listOf("matched_lowes_item_number")
+    )
+
+    private val scopeResponseSchema = Schema.obj(
+        properties = mapOf(
+            "line_items" to Schema.array(
+                items = scopeItemSchema,
+                description = "Proposed construction estimate line items extracted from jobsite photos and notes"
+            )
+        )
+    )
+
+    private val batchPriceResponseSchema = Schema.obj(
+        properties = mapOf(
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "lowes_item_number" to Schema.string(description = "Exact lowes_item_number (or CUSTOM-XXXX ID) provided in the input list, preserving leading zeros"),
+                        "discovered_lowes_item_number" to Schema.string(description = "Lowe's numeric Item # found in search results if the input was a CUSTOM-XXXX item, otherwise empty string"),
+                        "item_name" to Schema.string(description = "Item name matching the request"),
+                        "unit_cost" to Schema.double(description = "Current ballpark US retail unit price in USD"),
+                        "standard_spec" to Schema.string(description = "Standard retail spec or pack size found"),
+                        "unit" to Schema.string(description = "Pricing unit (board, sheet, box, each, sq ft, ln ft)"),
+                        "default_labor_hrs" to Schema.double(description = "Typical labor hours per unit if applicable, else 0")
+                    ),
+                    optionalProperties = listOf("default_labor_hrs", "discovered_lowes_item_number")
+                ),
+                description = "Updated retail material price lookup results"
+            )
+        )
+    )
+
+    private val receiptResponseSchema = Schema.obj(
+        properties = mapOf(
+            "vendor_name" to Schema.string(description = "Hardware store, lumberyard, or supplier name"),
+            "receipt_date" to Schema.string(description = "Date shown on the receipt or quote, or empty string if unreadable"),
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "lowes_item_number" to Schema.string(description = "Lowe's item number printed on a Lowe's receipt or quote (preserving leading zeros, e.g., 00142891), or empty string if not from Lowe's or absent"),
+                        "item_name" to Schema.string(description = "Clean material description from receipt line"),
+                        "category" to Schema.string(description = "Construction category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, or General"),
+                        "qty" to Schema.double(description = "Quantity purchased or quoted"),
+                        "unit" to Schema.string(description = "Unit of measure (board, sheet, box, bag, bucket, ln ft, sq ft, each)"),
+                        "unit_cost" to Schema.double(description = "Exact unit price in USD for one unit")
+                    ),
+                    optionalProperties = listOf("lowes_item_number")
+                ),
+                description = "Line items extracted from the store receipt or pro desk quote"
+            )
+        )
+    )
+
+    private val proposalScopeResponseSchema = Schema.obj(
+        properties = mapOf(
+            "polished_project_title" to Schema.string(
+                description = "Clean, professional client-facing project title (e.g., 'Pressure-Treated Rear Deck Rebuild & Framing')"
+            ),
+            "project_overview" to Schema.string(
+                description = "Professional 2-3 sentence executive summary explaining the overall project objective and workmanship standard"
+            ),
+            "phases" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "phase_title" to Schema.string(
+                            description = "Sequential phase header such as 'Phase 1: Site Preparation & Protection'"
+                        ),
+                        "summary" to Schema.string(
+                            description = "1 concise sentence summarizing the goal of this phase"
+                        ),
+                        "tasks" to Schema.array(
+                            items = Schema.string(
+                                description = "Specific, clear deliverable bullet written in professional contractor proposal language"
+                            ),
+                            description = "2 to 5 concrete work deliverables for this phase"
+                        )
+                    )
+                ),
+                description = "Logical construction phases from preparation through final installation and cleanup"
+            ),
+            "site_protection_and_cleanup" to Schema.string(
+                description = "Concise statement covering surface/floor protection, jobsite safety, and broom-clean debris removal"
+            ),
+            "estimated_schedule_note" to Schema.string(
+                description = "Realistic estimated working duration based on total crew labor hours (e.g., 'Estimated 2–3 working days on site, subject to material availability and inspections')"
+            ),
+            "assumptions_and_exclusions" to Schema.array(
+                items = Schema.string(
+                    description = "Clear, client-friendly assumption, permit/inspection responsibility, or hidden-condition exclusion"
+                ),
+                description = "3 to 6 practical contractor assumptions and exclusions"
+            )
+        )
+    )
+
+    private val voiceMemoTranscriptionSchema = Schema.obj(
+        properties = mapOf(
+            "suggested_title" to Schema.string(
+                description = "Concise 3 to 6 word contractor label summarizing the memo (e.g., 'Back Deck Joist & Rail Notes')"
+            ),
+            "transcript" to Schema.string(
+                description = "Clean, accurate verbatim transcription of the contractor's spoken jobsite notes, preserving exact dimensions, quantities, materials, and trade terms"
+            )
+        )
+    )
+
+    private val barcodeLookupResponseSchema = Schema.obj(
+        properties = mapOf(
+            "found" to Schema.boolean(
+                description = "True if the barcode, UPC, EAN, Lowe's item #, or product URL could be matched to a real construction or hardware product"
+            ),
+            "lowes_item_number" to Schema.string(
+                description = "Lowe's numeric Item # if found (preserving leading zeros), otherwise the cleaned UPC/barcode identifier or empty string"
+            ),
+            "item_name" to Schema.string(
+                description = "Specific building material or hardware product name including dimensions or pack size"
+            ),
+            "category" to Schema.string(
+                description = "Trade category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, or General"
+            ),
+            "unit" to Schema.string(
+                description = "Pricing unit such as board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each"
+            ),
+            "unit_cost" to Schema.double(
+                description = "Current ballpark US retail unit price in USD (0 if unknown)"
+            ),
+            "default_labor_hrs" to Schema.double(
+                description = "Typical crew installation labor hours per single unit (0 for fasteners/consumables)"
+            ),
+            "standard_spec" to Schema.string(
+                description = "Short brand, model, or pack size summary"
+            )
+        )
+    )
+
+    // Note: Keep temperature at Gemini 3's default (1.0) — overriding temperature < 1.0
+    // on Gemini 3 models can cause generation loops and timeouts.
+    private val scopeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scopeResponseSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val scopeFallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FAST_FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scopeResponseSchema
+                maxOutputTokens = 4096
+            }
+        )
+    }
+
+    private val groundedPriceModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            tools = listOf(Tool.googleSearch()),
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = batchPriceResponseSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val receiptModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = receiptResponseSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val proposalScopeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = proposalScopeResponseSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val proposalScopeFallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FAST_FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = proposalScopeResponseSchema
+                maxOutputTokens = 4096
+            }
+        )
+    }
+
+    private val voiceMemoModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = voiceMemoTranscriptionSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val voiceMemoFallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FAST_FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = voiceMemoTranscriptionSchema
+                maxOutputTokens = 2048
+            }
+        )
+    }
+
+    private val groundedBarcodeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            tools = listOf(Tool.googleSearch()),
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = barcodeLookupResponseSchema
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    suspend fun extractScopeFromPhotosAndNotes(
+        photoJpegBytes: List<ByteArray>,
+        projectTitle: String,
+        scopeNotes: String,
+        priceBook: List<PriceBookItemEntity> = emptyList(),
+        photoCaptions: List<String> = emptyList(),
+        onProgress: (String) -> Unit = {}
+    ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
+        val promptText = buildString {
+            appendLine("You are a senior residential construction estimator performing a fast field walkthrough takeoff.")
+            appendLine("Analyze the attached jobsite photos and field notes and return a practical, concise JSON scope of 5 to 15 essential line items.")
+            appendLine("Rules:")
+            appendLine("- Break the work into clear material and trade line items with realistic quantities and units (board, sheet, sq ft, ln ft, box, bag, bucket, roll, each).")
+            appendLine("- Set waste_pct = 10 for lumber, decking boards, drywall sheets, plywood/OSB, sheathing, and trim; set waste_pct = 0 for fasteners, screws, nails, hangers, brackets, boxes, and hardware.")
+            appendLine("- Provide realistic total labor_hours for installing each line item.")
+            appendLine("- Set confidence to 'high' when clearly visible or stated, 'medium' when inferred from standard code, and 'low' when uncertain.")
+            appendLine("- Set needs_verification = true with a brief verification_note whenever hidden framing, footing depth, exact dimensions, permits, or finishes must be confirmed on site.")
+            if (priceBook.isNotEmpty()) {
+                appendLine("- Match detected materials against the active Company Price Book below whenever possible and copy the exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number` (otherwise leave empty string).")
+            }
+            if (projectTitle.isNotBlank()) {
+                appendLine("Project Title: $projectTitle")
+            }
+            if (scopeNotes.isNotBlank()) {
+                appendLine("Field Scope Notes: $scopeNotes")
+            } else {
+                appendLine("Field Scope Notes: (None provided; infer concisely from the photos and flag uncertain measurements with needs_verification = true.)")
+            }
+            if (photoCaptions.isNotEmpty()) {
+                appendLine("Attached Photo Captions:")
+                photoCaptions.forEachIndexed { idx, caption ->
+                    appendLine("- Photo ${idx + 1}: $caption")
+                }
+            }
+            if (priceBook.isNotEmpty()) {
+                appendLine("Company Price Book (lowes_item_number | item_name | category | unit):")
+                priceBook.take(80).forEach { pb ->
+                    appendLine("- ${pb.lowes_item_number} | ${pb.itemName} | ${pb.category} | ${pb.unit}")
+                }
+            }
+        }
+
+        val requestContent = content {
+            photoJpegBytes.forEach { bytes -> inlineData(bytes, "image/jpeg") }
+            text(promptText)
+        }
+
+        val totalKb = (photoJpegBytes.sumOf { it.size } / 1024).coerceAtLeast(if (photoJpegBytes.isEmpty()) 0 else 1)
+        val startMs = System.currentTimeMillis()
+        var chunksReceived = 0
+        var charsReceived = 0
+        var activeModelName = PRIMARY_MODEL_NAME
+
+        Log.d(
+            TAG,
+            "Starting scope extraction with $PRIMARY_MODEL_NAME (photos=${photoJpegBytes.size}, payload=${totalKb}KB, priceBook=${priceBook.size})"
+        )
+
+        try {
+            val jsonString = withTimeout(SCOPE_EXTRACTION_TIMEOUT_MS) {
+                try {
+                    onProgress(
+                        if (photoJpegBytes.isNotEmpty()) {
+                            "Analyzing ${photoJpegBytes.size} photo(s) (${totalKb} KB) with Gemini Flash…"
+                        } else {
+                            "Analyzing field notes with Gemini Flash…"
+                        }
+                    )
+                    collectStreamText(
+                        model = scopeModel,
+                        request = requestContent,
+                        timeoutMs = SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS,
+                        extendTimeoutOnceStreaming = true,
+                        maxTotalTimeoutMs = SCOPE_EXTRACTION_TIMEOUT_MS - 1_000L
+                    ) { chunks, chars ->
+                        chunksReceived = chunks
+                        charsReceived = chars
+                        onProgress("Receiving scope items… ($chars chars)")
+                    }
+                } catch (primaryTimeout: TimeoutCancellationException) {
+                    val elapsedMs = System.currentTimeMillis() - startMs
+                    val remainingMs = (SCOPE_EXTRACTION_TIMEOUT_MS - elapsedMs - 500L)
+                    if (remainingMs < 5_000L) {
+                        throw primaryTimeout
+                    }
+                    Log.w(
+                        TAG,
+                        "Primary model ($PRIMARY_MODEL_NAME) produced no response after ${elapsedMs}ms " +
+                            "(photos=${photoJpegBytes.size}, ${totalKb}KB, chunks=$chunksReceived, chars=$charsReceived); " +
+                            "retrying with $FAST_FALLBACK_MODEL_NAME (${remainingMs}ms remaining)"
+                    )
+                    activeModelName = FAST_FALLBACK_MODEL_NAME
+                    chunksReceived = 0
+                    charsReceived = 0
+                    onProgress("Switching to fast Gemini Flash-Lite…")
+                    collectStreamText(
+                        model = scopeFallbackModel,
+                        request = requestContent,
+                        timeoutMs = remainingMs
+                    ) { chunks, chars ->
+                        chunksReceived = chunks
+                        charsReceived = chars
+                        onProgress("Receiving scope items… ($chars chars)")
+                    }
+                }
+            }
+
+            Log.d(
+                TAG,
+                "Scope extraction completed via $activeModelName in ${System.currentTimeMillis() - startMs}ms " +
+                    "(photos=${photoJpegBytes.size}, ${totalKb}KB, chars=$charsReceived)"
+            )
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Gemini ($activeModelName) returned an empty response.")
+            }
+
+            val root = JSONObject(jsonString)
+            val array = root.optJSONArray("line_items")
+                ?: throw IllegalStateException("Missing line_items array in Gemini JSON response.")
+
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val category = obj.optString("category", "General").ifBlank { "General" }
+                    val itemName = obj.optString("item_name", "").trim()
+                    if (itemName.isBlank()) continue
+                    val unit = obj.optString("unit", "each").ifBlank { "each" }
+                    val qty = obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it }
+                    val rawWaste = if (obj.has("waste_pct") && !obj.isNull("waste_pct")) {
+                        obj.optDouble("waste_pct", ConstructionCategories.defaultWastePct(category, unit, itemName))
+                    } else {
+                        ConstructionCategories.defaultWastePct(category, unit, itemName)
+                    }
+                    val laborHours = obj.optDouble("labor_hours", 0.5).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+                    val confidence = ConfidenceLevel.fromWire(obj.optString("confidence", "medium"))
+                    val needsVerification = obj.optBoolean("needs_verification", false)
+                    val note = obj.optString("verification_note", "").trim()
+                    val matchedLowes = PriceBookIdNormalizer.normalize(
+                        obj.optString("matched_lowes_item_number", "").trim()
+                    ).takeIf { it.isNotBlank() }
+
+                    add(
+                        ExtractedLineItem(
+                            category = category,
+                            itemName = itemName,
+                            qty = qty,
+                            unit = unit,
+                            wastePct = rawWaste.coerceIn(0.0, 50.0),
+                            laborHours = laborHours,
+                            confidence = confidence,
+                            needsVerification = needsVerification,
+                            verificationNote = if (needsVerification && note.isBlank()) {
+                                "Confirm exact field measurements and site conditions."
+                            } else {
+                                note
+                            },
+                            matchedLowesItemNumber = matchedLowes
+                        )
+                    )
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).coerceAtLeast(1L)
+            Log.e(
+                TAG,
+                "Scope extraction timed out after ${elapsedSec}s on $activeModelName " +
+                    "(photos=${photoJpegBytes.size}, ${totalKb}KB, chunks=$chunksReceived, chars=$charsReceived)",
+                e
+            )
+            throw IllegalStateException(
+                "Gemini request timed out after ${elapsedSec}s ($activeModelName, ${photoJpegBytes.size} photo(s), ${totalKb} KB). " +
+                    "Check signal strength or try with fewer photos.",
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val detail = formatApiError(e, "Failed to extract scope from photos and notes.")
+            Log.e(
+                TAG,
+                "Scope extraction API failure on $activeModelName after ${System.currentTimeMillis() - startMs}ms " +
+                    "(photos=${photoJpegBytes.size}, ${totalKb}KB): $detail",
+                e
+            )
+            throw IllegalStateException(detail, e)
+        }
+    }
+
+    private fun formatApiError(error: Throwable, fallback: String): String {
+        val messages = mutableListOf<String>()
+        var cursor: Throwable? = error
+        var depth = 0
+        while (cursor != null && depth < 4) {
+            val msg = cursor.localizedMessage?.trim().orEmpty()
+            if (msg.isNotBlank() && msg !in messages) {
+                messages.add(msg)
+            }
+            cursor = cursor.cause
+            depth++
+        }
+        val primary = messages.firstOrNull()
+        val secondary = messages.getOrNull(1)
+        return when {
+            primary.isNullOrBlank() -> "${error::class.java.simpleName}: $fallback"
+            secondary != null && !primary.contains(secondary, ignoreCase = true) && primary.length < 100 ->
+                "$primary ($secondary)"
+            else -> primary
+        }
+    }
+
+    private suspend fun collectStreamText(
+        model: GenerativeModel,
+        request: Content,
+        timeoutMs: Long,
+        extendTimeoutOnceStreaming: Boolean = false,
+        maxTotalTimeoutMs: Long = timeoutMs,
+        onChunk: (chunks: Int, chars: Int) -> Unit
+    ): String {
+        val sb = StringBuilder()
+        var chunkCount = 0
+        if (!extendTimeoutOnceStreaming) {
+            withTimeout(timeoutMs) {
+                model.generateContentStream(request).collect { chunk ->
+                    val text = chunk.text.orEmpty()
+                    if (text.isNotEmpty()) {
+                        chunkCount += 1
+                        sb.append(text)
+                        onChunk(chunkCount, sb.length)
+                    }
+                }
+            }
+            return sb.toString()
+        }
+
+        // Enforce fast first-chunk timeout, then allow streaming to complete up to maxTotalTimeoutMs.
+        val startedAt = System.currentTimeMillis()
+        var timedOutWaitingForFirstChunk = false
+        withTimeout(maxTotalTimeoutMs) {
+            coroutineScope {
+                var firstChunkSeen = false
+                lateinit var collectorJob: Job
+                val watchdog = launch {
+                    delay(timeoutMs)
+                    if (!firstChunkSeen) {
+                        timedOutWaitingForFirstChunk = true
+                        collectorJob.cancel()
+                    }
+                }
+                collectorJob = launch {
+                    try {
+                        model.generateContentStream(request).collect { chunk ->
+                            val text = chunk.text.orEmpty()
+                            if (text.isNotEmpty()) {
+                                firstChunkSeen = true
+                                watchdog.cancel()
+                                chunkCount += 1
+                                sb.append(text)
+                                onChunk(chunkCount, sb.length)
+                            }
+                        }
+                    } finally {
+                        watchdog.cancel()
+                    }
+                }
+                collectorJob.join()
+                watchdog.cancel()
+            }
+        }
+        if (timedOutWaitingForFirstChunk) {
+            // Trigger standard TimeoutCancellationException for fallback/error handling
+            withTimeout(1L) {
+                delay(50L)
+            }
+        }
+        Log.v(TAG, "Stream collected $chunkCount chunks in ${System.currentTimeMillis() - startedAt}ms")
+        return sb.toString()
+    }
+
+    suspend fun batchLookupPrices(
+        requests: List<PriceLookupRequest>,
+        localZipCode: String = "",
+        localRegionHint: String = ""
+    ): BatchRefreshOutcome =
+        withContext(Dispatchers.IO) {
+            val batch = requests.take(15)
+            if (batch.isEmpty()) {
+                return@withContext BatchRefreshOutcome(0, 0, emptyList(), emptyList(), emptyList())
+            }
+
+            val itemLines = batch.mapIndexed { idx, req ->
+                "${idx + 1}. lowes_item_number=\"${req.lowesItemNumber}\", item_name=\"${req.itemName}\", category=\"${req.category}\", unit=\"${req.unit}\""
+            }.joinToString("\n")
+
+            val cleanZip = localZipCode.trim()
+            val cleanRegion = localRegionHint.trim()
+            val locationClause = when {
+                cleanZip.isNotBlank() && cleanRegion.isNotBlank() ->
+                    "Localize retail pricing to ZIP code $cleanZip ($cleanRegion) where regional store pricing is available."
+                cleanZip.isNotBlank() ->
+                    "Localize retail pricing to US ZIP code $cleanZip where regional store pricing is available."
+                cleanRegion.isNotBlank() ->
+                    "Localize retail pricing to $cleanRegion where regional store pricing is available."
+                else -> ""
+            }
+
+            val promptText = """
+                Look up current ballpark US retail building-supply prices (preferring Lowe's by lowes_item_number when numeric, otherwise Home Depot or Menards) and standard specs for ONLY the following ${batch.size} construction materials.
+                $locationClause
+                Return one JSON result per item preserving the exact input lowes_item_number (including any leading zeros or CUSTOM-XXXX prefix).
+                Provide unit_cost as a positive numeric USD price per requested unit, and if an input item uses a CUSTOM-XXXX ID and you find its exact Lowe's numeric Item #, put it in discovered_lowes_item_number (otherwise empty string).
+
+                Items to price:
+                $itemLines
+            """.trimIndent()
+
+            try {
+                val response = withTimeout(AI_TIMEOUT_MS) {
+                    groundedPriceModel.generateContent(promptText)
+                }
+                val jsonString = response.text
+                    ?: throw IllegalStateException("Gemini returned an empty price lookup response.")
+                val root = JSONObject(jsonString)
+                val array = root.optJSONArray("items")
+                    ?: throw IllegalStateException("Missing items array in batch lookup response.")
+
+                val parsedResults = buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.getJSONObject(i)
+                        val itemId = PriceBookIdNormalizer.normalize(
+                            obj.optString("lowes_item_number", "").trim()
+                                .ifBlank { obj.optString("sku_code", "").trim() }
+                        )
+                        val name = obj.optString("item_name", "").trim()
+                        val cost = obj.optDouble("unit_cost", 0.0)
+                        if (itemId.isBlank() || cost.isNaN() || cost <= 0.0) continue
+                        val spec = obj.optString("standard_spec", "").trim()
+                        val unit = obj.optString("unit", "").trim()
+                        val discoveredLowes = PriceBookIdNormalizer.normalize(
+                            obj.optString("discovered_lowes_item_number", "").trim()
+                        )
+                        val labor = if (obj.has("default_labor_hrs") && !obj.isNull("default_labor_hrs")) {
+                            obj.optDouble("default_labor_hrs", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
+                        } else null
+
+                        add(
+                            PriceLookupResult(
+                                lowesItemNumber = itemId,
+                                itemName = name,
+                                unitCost = cost,
+                                standardSpec = spec,
+                                unit = unit,
+                                defaultLaborHrs = labor,
+                                discoveredLowesItemNumber = discoveredLowes
+                            )
+                        )
+                    }
+                }
+
+                val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
+                val queries = groundingMetadata?.webSearchQueries.orEmpty()
+                val sources = groundingMetadata?.groundingChunks
+                    .orEmpty()
+                    .mapNotNull { chunk ->
+                        val web = chunk.web ?: return@mapNotNull null
+                        val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val title = web.title?.takeIf { it.isNotBlank() } ?: uri
+                        GroundingSource(title = title, uri = uri)
+                    }
+                    .distinctBy { it.uri }
+
+                BatchRefreshOutcome(
+                    updatedCount = parsedResults.size,
+                    requestedCount = batch.size,
+                    results = parsedResults,
+                    searchQueries = queries,
+                    sources = sources
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Batch price lookup timed out", e)
+                throw IllegalStateException("Price lookup timed out after 60 seconds. Please retry.", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Batch price lookup failed", e)
+                throw IllegalStateException(e.localizedMessage ?: "Failed to refresh material prices.", e)
+            }
+        }
+
+    suspend fun scanReceiptOrQuote(receiptJpegBytes: ByteArray): ReceiptScanOutcome =
+        withContext(Dispatchers.IO) {
+            val promptText = """
+                Extract all construction material line items from this hardware store receipt or pro desk quote image.
+                For each item, extract:
+                - lowes_item_number (if this is a Lowe's receipt or quote, extract the exact printed Lowe's Item # preserving leading zeros; otherwise empty string)
+                - item_name (clean readable material description)
+                - category (Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, or General)
+                - qty (numeric quantity)
+                - unit (board, sheet, box, bag, bucket, ln ft, sq ft, each)
+                - unit_cost (exact price per SINGLE unit in USD, not the extended line total)
+                Ignore sales tax, subtotals, change due, and payment lines.
+            """.trimIndent()
+
+            try {
+                val jsonString = collectStreamText(
+                    model = receiptModel,
+                    request = content {
+                        inlineData(receiptJpegBytes, "image/jpeg")
+                        text(promptText)
+                    },
+                    timeoutMs = AI_TIMEOUT_MS
+                ) { _, _ -> }
+
+                if (jsonString.isBlank()) {
+                    throw IllegalStateException("Gemini returned an empty receipt scan response.")
+                }
+                val root = JSONObject(jsonString)
+                val vendor = root.optString("vendor_name", "Supplier Receipt").ifBlank { "Supplier Receipt" }
+                val date = root.optString("receipt_date", "").trim()
+                val array = root.optJSONArray("items")
+                    ?: throw IllegalStateException("No items found in receipt scan response.")
+
+                val usedIds = mutableSetOf<String>()
+                val scannedItems = buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.getJSONObject(i)
+                        val name = obj.optString("item_name", "").trim()
+                        val unitCost = obj.optDouble("unit_cost", 0.0)
+                        if (name.isBlank() || unitCost.isNaN() || unitCost <= 0.0) continue
+                        val category = obj.optString("category", "General").ifBlank { "General" }
+                        val rawLowes = obj.optString("lowes_item_number", "").trim()
+                            .ifBlank { obj.optString("sku_code", "").trim() }
+                        val resolvedId = PriceBookIdNormalizer.resolveOrGenerate(
+                            raw = rawLowes,
+                            seed = "$category|$name",
+                            existingIds = usedIds
+                        )
+                        usedIds.add(resolvedId)
+                        val qty = obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it }
+                        val unit = obj.optString("unit", "each").ifBlank { "each" }
+
+                        add(
+                            ScannedReceiptItem(
+                                lowesItemNumber = resolvedId,
+                                itemName = name,
+                                category = category,
+                                qty = qty,
+                                unit = unit,
+                                unitCost = unitCost
+                            )
+                        )
+                    }
+                }
+
+                ReceiptScanOutcome(
+                    vendorName = vendor,
+                    receiptDate = date,
+                    items = scannedItems
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Receipt scan timed out", e)
+                throw IllegalStateException("Receipt scan timed out after 60 seconds. Please retry.", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Receipt scan failed", e)
+                throw IllegalStateException(e.localizedMessage ?: "Failed to scan receipt or quote.", e)
+            }
+        }
+
+    suspend fun arrangeDetailedProposalScope(
+        estimate: EstimateEntity,
+        lineItems: List<EstimateLineItemEntity>,
+        totalLaborHours: Double,
+        emergencyMultiplier: Double,
+        contractorCompany: String,
+        onProgress: (String) -> Unit = {}
+    ): ProposalScopeDraft = withContext(Dispatchers.IO) {
+        val promptText = buildString {
+            appendLine("You are a seasoned licensed general contractor preparing a polished, client-ready Scope of Work for a written construction proposal.")
+            appendLine("Arrange the raw field notes and estimate line items below into a clear, logically sequenced, professional Scope of Work that fills in standard construction details (prep, protection, installation standards, fastening/finishing, and cleanup) without inventing prices or unauthorized extra trades.")
+            appendLine("Rules:")
+            appendLine("- NEVER mention dollar prices, markups, or taxes (pricing is displayed separately in the financial summary).")
+            appendLine("- Group the work into 3 to 5 logical sequential phases (e.g., Phase 1: Site Preparation & Protection, Phase 2: Demolition / Rough Work, Phase 3: Primary Installation, Phase 4: Finishing & Final Walkthrough).")
+            appendLine("- Reference the actual materials, dimensions, and quantities naturally inside the phase tasks where helpful.")
+            appendLine("- Fill in missing professional details cleanly (e.g., code-compliant installation, work area dust/surface protection, daily tidiness, final broom-clean handoff, realistic schedule window based on total labor hours).")
+            appendLine("- Include any flagged field verification items inside assumptions_and_exclusions along with standard hidden-condition/permit clarifications.")
+            if (emergencyMultiplier > 1.0) {
+                appendLine("- Note clearly in the overview or schedule that this proposal reflects priority/emergency (${emergencyMultiplier}x labor) scheduling.")
+            }
+            appendLine()
+            appendLine("Contractor: ${contractorCompany.ifBlank { "Contractor" }}")
+            appendLine("Project Title: ${estimate.projectTitle.ifBlank { "(Not specified — generate a clean professional title)" }}")
+            appendLine("Client Name: ${estimate.clientName.ifBlank { "Homeowner / Client" }}")
+            appendLine("Job Address: ${estimate.jobAddress.ifBlank { "Property on file" }}")
+            appendLine("Raw Field Notes: ${estimate.scopeNotes.ifBlank { "(None provided — infer from line items)" }}")
+            appendLine("Total Estimated Labor Hours: $totalLaborHours hrs")
+            appendLine()
+            appendLine("Estimate Line Items:")
+            if (lineItems.isEmpty()) {
+                appendLine("- (No line items yet; organize based on the project title and field notes.)")
+            } else {
+                lineItems.forEachIndexed { index, item ->
+                    val verifyTag = if (item.needsVerification) {
+                        " [VERIFY ON SITE: ${item.verificationNote.ifBlank { "Confirm dimensions/conditions" }}]"
+                    } else ""
+                    appendLine(
+                        "${index + 1}. [${item.category}] ${item.itemName} — Qty: ${item.qty} ${item.unit} (+${item.wastePct}% waste), Labor: ${item.laborHours} hrs$verifyTag"
+                    )
+                }
+            }
+        }
+
+        val requestContent = content { text(promptText) }
+        val startMs = System.currentTimeMillis()
+        try {
+            val jsonString = try {
+                onProgress("Arranging professional scope with Gemini…")
+                collectStreamText(
+                    model = proposalScopeModel,
+                    request = requestContent,
+                    timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
+                ) { _, chars ->
+                    onProgress("Drafting proposal scope… ($chars chars)")
+                }
+            } catch (primaryTimeout: TimeoutCancellationException) {
+                Log.w(TAG, "Primary model timed out drafting proposal scope; retrying with $FAST_FALLBACK_MODEL_NAME")
+                onProgress("Retrying with fast Gemini Flash-Lite…")
+                collectStreamText(
+                    model = proposalScopeFallbackModel,
+                    request = requestContent,
+                    timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
+                ) { _, chars ->
+                    onProgress("Drafting proposal scope… ($chars chars)")
+                }
+            }
+
+            Log.d(TAG, "Proposal scope drafted in ${System.currentTimeMillis() - startMs}ms")
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Gemini returned an empty proposal scope response.")
+            }
+
+            val root = JSONObject(jsonString)
+            val polishedTitle = root.optString("polished_project_title", "").trim()
+            val overview = root.optString("project_overview", "").trim()
+            val protection = root.optString("site_protection_and_cleanup", "").trim()
+            val schedule = root.optString("estimated_schedule_note", "").trim()
+
+            val phasesArray = root.optJSONArray("phases")
+            val phases = buildList {
+                if (phasesArray != null) {
+                    for (i in 0 until phasesArray.length()) {
+                        val pObj = phasesArray.optJSONObject(i) ?: continue
+                        val pTitle = pObj.optString("phase_title", "").trim()
+                        val pSummary = pObj.optString("summary", "").trim()
+                        val tasksArr = pObj.optJSONArray("tasks")
+                        val tasks = buildList {
+                            if (tasksArr != null) {
+                                for (j in 0 until tasksArr.length()) {
+                                    val t = tasksArr.optString(j, "").trim()
+                                    if (t.isNotBlank()) add(t)
+                                }
+                            }
+                        }
+                        if (pTitle.isNotBlank() || tasks.isNotEmpty()) {
+                            add(ProposalScopePhase(phaseTitle = pTitle, summary = pSummary, tasks = tasks))
+                        }
+                    }
+                }
+            }
+
+            val exclArr = root.optJSONArray("assumptions_and_exclusions")
+            val exclusions = buildList {
+                if (exclArr != null) {
+                    for (i in 0 until exclArr.length()) {
+                        val ex = exclArr.optString(i, "").trim()
+                        if (ex.isNotBlank()) add(ex)
+                    }
+                }
+            }
+
+            ProposalScopeDraft(
+                polishedProjectTitle = polishedTitle,
+                projectOverview = overview,
+                phases = phases,
+                siteProtectionAndCleanup = protection,
+                estimatedScheduleNote = schedule,
+                assumptionsAndExclusions = exclusions
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Proposal scope drafting timed out", e)
+            throw IllegalStateException("Scope drafting timed out. Check your connection and retry.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Proposal scope drafting failed", e)
+            throw IllegalStateException(e.localizedMessage ?: "Failed to arrange detailed proposal scope.", e)
+        }
+    }
+
+    suspend fun transcribeVoiceMemo(
+        audioBytes: ByteArray,
+        projectTitle: String,
+        onProgress: (String) -> Unit = {}
+    ): VoiceMemoTranscriptionResult = withContext(Dispatchers.IO) {
+        val promptText = buildString {
+            appendLine("Transcribe this short onsite construction contractor voice memo accurately.")
+            if (projectTitle.isNotBlank()) {
+                appendLine("Project Context: $projectTitle")
+            }
+            appendLine("Rules:")
+            appendLine("- Preserve exact measurements, lumber sizes (e.g., 2x8, 6x6, 5/8\" Type X), quantities, material names, and client requests.")
+            appendLine("- Clean up filler words slightly for readability without omitting any technical detail or scope item.")
+            appendLine("- Also generate a concise 3–6 word suggested_title summarizing the verbal note.")
+        }.trimIndent()
+
+        val requestContent = content {
+            inlineData(audioBytes, "audio/mp4")
+            text(promptText)
+        }
+
+        try {
+            onProgress("Transcribing voice memo with Gemini…")
+            val jsonString = try {
+                collectStreamText(
+                    model = voiceMemoModel,
+                    request = requestContent,
+                    timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
+                ) { _, chars ->
+                    onProgress("Transcribing audio… ($chars chars)")
+                }
+            } catch (primaryTimeout: TimeoutCancellationException) {
+                Log.w(TAG, "Primary voice memo transcription timed out; retrying with $FAST_FALLBACK_MODEL_NAME", primaryTimeout)
+                onProgress("Retrying transcription with fast Gemini Flash-Lite…")
+                collectStreamText(
+                    model = voiceMemoFallbackModel,
+                    request = requestContent,
+                    timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
+                ) { _, chars ->
+                    onProgress("Transcribing audio… ($chars chars)")
+                }
+            }
+
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("Gemini returned an empty transcription.")
+            }
+            val root = JSONObject(jsonString)
+            val suggestedTitle = root.optString("suggested_title", "").trim()
+            val transcript = root.optString("transcript", "").trim()
+            if (transcript.isBlank()) {
+                throw IllegalStateException("No speech was detected in this voice memo.")
+            }
+            VoiceMemoTranscriptionResult(
+                suggestedTitle = suggestedTitle,
+                transcript = transcript
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Voice memo transcription timed out", e)
+            throw IllegalStateException("Voice memo transcription timed out. Check your connection and retry.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Voice memo transcription failed", e)
+            throw IllegalStateException(e.localizedMessage ?: "Failed to transcribe voice memo.", e)
+        }
+    }
+
+    suspend fun identifyMaterialFromBarcode(
+        rawCode: String,
+        formatLabel: String,
+        lowesItemHint: String,
+        nameHint: String
+    ): BarcodeLookupResult = withContext(Dispatchers.IO) {
+        val promptText = buildString {
+            appendLine("Identify this physical building supply or hardware product label scanned by a construction contractor.")
+            appendLine("Barcode / QR Format: $formatLabel")
+            appendLine("Raw Scanned Value: $rawCode")
+            if (lowesItemHint.isNotBlank()) appendLine("Parsed Lowe's Item # / Code Hint: $lowesItemHint")
+            if (nameHint.isNotBlank()) appendLine("Parsed Product Name Hint: $nameHint")
+            appendLine()
+            appendLine("Use Google Search to identify the exact product (preferring Lowe's to obtain the Lowe's Item #, or Home Depot, Menards, Simpson Strong-Tie, lumber/fastener/plumbing/electrical manufacturer) and return:")
+            appendLine("- found: true if matched to a real product, false if unrecognized")
+            appendLine("- lowes_item_number: Lowe's numeric Item # if found (preserving leading zeros), otherwise the cleaned UPC/barcode identifier")
+            appendLine("- item_name: clean material name with size/pack count")
+            appendLine("- category: one of Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, General")
+            appendLine("- unit: board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each")
+            appendLine("- unit_cost: current US retail price in USD per single unit")
+            appendLine("- default_labor_hrs: typical install labor hours per single unit (0 for boxes of fasteners/adhesives)")
+            appendLine("- standard_spec: brand/model/pack summary")
+        }.trimIndent()
+
+        try {
+            val response = withTimeout(AI_TIMEOUT_MS) {
+                groundedBarcodeModel.generateContent(promptText)
+            }
+            val jsonString = response.text
+                ?: throw IllegalStateException("Gemini returned an empty product lookup response.")
+            val root = JSONObject(jsonString)
+            val found = root.optBoolean("found", true)
+            val itemName = root.optString("item_name", "").trim()
+            if (!found || itemName.isBlank()) {
+                throw IllegalStateException("No matching retail product was found for code \"$rawCode\". You can enter the details manually below.")
+            }
+
+            val rawItemId = root.optString("lowes_item_number", "").trim()
+                .ifBlank { root.optString("sku_code", "").trim() }
+                .ifBlank { lowesItemHint }
+            val resolvedItemId = PriceBookIdNormalizer.resolveOrGenerate(raw = rawItemId, seed = itemName)
+            val category = root.optString("category", "General").ifBlank { "General" }
+            val unit = root.optString("unit", "each").ifBlank { "each" }
+            val unitCost = root.optDouble("unit_cost", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+            val laborHrs = root.optDouble("default_labor_hrs", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+            val spec = root.optString("standard_spec", "").trim()
+
+            val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
+            val sources = groundingMetadata?.groundingChunks
+                .orEmpty()
+                .mapNotNull { chunk ->
+                    val web = chunk.web ?: return@mapNotNull null
+                    val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val title = web.title?.takeIf { it.isNotBlank() } ?: uri
+                    GroundingSource(title = title, uri = uri)
+                }
+                .distinctBy { it.uri }
+
+            BarcodeLookupResult(
+                lowesItemNumber = resolvedItemId,
+                itemName = itemName,
+                category = category,
+                unit = unit,
+                unitCost = unitCost,
+                defaultLaborHrs = laborHrs,
+                standardSpec = spec,
+                sources = sources
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Barcode product lookup timed out", e)
+            throw IllegalStateException("Product lookup timed out. Check your connection or enter details manually.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Barcode product lookup failed", e)
+            throw IllegalStateException(e.localizedMessage ?: "Could not identify barcode online.", e)
+        }
+    }
+}

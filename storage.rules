@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// Firebase Storage security rules for JobSite Quote compressed job-site photo attachments.
+// Deploy via Firebase Console -> Storage -> Rules after enabling Firebase Storage.
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Compressed job-site & line-item photos: companies/{companyId}/jobs/{jobId}/photos/{photoFile}
+    match /companies/{companyId}/jobs/{jobId}/photos/{photoFile} {
+      allow read: if request.auth != null &&
+                     companyId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
+                     jobId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
+                     photoFile.matches('^[a-zA-Z0-9_\\-]{1,128}\\.jpg$');
+
+      allow write: if request.auth != null &&
+                      companyId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
+                      jobId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
+                      photoFile.matches('^[a-zA-Z0-9_\\-]{1,128}\\.jpg$') &&
+                      (
+                        request.resource == null ||
+                        (
+                          request.resource.size > 0 &&
+                          request.resource.size <= 5 * 1024 * 1024 &&
+                          request.resource.contentType.matches('image/jpeg')
+                        )
+                      );
+    }
+  }
+}

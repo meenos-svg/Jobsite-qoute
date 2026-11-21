@@ -1,0 +1,131 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.jobSiteDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "jobsite_quote_settings"
+)
+
+class SettingsStore(private val context: Context) {
+
+    private object Keys {
+        val HOURLY_LABOR_RATE = doublePreferencesKey("hourly_labor_rate")
+        val EMERGENCY_RATE_MULTIPLIER = doublePreferencesKey("emergency_rate_multiplier")
+        val MATERIAL_MARKUP_PCT = doublePreferencesKey("material_markup_pct")
+        val LABOR_MARKUP_PCT = doublePreferencesKey("labor_markup_pct")
+        val TAX_RATE_PCT = doublePreferencesKey("tax_rate_pct")
+        val TAX_MATERIALS_ONLY = booleanPreferencesKey("tax_materials_only")
+        val CONTRACTOR_COMPANY = stringPreferencesKey("contractor_company")
+        val CONTRACTOR_LICENSE = stringPreferencesKey("contractor_license")
+        val CONTRACTOR_PHONE = stringPreferencesKey("contractor_phone")
+        val CONTRACTOR_EMAIL = stringPreferencesKey("contractor_email")
+        val CONTRACTOR_ADDRESS = stringPreferencesKey("contractor_address")
+        val CONTRACTOR_CITY = stringPreferencesKey("contractor_city")
+        val CONTRACTOR_STATE = stringPreferencesKey("contractor_state")
+        val CONTRACTOR_ZIP = stringPreferencesKey("contractor_zip")
+        val CONTRACTOR_WEBSITE = stringPreferencesKey("contractor_website")
+        val CONTRACTOR_LOGO_PATH = stringPreferencesKey("contractor_logo_path")
+        val CONTRACTOR_LOGO_DATA_URL = stringPreferencesKey("contractor_logo_data_url")
+        val ACTIVE_ESTIMATE_ID = longPreferencesKey("active_estimate_id")
+        val LAST_SIGNED_IN_UID = stringPreferencesKey("last_signed_in_uid")
+        val LAST_ACTIVE_COMPANY_ID = stringPreferencesKey("last_active_company_id")
+    }
+
+    val settingsFlow: Flow<GlobalSettings> = context.jobSiteDataStore.data.map { prefs ->
+        val defaults = GlobalSettings()
+        val storedLicenses = prefs[Keys.CONTRACTOR_LICENSE]
+        val parsedLicenses = if (storedLicenses == null) {
+            defaults.contractorLicenses
+        } else {
+            GlobalSettings.parseLicenseInput(storedLicenses)
+        }
+        GlobalSettings(
+            hourlyLaborRate = prefs[Keys.HOURLY_LABOR_RATE] ?: defaults.hourlyLaborRate,
+            emergencyRateMultiplier = prefs[Keys.EMERGENCY_RATE_MULTIPLIER] ?: defaults.emergencyRateMultiplier,
+            materialMarkupPct = prefs[Keys.MATERIAL_MARKUP_PCT] ?: defaults.materialMarkupPct,
+            laborMarkupPct = prefs[Keys.LABOR_MARKUP_PCT] ?: defaults.laborMarkupPct,
+            taxRatePct = prefs[Keys.TAX_RATE_PCT] ?: defaults.taxRatePct,
+            taxMaterialsOnly = prefs[Keys.TAX_MATERIALS_ONLY] ?: defaults.taxMaterialsOnly,
+            contractorCompany = prefs[Keys.CONTRACTOR_COMPANY] ?: defaults.contractorCompany,
+            contractorLicenses = parsedLicenses,
+            contractorPhone = prefs[Keys.CONTRACTOR_PHONE] ?: defaults.contractorPhone,
+            contractorEmail = prefs[Keys.CONTRACTOR_EMAIL] ?: defaults.contractorEmail,
+            contractorAddress = prefs[Keys.CONTRACTOR_ADDRESS] ?: defaults.contractorAddress,
+            contractorCity = prefs[Keys.CONTRACTOR_CITY] ?: defaults.contractorCity,
+            contractorState = prefs[Keys.CONTRACTOR_STATE] ?: defaults.contractorState,
+            contractorZip = prefs[Keys.CONTRACTOR_ZIP] ?: defaults.contractorZip,
+            contractorWebsite = prefs[Keys.CONTRACTOR_WEBSITE] ?: defaults.contractorWebsite,
+            contractorLogoPath = prefs[Keys.CONTRACTOR_LOGO_PATH] ?: defaults.contractorLogoPath,
+            contractorLogoDataUrl = prefs[Keys.CONTRACTOR_LOGO_DATA_URL] ?: defaults.contractorLogoDataUrl
+        )
+    }
+
+    val activeEstimateIdFlow: Flow<Long?> = context.jobSiteDataStore.data.map { prefs ->
+        prefs[Keys.ACTIVE_ESTIMATE_ID]
+    }
+
+    suspend fun updateSettings(settings: GlobalSettings) {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.HOURLY_LABOR_RATE] = settings.hourlyLaborRate.coerceAtLeast(0.0)
+            prefs[Keys.EMERGENCY_RATE_MULTIPLIER] = settings.safeEmergencyMultiplier
+            prefs[Keys.MATERIAL_MARKUP_PCT] = settings.materialMarkupPct.coerceAtLeast(0.0)
+            prefs[Keys.LABOR_MARKUP_PCT] = settings.laborMarkupPct.coerceAtLeast(0.0)
+            prefs[Keys.TAX_RATE_PCT] = settings.taxRatePct.coerceAtLeast(0.0)
+            prefs[Keys.TAX_MATERIALS_ONLY] = settings.taxMaterialsOnly
+            prefs[Keys.CONTRACTOR_COMPANY] = settings.contractorCompany
+            prefs[Keys.CONTRACTOR_LICENSE] = settings.cleanLicenses.joinToString("\n")
+            prefs[Keys.CONTRACTOR_PHONE] = settings.contractorPhone
+            prefs[Keys.CONTRACTOR_EMAIL] = settings.contractorEmail
+            prefs[Keys.CONTRACTOR_ADDRESS] = settings.contractorAddress
+            prefs[Keys.CONTRACTOR_CITY] = settings.contractorCity
+            prefs[Keys.CONTRACTOR_STATE] = settings.contractorState
+            prefs[Keys.CONTRACTOR_ZIP] = settings.contractorZip
+            prefs[Keys.CONTRACTOR_WEBSITE] = settings.contractorWebsite
+            prefs[Keys.CONTRACTOR_LOGO_PATH] = settings.contractorLogoPath
+            prefs[Keys.CONTRACTOR_LOGO_DATA_URL] = settings.contractorLogoDataUrl
+        }
+    }
+
+    suspend fun setActiveEstimateId(estimateId: Long) {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_ESTIMATE_ID] = estimateId
+        }
+    }
+
+    suspend fun clearActiveEstimateId() {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs.remove(Keys.ACTIVE_ESTIMATE_ID)
+        }
+    }
+
+    suspend fun getLastSignedInUid(): String? =
+        context.jobSiteDataStore.data.first()[Keys.LAST_SIGNED_IN_UID]
+
+    suspend fun setLastSignedInUid(uid: String) {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.LAST_SIGNED_IN_UID] = uid
+        }
+    }
+
+    suspend fun getLastActiveCompanyId(): String? =
+        context.jobSiteDataStore.data.first()[Keys.LAST_ACTIVE_COMPANY_ID]
+
+    suspend fun setLastActiveCompanyId(companyId: String) {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.LAST_ACTIVE_COMPANY_ID] = companyId
+        }
+    }
+
+    suspend fun getCurrentSettingsSnapshot(): GlobalSettings = settingsFlow.first()
+}

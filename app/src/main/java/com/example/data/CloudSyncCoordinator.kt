@@ -1,0 +1,2126 @@
+package com.example.data
+
+import android.util.Log
+import com.example.domain.PnlDashboardSummary
+import com.example.domain.ProfitLossCalculator
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private const val SYNC_TAG = "CloudSyncCoordinator"
+
+enum class CloudSyncStatus {
+    INITIALIZING,
+    SYNCING,
+    SYNCED,
+    OFFLINE,
+    ERROR
+}
+
+data class CloudSyncUiState(
+    val status: CloudSyncStatus = CloudSyncStatus.INITIALIZING,
+    val lastSyncedAtMs: Long? = null,
+    val errorMessage: String? = null,
+    val companyId: String = "",
+    val companyName: String = "",
+    val companyOwnerUid: String = "",
+    val inviteCode: String = "",
+    val currentUserId: String = "",
+    val currentUserRole: String = CompanyRoles.MEMBER,
+    val teamMembers: List<CloudCompanyMember> = emptyList(),
+    val isTeamActionInProgress: Boolean = false,
+    val financialRecords: List<CloudCompanyFinancialRecord> = emptyList(),
+    val monthlyOverheadCost: Double = 0.0,
+    val overheadNotes: String = "",
+    val syncedEstimatesCount: Int = 0,
+    val syncedClientsCount: Int = 0,
+    val syncedPriceBookCount: Int = 0,
+    val syncedTemplatesCount: Int = 0,
+    val syncedReceiptIds: Set<Long> = emptySet(),
+    val activeCompanyJobsCount: Int = 0,
+    val syncedActiveJobEstimateIds: Set<Long> = emptySet(),
+    val dailyBatchRefreshUsed: Int = 0,
+    val dailyBatchRefreshLimit: Int = DAILY_BATCH_REFRESH_LIMIT
+) {
+    val isAdmin: Boolean
+        get() = currentUserRole == CompanyRoles.ADMIN
+
+    val dailyBatchRefreshRemaining: Int
+        get() = (dailyBatchRefreshLimit - dailyBatchRefreshUsed).coerceAtLeast(0)
+
+    val isDailyBatchRefreshLimitReached: Boolean
+        get() = dailyBatchRefreshUsed >= dailyBatchRefreshLimit
+}
+
+/**
+ * Coordinates bidirectional offline-first Room <-> Firestore Cloud Sync scoped strictly to
+ * [companyId] (`/companies/{companyId}/...`) so every linked team member shares the exact same
+ * Jobs, Clients, Proposals, Price Book, Templates, P&L source data, and 15/day refresh quota.
+ */
+class CloudSyncCoordinator(
+    private val localRepository: JobSiteRepository,
+    private val cloudRepository: FirestoreCloudSyncRepository,
+    private val settingsStore: SettingsStore,
+    private val currentUserId: String,
+    private val companyId: String,
+    private val initialUserRole: String,
+    private val scope: CoroutineScope
+) {
+    private val _syncState = MutableStateFlow(
+        CloudSyncUiState(
+            companyId = companyId,
+            currentUserId = currentUserId,
+            currentUserRole = initialUserRole
+        )
+    )
+    val syncState: StateFlow<CloudSyncUiState> = _syncState.asStateFlow()
+
+    private val syncMutex = Mutex()
+    private val activeJobs = mutableListOf<Job>()
+    private var financialsListenerJob: Job? = null
+
+    @Volatile
+    private var isStopped = false
+
+    @Volatile
+    private var applyingRemoteSnapshot = false
+
+    // Last-synced fingerprints for diff-based incremental uploads
+    private var syncedEstimates: Map<Long, EstimateEntity> = emptyMap()
+    private var syncedLineItems: Map<Long, EstimateLineItemEntity> = emptyMap()
+    private var syncedClients: Map<Long, ClientEntity> = emptyMap()
+    private var syncedPriceBook: Map<String, PriceBookItemEntity> = emptyMap()
+    private var syncedTemplates: Map<Long, EstimateTemplateEntity> = emptyMap()
+    private var syncedTemplateItems: Map<Long, EstimateTemplateItemEntity> = emptyMap()
+    private var syncedReceipts: Map<Long, JobReceiptEntity> = emptyMap()
+    private var syncedChangeOrders: Map<Long, ChangeOrderEntity> = emptyMap()
+    private var syncedJobPhotoIds: Set<String> = emptySet()
+    private var syncedSettings: GlobalSettings? = null
+    private val photoStorageService = FirebaseJobPhotoStorageService()
+
+    fun start() {
+        if (currentUserId.isBlank() || companyId.isBlank()) return
+        isStopped = false
+        val bootstrapJob = scope.launch {
+            try {
+                reconcileWorkspaceSwitchIfNeeded()
+                val initialOk = performBidirectionalSyncInternal()
+                if (!isStopped) {
+                    startRealtimeCloudListeners()
+                    startLocalPushWatchers()
+                    if (!initialOk) {
+                        val online = runCatching { localRepository.isOnlineFlow.first() }.getOrDefault(true)
+                        if (!online) {
+                            _syncState.update {
+                                it.copy(
+                                    status = CloudSyncStatus.OFFLINE,
+                                    errorMessage = "Offline — changes stay saved on this device and will sync to your company workspace when online."
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(SYNC_TAG, "Cloud sync startup failed", e)
+                _syncState.update {
+                    it.copy(
+                        status = CloudSyncStatus.ERROR,
+                        errorMessage = friendlySyncError(e)
+                    )
+                }
+            }
+        }
+        activeJobs.add(bootstrapJob)
+    }
+
+    fun syncNow() {
+        if (isStopped || currentUserId.isBlank() || companyId.isBlank()) return
+        val job = scope.launch {
+            performBidirectionalSyncInternal()
+        }
+        activeJobs.add(job)
+    }
+
+    fun setTeamActionInProgress(inProgress: Boolean) {
+        _syncState.update { it.copy(isTeamActionInProgress = inProgress) }
+    }
+
+    /**
+     * Immediately cancels all Firestore snapshot listeners and local-push coroutines.
+     * Call inside NonCancellable BEFORE Firebase.auth.signOut() or company switch to prevent PERMISSION_DENIED races.
+     */
+    fun stop() {
+        isStopped = true
+        financialsListenerJob?.cancel()
+        financialsListenerJob = null
+        activeJobs.forEach { it.cancel() }
+        activeJobs.clear()
+    }
+
+    /**
+     * Immediately uploads a newly logged job receipt (and any updated Price Book items)
+     * to the company Firestore workspace under `/companies/{companyId}/receipts`, returning
+     * once the server write completes so the receipt processing UI can show live sync confirmation.
+     */
+    suspend fun pushReceiptNow(
+        receipt: JobReceiptEntity,
+        updatedPriceBookItems: List<PriceBookItemEntity> = emptyList()
+    ): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        if (receipt.estimateId !in syncedEstimates) {
+            val parentEst = localRepository.getAllEstimatesSnapshot().firstOrNull { it.id == receipt.estimateId }
+            if (parentEst != null) {
+                val parentRes = cloudRepository.upsertEstimate(currentUserId, companyId, parentEst)
+                if (parentRes.isFailure) {
+                    val err = parentRes.exceptionOrNull()!!
+                    reportPushFailure(err)
+                    return Result.failure(err)
+                }
+                syncedEstimates = syncedEstimates + (parentEst.id to parentEst)
+            }
+        }
+
+        val receiptRes = cloudRepository.upsertReceipt(currentUserId, companyId, receipt)
+        if (receiptRes.isFailure) {
+            val err = receiptRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        syncedReceipts = syncedReceipts + (receipt.id to receipt)
+
+        var pbFailure: Throwable? = null
+        updatedPriceBookItems.forEach { pb ->
+            cloudRepository.upsertPriceBookItem(currentUserId, companyId, pb)
+                .onSuccess { syncedPriceBook = syncedPriceBook + (pb.lowes_item_number to pb) }
+                .onFailure { if (pbFailure == null) pbFailure = it }
+        }
+
+        if (pbFailure != null) {
+            reportPushFailure(pbFailure!!)
+            _syncState.update { it.copy(syncedReceiptIds = syncedReceipts.keys) }
+            return Result.failure(pbFailure!!)
+        }
+
+        _syncState.update {
+            it.copy(
+                status = CloudSyncStatus.SYNCED,
+                lastSyncedAtMs = System.currentTimeMillis(),
+                errorMessage = null,
+                syncedEstimatesCount = syncedEstimates.size,
+                syncedPriceBookCount = syncedPriceBook.size,
+                syncedReceiptIds = syncedReceipts.keys
+            )
+        }
+        Result.success(Unit)
+    }
+
+    /**
+     * Immediately batch-writes one or more Price Book items directly to
+     * `companies/{companyId}/price_book/{lowes_item_number}` with `SetOptions.merge()`.
+     * Returns the exact number of items written to Firestore, or the exact Firestore error.
+     */
+    suspend fun pushPriceBookItemsNow(
+        items: List<PriceBookItemEntity>
+    ): Result<Int> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        if (items.isEmpty()) return Result.success(0)
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        val normalizedItems = items.map { item ->
+            val cleanId = PriceBookIdNormalizer.resolveOrGenerate(
+                raw = item.lowes_item_number,
+                seed = "${item.category}|${item.itemName}"
+            )
+            item.copy(lowes_item_number = cleanId)
+        }
+        val result = cloudRepository.upsertPriceBookItemsBatch(currentUserId, companyId, normalizedItems)
+        result.onSuccess {
+            val updatedMap = syncedPriceBook.toMutableMap()
+            normalizedItems.forEach { pb -> updatedMap[pb.lowes_item_number] = pb }
+            syncedPriceBook = updatedMap
+            _syncState.update {
+                it.copy(
+                    status = CloudSyncStatus.SYNCED,
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                    errorMessage = null,
+                    syncedPriceBookCount = syncedPriceBook.size
+                )
+            }
+        }.onFailure { error ->
+            reportPushFailure(error)
+        }
+        result
+    }
+
+    /**
+     * Immediately uploads receipt-derived Price Book updates and optional estimate line items
+     * to the company Firestore workspace so the receipt processing screen can confirm sync completion.
+     */
+    suspend fun pushPriceBookAndLineItemsNow(
+        updatedPriceBookItems: List<PriceBookItemEntity>,
+        addedLineItems: List<EstimateLineItemEntity> = emptyList()
+    ): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        var firstFailure: Throwable? = null
+
+        if (updatedPriceBookItems.isNotEmpty()) {
+            val normalizedItems = updatedPriceBookItems.map { item ->
+                val cleanId = PriceBookIdNormalizer.resolveOrGenerate(
+                    raw = item.lowes_item_number,
+                    seed = "${item.category}|${item.itemName}"
+                )
+                item.copy(lowes_item_number = cleanId)
+            }
+            cloudRepository.upsertPriceBookItemsBatch(currentUserId, companyId, normalizedItems)
+                .onSuccess {
+                    val updatedMap = syncedPriceBook.toMutableMap()
+                    normalizedItems.forEach { pb -> updatedMap[pb.lowes_item_number] = pb }
+                    syncedPriceBook = updatedMap
+                }
+                .onFailure { if (firstFailure == null) firstFailure = it }
+        }
+
+        if (addedLineItems.isNotEmpty()) {
+            val localEsts = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+            addedLineItems.map { it.estimateId }.distinct().forEach { estId ->
+                if (estId !in syncedEstimates) {
+                    localEsts[estId]?.let { parentEst ->
+                        cloudRepository.upsertEstimate(currentUserId, companyId, parentEst)
+                            .onSuccess { syncedEstimates = syncedEstimates + (estId to parentEst) }
+                            .onFailure { if (firstFailure == null) firstFailure = it }
+                    }
+                }
+            }
+            addedLineItems.forEach { li ->
+                if (li.estimateId in syncedEstimates) {
+                    cloudRepository.upsertLineItem(currentUserId, companyId, li)
+                        .onSuccess { syncedLineItems = syncedLineItems + (li.id to li) }
+                        .onFailure { if (firstFailure == null) firstFailure = it }
+                }
+            }
+        }
+
+        if (firstFailure != null) {
+            reportPushFailure(firstFailure!!)
+            return Result.failure(firstFailure!!)
+        }
+
+        _syncState.update {
+            it.copy(
+                status = CloudSyncStatus.SYNCED,
+                lastSyncedAtMs = System.currentTimeMillis(),
+                errorMessage = null,
+                syncedEstimatesCount = syncedEstimates.size,
+                syncedPriceBookCount = syncedPriceBook.size
+            )
+        }
+        Result.success(Unit)
+    }
+
+    /**
+     * Immediately publishes a converted Won / In Progress job and its locked [ApprovedScopeSnapshot]
+     * to BOTH `/companies/{companyId}/estimates/est_{id}` and `/companies/{companyId}/jobs/job_{id}`
+     * so all linked crew members receive the active field scope and Material Shopping List right away.
+     */
+    suspend fun publishActiveJobNow(
+        estimate: EstimateEntity,
+        snapshot: ApprovedScopeSnapshot,
+        currentLineItems: List<EstimateLineItemEntity>,
+        priceBook: List<PriceBookItemEntity>
+    ): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        val estRes = cloudRepository.upsertEstimate(currentUserId, companyId, estimate)
+        if (estRes.isFailure) {
+            val err = estRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        syncedEstimates = syncedEstimates + (estimate.id to estimate)
+
+        var lineFailure: Throwable? = null
+        currentLineItems.forEach { li ->
+            if (syncedLineItems[li.id] != li) {
+                cloudRepository.upsertLineItem(currentUserId, companyId, li)
+                    .onSuccess { syncedLineItems = syncedLineItems + (li.id to li) }
+                    .onFailure { if (lineFailure == null) lineFailure = it }
+            }
+        }
+
+        val approvedCos = localRepository.getChangeOrdersForEstimate(estimate.id).filter { it.isApproved }
+        val jobRes = cloudRepository.upsertActiveCompanyJob(
+            userId = currentUserId,
+            companyId = companyId,
+            estimate = estimate,
+            snapshot = snapshot,
+            currentLineItems = currentLineItems,
+            priceBook = priceBook,
+            approvedChangeOrders = approvedCos
+        )
+        if (jobRes.isFailure) {
+            val err = jobRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        if (lineFailure != null) {
+            reportPushFailure(lineFailure!!)
+            return Result.failure(lineFailure!!)
+        }
+
+        _syncState.update { state ->
+            val updatedIds = state.syncedActiveJobEstimateIds + estimate.id
+            state.copy(
+                status = CloudSyncStatus.SYNCED,
+                lastSyncedAtMs = System.currentTimeMillis(),
+                errorMessage = null,
+                syncedEstimatesCount = syncedEstimates.size,
+                syncedActiveJobEstimateIds = updatedIds,
+                activeCompanyJobsCount = maxOf(state.activeCompanyJobsCount, updatedIds.size)
+            )
+        }
+        Result.success(Unit)
+    }
+
+    /**
+     * Immediately pushes a created/updated/toggled Change Order to `/companies/{companyId}/changeOrders`
+     * and refreshes the active company job's Material Shopping List when the parent job is Won / In Progress.
+     */
+    suspend fun pushChangeOrderNow(changeOrder: ChangeOrderEntity): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        if (changeOrder.estimateId !in syncedEstimates) {
+            val parentEst = localRepository.getAllEstimatesSnapshot().firstOrNull { it.id == changeOrder.estimateId }
+            if (parentEst != null) {
+                val parentRes = cloudRepository.upsertEstimate(currentUserId, companyId, parentEst)
+                if (parentRes.isFailure) {
+                    val err = parentRes.exceptionOrNull()!!
+                    reportPushFailure(err)
+                    return Result.failure(err)
+                }
+                syncedEstimates = syncedEstimates + (parentEst.id to parentEst)
+            }
+        }
+
+        val coRes = cloudRepository.upsertChangeOrder(currentUserId, companyId, changeOrder)
+        if (coRes.isFailure) {
+            val err = coRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        syncedChangeOrders = syncedChangeOrders + (changeOrder.id to changeOrder)
+
+        val jobRefreshErr = refreshActiveJobMaterialListIfNeeded(changeOrder.estimateId)
+        if (jobRefreshErr != null) {
+            reportPushFailure(jobRefreshErr)
+            return Result.failure(jobRefreshErr)
+        }
+
+        markSyncedNow()
+        Result.success(Unit)
+    }
+
+    /**
+     * Immediately deletes a Change Order from `/companies/{companyId}/changeOrders` and updates the
+     * active job's Material Shopping List if needed.
+     */
+    suspend fun deleteChangeOrderNow(changeOrder: ChangeOrderEntity): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        val delRes = cloudRepository.deleteChangeOrder(currentUserId, companyId, changeOrder.id)
+        if (delRes.isFailure) {
+            val err = delRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        syncedChangeOrders = syncedChangeOrders - changeOrder.id
+
+        val jobRefreshErr = refreshActiveJobMaterialListIfNeeded(changeOrder.estimateId)
+        if (jobRefreshErr != null) {
+            reportPushFailure(jobRefreshErr)
+            return Result.failure(jobRefreshErr)
+        }
+
+        markSyncedNow()
+        Result.success(Unit)
+    }
+
+    /**
+     * Uploads a compressed job-site photo (max 1200px width, JPEG 0.75) to Firebase Storage at
+     * `companies/{companyId}/jobs/{jobId}/photos/{photoId}.jpg` and syncs its metadata & field note
+     * to Firestore under `/companies/{companyId}/jobPhotos/{photoId}` for live crew visibility.
+     */
+    suspend fun uploadAndSyncJobPhotoNow(photo: ProjectPhotoEntity): Result<ProjectPhotoEntity> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        val docId = CloudDocIds.jobPhotoDocId(photo.remotePhotoId, photo.id)
+        val uploadOutcome = if (photo.downloadUrl.isBlank() && photo.filePath.isNotBlank()) {
+            photoStorageService.uploadCompressedPhotoFile(
+                companyId = companyId,
+                estimateLocalId = photo.estimateId,
+                photoDocId = docId,
+                localFilePath = photo.filePath,
+                uploadedByUid = photo.uploadedByUid.ifBlank { currentUserId },
+                uploadedByName = photo.uploadedByName,
+                lineItemLocalId = photo.lineItemId,
+                caption = photo.caption
+            )
+        } else {
+            PhotoStorageUploadOutcome(
+                storagePath = photo.storagePath.ifBlank {
+                    com.example.domain.JobPhotoCompressor.buildFirebaseStoragePath(companyId, photo.estimateId, docId)
+                },
+                downloadUrl = photo.downloadUrl.takeIf { it.isNotBlank() },
+                uploadedToStorage = photo.downloadUrl.isNotBlank()
+            )
+        }
+
+        val resolvedSyncStatus = when {
+            uploadOutcome.uploadedToStorage && !uploadOutcome.downloadUrl.isNullOrBlank() ->
+                PhotoSyncStatus.SYNCED.wireValue
+            else ->
+                PhotoSyncStatus.STORAGE_PENDING.wireValue
+        }
+
+        val updatedPhoto = photo.copy(
+            remotePhotoId = docId,
+            storagePath = uploadOutcome.storagePath,
+            downloadUrl = uploadOutcome.downloadUrl.orEmpty(),
+            syncStatus = resolvedSyncStatus
+        )
+        localRepository.updateProjectPhoto(updatedPhoto)
+
+        val fsRes = cloudRepository.upsertJobPhoto(currentUserId, companyId, updatedPhoto)
+        if (fsRes.isFailure) {
+            val failedLocal = updatedPhoto.copy(syncStatus = PhotoSyncStatus.ERROR.wireValue)
+            localRepository.updateProjectPhoto(failedLocal)
+            val err = fsRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+
+        syncedJobPhotoIds = syncedJobPhotoIds + docId
+        markSyncedNow()
+        Result.success(updatedPhoto)
+    }
+
+    suspend fun updateJobPhotoNow(photo: ProjectPhotoEntity): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val docId = CloudDocIds.jobPhotoDocId(photo.remotePhotoId, photo.id)
+        val target = if (photo.remotePhotoId.isBlank()) photo.copy(remotePhotoId = docId) else photo
+        val res = cloudRepository.upsertJobPhoto(currentUserId, companyId, target)
+        if (res.isFailure) {
+            val err = res.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        syncedJobPhotoIds = syncedJobPhotoIds + docId
+        markSyncedNow()
+        Result.success(Unit)
+    }
+
+    suspend fun deleteJobPhotoNow(photo: ProjectPhotoEntity): Result<Unit> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val docId = photo.remotePhotoId.ifBlank { CloudDocIds.jobPhotoDocId("", photo.id) }
+        if (photo.storagePath.isNotBlank()) {
+            photoStorageService.deletePhoto(photo.storagePath)
+        }
+        val res = cloudRepository.deleteJobPhoto(currentUserId, companyId, docId)
+        if (res.isFailure) {
+            val err = res.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        syncedJobPhotoIds = syncedJobPhotoIds - docId
+        markSyncedNow()
+        Result.success(Unit)
+    }
+
+    private suspend fun refreshActiveJobMaterialListIfNeeded(estimateId: Long): Throwable? {
+        val parentEst = localRepository.getAllEstimatesSnapshot().firstOrNull { it.id == estimateId } ?: return null
+        val snapshot = parentEst.approvedScopeSnapshot() ?: return null
+        if (!parentEst.estimateStatus().isApprovedOrWon) return null
+        val currentLines = localRepository.getLineItemsSnapshot(estimateId)
+        val priceBook = localRepository.getPriceBookSnapshot()
+        val approvedCos = localRepository.getChangeOrdersForEstimate(estimateId).filter { it.isApproved }
+        return cloudRepository.upsertActiveCompanyJob(
+            userId = currentUserId,
+            companyId = companyId,
+            estimate = parentEst,
+            snapshot = snapshot,
+            currentLineItems = currentLines,
+            priceBook = priceBook,
+            approvedChangeOrders = approvedCos
+        ).exceptionOrNull()
+    }
+
+    /**
+     * Persists the company's sensitive P&L summary & monthly overhead to `/companies/{companyId}/financials/pnl_summary`.
+     * Strictly gated to `admin` users; Firestore Security Rules also reject non-admin writes.
+     */
+    suspend fun syncAdminFinancialSummary(
+        summary: PnlDashboardSummary,
+        targetMarginPct: Double,
+        monthlyOverheadCost: Double,
+        notes: String
+    ): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        if (!_syncState.value.isAdmin) {
+            return Result.failure(SecurityException("Only company admins can update private financial records."))
+        }
+        val cleanOverhead = monthlyOverheadCost.coerceAtLeast(0.0)
+        val totalRev = summary.totalRevenue.toDouble().coerceAtLeast(0.0)
+        val totalCost = summary.totalCosts.toDouble().coerceAtLeast(0.0)
+        val netProfitAfterOverhead = summary.netProfit.toDouble() - cleanOverhead
+        val record = CloudCompanyFinancialRecord(
+            id = CloudCompanyFinancialRecord.FINANCIAL_SUMMARY_DOC_ID,
+            companyId = companyId,
+            recordType = CloudCompanyFinancialRecord.RECORD_TYPE_SUMMARY,
+            title = "Company P&L & Overhead Summary",
+            totalRevenue = totalRev,
+            totalMaterialCost = totalCost,
+            totalLaborCost = 0.0,
+            monthlyOverheadCost = cleanOverhead,
+            totalNetProfit = netProfitAfterOverhead,
+            profitMarginPct = summary.profitMarginPct,
+            targetMarginPct = targetMarginPct.coerceIn(0.0, 100.0),
+            jobCount = summary.jobRows.size,
+            lowMarginCount = summary.lowMarginCount,
+            notes = notes.trim(),
+            updatedByUid = currentUserId
+        )
+        val summarySaveResult = cloudRepository.upsertCompanyFinancialRecord(
+            userId = currentUserId,
+            companyId = companyId,
+            docId = CloudCompanyFinancialRecord.FINANCIAL_SUMMARY_DOC_ID,
+            record = record
+        )
+        if (summarySaveResult.isFailure) return summarySaveResult
+
+        // Also record an Admin-only monthly snapshot under `/companies/{companyId}/financials/monthly_YYYY-MM`
+        // so the Overhead vs. Profit Monthly Trend chart retains historical monthly overhead & profit figures.
+        val ymKey = ProfitLossCalculator.currentYearMonthKey()
+        val monthDocId = CloudCompanyFinancialRecord.monthlySnapshotDocId(ymKey)
+        val currentMonthPoint = summary.allTimeMonthlySeries.firstOrNull { it.yearMonthKey == ymKey }
+        val monthRev = (currentMonthPoint?.revenue?.toDouble() ?: 0.0).coerceAtLeast(0.0)
+        val monthCost = (currentMonthPoint?.quotedCost?.toDouble() ?: 0.0).coerceAtLeast(0.0)
+        val monthQuotedProfit = currentMonthPoint?.quotedNetProfit?.toDouble() ?: 0.0
+        val monthNetAfterOverhead = monthQuotedProfit - cleanOverhead
+        val monthMarginPct = if (monthRev > 0.0) {
+            ((monthQuotedProfit / monthRev) * 100.0).coerceIn(-1000.0, 1000.0)
+        } else {
+            0.0
+        }
+        val monthlySnapshotRecord = CloudCompanyFinancialRecord(
+            id = monthDocId,
+            companyId = companyId,
+            recordType = CloudCompanyFinancialRecord.RECORD_TYPE_OVERHEAD,
+            title = "Monthly Overhead Snapshot ($ymKey)",
+            totalRevenue = monthRev,
+            totalMaterialCost = monthCost,
+            totalLaborCost = 0.0,
+            monthlyOverheadCost = cleanOverhead,
+            totalNetProfit = monthNetAfterOverhead,
+            profitMarginPct = monthMarginPct,
+            targetMarginPct = targetMarginPct.coerceIn(0.0, 100.0),
+            jobCount = currentMonthPoint?.jobCount ?: 0,
+            lowMarginCount = 0,
+            notes = notes.trim(),
+            updatedByUid = currentUserId
+        )
+        val snapshotResult = cloudRepository.upsertCompanyFinancialRecord(
+            userId = currentUserId,
+            companyId = companyId,
+            docId = monthDocId,
+            record = monthlySnapshotRecord
+        )
+        if (snapshotResult.isFailure) {
+            Log.w(SYNC_TAG, "Monthly overhead snapshot ($monthDocId) failed to sync", snapshotResult.exceptionOrNull())
+        }
+
+        _syncState.update { state ->
+            val updatedRecords = state.financialRecords
+                .filterNot { it.id == record.id || it.id == monthlySnapshotRecord.id } +
+                listOf(record, monthlySnapshotRecord)
+            state.copy(
+                financialRecords = updatedRecords,
+                monthlyOverheadCost = cleanOverhead,
+                overheadNotes = notes.trim(),
+                lastSyncedAtMs = System.currentTimeMillis()
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    private fun updateAdminFinancialsListener(isAdmin: Boolean) {
+        if (isStopped) return
+        if (isAdmin) {
+            if (financialsListenerJob?.isActive == true) return
+            financialsListenerJob = scope.launch {
+                cloudRepository.observeCompanyFinancials(currentUserId, companyId)
+                    .catch { error ->
+                        if (isFirestorePermissionDenied(error)) {
+                            // Role was demoted concurrently; clear private financial cache silently
+                            _syncState.update {
+                                it.copy(
+                                    financialRecords = emptyList(),
+                                    monthlyOverheadCost = 0.0,
+                                    overheadNotes = ""
+                                )
+                            }
+                        } else {
+                            handleListenerStreamError(error, "financials")
+                        }
+                    }
+                    .collectLatest { records ->
+                        if (isStopped || !_syncState.value.isAdmin) return@collectLatest
+                        val summaryDoc = records.firstOrNull {
+                            it.id == CloudCompanyFinancialRecord.FINANCIAL_SUMMARY_DOC_ID
+                        } ?: records.firstOrNull {
+                            it.recordType == CloudCompanyFinancialRecord.RECORD_TYPE_SUMMARY
+                        } ?: records.firstOrNull()
+                        _syncState.update { state ->
+                            state.copy(
+                                financialRecords = records,
+                                monthlyOverheadCost = summaryDoc?.monthlyOverheadCost ?: state.monthlyOverheadCost,
+                                overheadNotes = summaryDoc?.notes ?: state.overheadNotes
+                            )
+                        }
+                    }
+            }
+        } else {
+            financialsListenerJob?.cancel()
+            financialsListenerJob = null
+            _syncState.update { state ->
+                if (state.financialRecords.isEmpty() && state.monthlyOverheadCost == 0.0 && state.overheadNotes.isEmpty()) {
+                    state
+                } else {
+                    state.copy(
+                        financialRecords = emptyList(),
+                        monthlyOverheadCost = 0.0,
+                        overheadNotes = ""
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun reconcileWorkspaceSwitchIfNeeded() {
+        val previousUid = settingsStore.getLastSignedInUid()
+        val previousCompanyId = settingsStore.getLastActiveCompanyId()
+        val userChanged = !previousUid.isNullOrBlank() && previousUid != currentUserId
+        val companyChanged = !previousCompanyId.isNullOrBlank() && previousCompanyId != companyId
+        if (userChanged || companyChanged) {
+            Log.d(SYNC_TAG, "Switching company workspace cache; clearing prior Room tables.")
+            localRepository.clearLocalAccountCache()
+        }
+        settingsStore.setLastSignedInUid(currentUserId)
+        settingsStore.setLastActiveCompanyId(companyId)
+    }
+
+    private suspend fun performBidirectionalSyncInternal(): Boolean = syncMutex.withLock {
+        if (isStopped) return false
+        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+
+        var cloudResult = cloudRepository.fetchAllCompanyData(currentUserId, companyId)
+        if (cloudResult.isFailure && isFirestorePermissionDenied(cloudResult.exceptionOrNull()!!)) {
+            // Brief retry in case membership commit just landed on the backend
+            delay(500L)
+            if (!isStopped) {
+                cloudResult = cloudRepository.fetchAllCompanyData(currentUserId, companyId)
+            }
+        }
+        val cloudSnapshot = cloudResult.getOrElse { error ->
+            val online = runCatching { localRepository.isOnlineFlow.first() }.getOrDefault(true)
+            localRepository.ensureInitialized()
+            _syncState.update {
+                it.copy(
+                    status = if (online) CloudSyncStatus.ERROR else CloudSyncStatus.OFFLINE,
+                    errorMessage = if (online) friendlySyncError(error)
+                    else "Offline — working from local company cache."
+                )
+            }
+            return false
+        }
+
+        applyingRemoteSnapshot = true
+        try {
+            val remoteCompany = cloudSnapshot.company
+            val currentSettings = settingsStore.getCurrentSettingsSnapshot()
+            val effectiveSettings = if (remoteCompany != null) {
+                val resolvedLogoPath = if (remoteCompany.contractorLogoDataUrl.isNotBlank()) {
+                    localRepository.materializeCompanyLogoFromDataUrl(
+                        dataUrl = remoteCompany.contractorLogoDataUrl,
+                        existingPath = currentSettings.contractorLogoPath
+                    )
+                } else if (currentSettings.contractorLogoDataUrl.isNotBlank()) {
+                    // Remote explicitly cleared logo
+                    localRepository.deleteCompanyLogoFile(currentSettings.contractorLogoPath)
+                    ""
+                } else {
+                    currentSettings.contractorLogoPath
+                }
+                val merged = remoteCompany.toGlobalSettings(resolvedLogoPath)
+                settingsStore.updateSettings(merged)
+                merged
+            } else {
+                currentSettings
+            }
+
+            // Merge Cloud -> Local Room (newer timestamp wins; cloud records missing locally get inserted)
+            val localClientsById = localRepository.getAllClientsSnapshot().associateBy { it.id }
+            cloudSnapshot.clients.forEach { cloudClient ->
+                if (cloudClient.localId >= 1L) {
+                    val local = localClientsById[cloudClient.localId]
+                    if (local == null || cloudClient.clientUpdatedAtMs >= local.updatedAt) {
+                        localRepository.upsertClientFromCloud(cloudClient.toLocalEntity())
+                    }
+                }
+            }
+
+            val localPriceBookById = localRepository.getPriceBookSnapshot()
+                .associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
+            cloudSnapshot.priceBook.forEach { cloudPb ->
+                val resolvedId = cloudPb.resolvedLowesItemNumber()
+                if (resolvedId.isNotBlank()) {
+                    val local = localPriceBookById[resolvedId]
+                    val remoteUpdatedMs = cloudPb.effectiveLastUpdatedMs()
+                    if (local == null || remoteUpdatedMs >= local.lastUpdated) {
+                        localRepository.upsertPriceBookItem(cloudPb.toLocalEntity())
+                    }
+                }
+            }
+
+            val localTemplatesById = localRepository.getAllTemplatesSnapshot().associateBy { it.id }
+            cloudSnapshot.templates.forEach { cloudTpl ->
+                if (cloudTpl.localId >= 1L) {
+                    val local = localTemplatesById[cloudTpl.localId]
+                    if (local == null || cloudTpl.clientUpdatedAtMs >= local.updatedAt) {
+                        localRepository.upsertTemplateFromCloud(cloudTpl.toLocalEntity())
+                    }
+                    cloudSnapshot.templateItemsByTemplateLocalId[cloudTpl.localId].orEmpty().forEach { item ->
+                        if (item.localId >= 1L) {
+                            localRepository.upsertTemplateItemFromCloud(item.toLocalEntity())
+                        }
+                    }
+                }
+            }
+
+            val localEstimatesById = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+            cloudSnapshot.estimates.forEach { cloudEst ->
+                if (cloudEst.localId >= 1L) {
+                    val local = localEstimatesById[cloudEst.localId]
+                    if (local == null || cloudEst.clientUpdatedAtMs >= local.updatedAt) {
+                        localRepository.upsertEstimateFromCloud(
+                            cloudEst.toLocalEntity(existingLocalPhotoPaths = local?.photoPathsSerialized.orEmpty())
+                        )
+                    }
+                    cloudSnapshot.lineItemsByEstimateLocalId[cloudEst.localId].orEmpty().forEach { li ->
+                        if (li.localId >= 1L) {
+                            localRepository.upsertLineItemFromCloud(li.toLocalEntity())
+                        }
+                    }
+                }
+            }
+
+            // Merge job receipts & change orders AFTER estimates are present locally so foreign-key constraints are satisfied
+            val mergedEstimateIds = localRepository.getAllEstimatesSnapshot().map { it.id }.toSet()
+            val localReceiptsById = localRepository.getAllReceiptsSnapshot().associateBy { it.id }
+            cloudSnapshot.receipts.forEach { cloudRec ->
+                if (cloudRec.localId >= 1L && cloudRec.estimateLocalId in mergedEstimateIds) {
+                    val local = localReceiptsById[cloudRec.localId]
+                    if (local == null || cloudRec.clientUpdatedAtMs >= local.updatedAt) {
+                        localRepository.upsertReceiptFromCloud(
+                            cloudRec.toLocalEntity(existingLocalPhotoPath = local?.photoPath.orEmpty())
+                        )
+                    }
+                }
+            }
+
+            val localChangeOrdersById = localRepository.getAllChangeOrdersSnapshot().associateBy { it.id }
+            cloudSnapshot.changeOrders.forEach { cloudCo ->
+                if (cloudCo.localId >= 1L && cloudCo.estimateLocalId in mergedEstimateIds) {
+                    val local = localChangeOrdersById[cloudCo.localId]
+                    if (local == null || cloudCo.clientUpdatedAtMs >= local.updatedAt) {
+                        localRepository.upsertChangeOrderFromCloud(cloudCo.toLocalEntity())
+                    }
+                }
+            }
+
+            val localPhotosByRemote = localRepository.getAllProjectPhotosSnapshot()
+                .filter { it.remotePhotoId.isNotBlank() }
+                .associateBy { it.remotePhotoId }
+            cloudSnapshot.jobPhotos.forEach { cloudPhoto ->
+                if (cloudPhoto.estimateLocalId in mergedEstimateIds) {
+                    val docId = cloudPhoto.photoId.ifBlank { cloudPhoto.id }
+                    val existingLocal = localPhotosByRemote[docId]
+                    localRepository.upsertProjectPhotoFromCloud(
+                        cloudPhoto.toLocalEntity(existingLocalFilePath = existingLocal?.filePath.orEmpty())
+                    )
+                }
+            }
+
+            // Ensure starter Price Book / Templates / Initial Estimate exist for brand-new companies
+            localRepository.ensureInitialized()
+
+            // Push Local -> Cloud for any records missing or newer locally
+            var firstError: Throwable? = null
+
+            val finalClients = localRepository.getAllClientsSnapshot()
+            val cloudClientsById = cloudSnapshot.clients.associateBy { it.localId }
+            finalClients.forEach { client ->
+                val remote = cloudClientsById[client.id]
+                if (remote == null || client.updatedAt > remote.clientUpdatedAtMs) {
+                    cloudRepository.upsertClient(currentUserId, companyId, client)
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+            }
+
+            val finalPriceBook = localRepository.getPriceBookSnapshot()
+            val cloudPbById = cloudSnapshot.priceBook.associateBy { it.resolvedLowesItemNumber() }
+            val priceBookToPush = finalPriceBook.filter { pb ->
+                val remote = cloudPbById[PriceBookIdNormalizer.normalize(pb.lowes_item_number)]
+                remote == null || pb.lastUpdated > remote.effectiveLastUpdatedMs()
+            }
+            if (priceBookToPush.isNotEmpty()) {
+                cloudRepository.upsertPriceBookItemsBatch(currentUserId, companyId, priceBookToPush)
+                    .onFailure { if (firstError == null) firstError = it }
+            }
+
+            val finalTemplates = localRepository.getAllTemplatesSnapshot()
+            val finalTemplateItems = localRepository.getAllTemplateItemsSnapshot()
+            val cloudTemplatesById = cloudSnapshot.templates.associateBy { it.localId }
+            val failedTemplateIds = mutableSetOf<Long>()
+            finalTemplates.forEach { tpl ->
+                val remote = cloudTemplatesById[tpl.id]
+                if (remote == null || tpl.updatedAt > remote.clientUpdatedAtMs) {
+                    cloudRepository.upsertTemplate(currentUserId, companyId, tpl)
+                        .onFailure {
+                            failedTemplateIds.add(tpl.id)
+                            if (firstError == null) firstError = it
+                        }
+                }
+            }
+            val cloudTplItemIds = cloudSnapshot.templateItemsByTemplateLocalId.values
+                .flatten()
+                .map { it.templateLocalId to it.localId }
+                .toSet()
+            finalTemplateItems.forEach { item ->
+                if (item.templateId !in failedTemplateIds && (item.templateId to item.id) !in cloudTplItemIds) {
+                    cloudRepository.upsertTemplateItem(currentUserId, companyId, item)
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+            }
+
+            val finalEstimates = localRepository.getAllEstimatesSnapshot()
+            val finalLineItems = localRepository.getAllLineItemsSnapshot()
+            val cloudEstById = cloudSnapshot.estimates.associateBy { it.localId }
+            val failedEstimateIds = mutableSetOf<Long>()
+            finalEstimates.forEach { est ->
+                val remote = cloudEstById[est.id]
+                if (remote == null || est.updatedAt > remote.clientUpdatedAtMs) {
+                    cloudRepository.upsertEstimate(currentUserId, companyId, est)
+                        .onFailure {
+                            failedEstimateIds.add(est.id)
+                            if (firstError == null) firstError = it
+                        }
+                }
+            }
+            val cloudLineItemIds = cloudSnapshot.lineItemsByEstimateLocalId.values
+                .flatten()
+                .map { it.estimateLocalId to it.localId }
+                .toSet()
+            finalLineItems.forEach { li ->
+                if (li.estimateId !in failedEstimateIds && (li.estimateId to li.id) !in cloudLineItemIds) {
+                    cloudRepository.upsertLineItem(currentUserId, companyId, li)
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+            }
+
+            val finalReceipts = localRepository.getAllReceiptsSnapshot()
+            val cloudReceiptsById = cloudSnapshot.receipts.associateBy { it.localId }
+            finalReceipts.forEach { rec ->
+                if (rec.estimateId !in failedEstimateIds) {
+                    val remote = cloudReceiptsById[rec.id]
+                    if (remote == null || rec.updatedAt > remote.clientUpdatedAtMs) {
+                        cloudRepository.upsertReceipt(currentUserId, companyId, rec)
+                            .onFailure { if (firstError == null) firstError = it }
+                    }
+                }
+            }
+
+            val finalChangeOrders = localRepository.getAllChangeOrdersSnapshot()
+            val cloudChangeOrdersById = cloudSnapshot.changeOrders.associateBy { it.localId }
+            finalChangeOrders.forEach { co ->
+                if (co.estimateId !in failedEstimateIds) {
+                    val remote = cloudChangeOrdersById[co.id]
+                    if (remote == null || co.updatedAt > remote.clientUpdatedAtMs) {
+                        cloudRepository.upsertChangeOrder(currentUserId, companyId, co)
+                            .onFailure { if (firstError == null) firstError = it }
+                    }
+                }
+            }
+
+            val finalPhotos = localRepository.getAllProjectPhotosSnapshot()
+            val cloudPhotoIds = cloudSnapshot.jobPhotos
+                .map { it.photoId.ifBlank { it.id } }
+                .filter { it.isNotBlank() }
+                .toSet()
+            finalPhotos.forEach { photo ->
+                if (photo.estimateId !in failedEstimateIds) {
+                    val docId = CloudDocIds.jobPhotoDocId(photo.remotePhotoId, photo.id)
+                    if (docId !in cloudPhotoIds) {
+                        val storageRes = if (photo.downloadUrl.isBlank() && photo.filePath.isNotBlank()) {
+                            photoStorageService.uploadCompressedPhotoFile(
+                                companyId = companyId,
+                                estimateLocalId = photo.estimateId,
+                                photoDocId = docId,
+                                localFilePath = photo.filePath,
+                                uploadedByUid = photo.uploadedByUid.ifBlank { currentUserId },
+                                uploadedByName = photo.uploadedByName,
+                                lineItemLocalId = photo.lineItemId,
+                                caption = photo.caption
+                            )
+                        } else null
+                        val enriched = photo.copy(
+                            remotePhotoId = docId,
+                            storagePath = storageRes?.storagePath ?: photo.storagePath.ifBlank {
+                                com.example.domain.JobPhotoCompressor.buildFirebaseStoragePath(companyId, photo.estimateId, docId)
+                            },
+                            downloadUrl = storageRes?.downloadUrl ?: photo.downloadUrl,
+                            syncStatus = if (!storageRes?.downloadUrl.isNullOrBlank() || photo.downloadUrl.isNotBlank()) {
+                                PhotoSyncStatus.SYNCED.wireValue
+                            } else {
+                                PhotoSyncStatus.STORAGE_PENDING.wireValue
+                            }
+                        )
+                        localRepository.updateProjectPhoto(enriched)
+                        cloudRepository.upsertJobPhoto(currentUserId, companyId, enriched)
+                            .onFailure { if (firstError == null) firstError = it }
+                    }
+                }
+            }
+
+            // Record baseline snapshots for incremental diff watchers
+            syncedSettings = effectiveSettings
+            syncedClients = finalClients.associateBy { it.id }
+            syncedPriceBook = finalPriceBook.associateBy { it.lowes_item_number }
+            syncedTemplates = finalTemplates.associateBy { it.id }
+            syncedTemplateItems = finalTemplateItems.associateBy { it.id }
+            syncedEstimates = finalEstimates.associateBy { it.id }
+            syncedLineItems = finalLineItems.associateBy { it.id }
+            syncedReceipts = finalReceipts.associateBy { it.id }
+            syncedChangeOrders = finalChangeOrders.associateBy { it.id }
+            syncedJobPhotoIds = localRepository.getAllProjectPhotosSnapshot()
+                .map { CloudDocIds.jobPhotoDocId(it.remotePhotoId, it.id) }
+                .toSet()
+
+            val resolvedRole = cloudSnapshot.members
+                .firstOrNull { it.userId == currentUserId }
+                ?.role
+                ?: initialUserRole
+
+            val existing = _syncState.value
+            _syncState.value = CloudSyncUiState(
+                status = if (firstError == null) CloudSyncStatus.SYNCED else CloudSyncStatus.ERROR,
+                lastSyncedAtMs = if (firstError == null) System.currentTimeMillis() else existing.lastSyncedAtMs,
+                errorMessage = firstError?.let { friendlySyncError(it) },
+                companyId = companyId,
+                companyName = remoteCompany?.name.orEmpty().ifBlank { effectiveSettings.contractorCompany },
+                companyOwnerUid = remoteCompany?.ownerUid.orEmpty().ifBlank { existing.companyOwnerUid },
+                inviteCode = remoteCompany?.inviteCode.orEmpty(),
+                currentUserId = currentUserId,
+                currentUserRole = resolvedRole,
+                teamMembers = cloudSnapshot.members,
+                isTeamActionInProgress = false,
+                financialRecords = if (resolvedRole == CompanyRoles.ADMIN) existing.financialRecords else emptyList(),
+                monthlyOverheadCost = if (resolvedRole == CompanyRoles.ADMIN) existing.monthlyOverheadCost else 0.0,
+                overheadNotes = if (resolvedRole == CompanyRoles.ADMIN) existing.overheadNotes else "",
+                syncedEstimatesCount = finalEstimates.size,
+                syncedClientsCount = finalClients.size,
+                syncedPriceBookCount = finalPriceBook.size,
+                syncedTemplatesCount = finalTemplates.size,
+                syncedReceiptIds = if (firstError == null) syncedReceipts.keys else existing.syncedReceiptIds,
+                activeCompanyJobsCount = existing.activeCompanyJobsCount,
+                syncedActiveJobEstimateIds = existing.syncedActiveJobEstimateIds,
+                dailyBatchRefreshUsed = cloudSnapshot.dailyBatchRefreshUsed,
+                dailyBatchRefreshLimit = DAILY_BATCH_REFRESH_LIMIT
+            )
+            updateAdminFinancialsListener(resolvedRole == CompanyRoles.ADMIN)
+            return firstError == null
+        } finally {
+            delay(250L)
+            applyingRemoteSnapshot = false
+        }
+    }
+
+    private fun startRealtimeCloudListeners() {
+        // 1. Company workspace metadata, invite code & shared quoting settings listener
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeCompanyWorkspace(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "company") }
+                    .collectLatest { remoteCompany ->
+                        if (isStopped || remoteCompany == null) return@collectLatest
+                        _syncState.update {
+                            it.copy(
+                                companyName = remoteCompany.name,
+                                companyOwnerUid = remoteCompany.ownerUid.ifBlank { it.companyOwnerUid },
+                                inviteCode = remoteCompany.inviteCode
+                            )
+                        }
+                        val current = settingsStore.getCurrentSettingsSnapshot()
+                        val resolvedLogoPath = if (remoteCompany.contractorLogoDataUrl.isNotBlank()) {
+                            localRepository.materializeCompanyLogoFromDataUrl(
+                                dataUrl = remoteCompany.contractorLogoDataUrl,
+                                existingPath = current.contractorLogoPath
+                            )
+                        } else if (current.contractorLogoDataUrl.isNotBlank()) {
+                            localRepository.deleteCompanyLogoFile(current.contractorLogoPath)
+                            ""
+                        } else {
+                            current.contractorLogoPath
+                        }
+                        val incoming = remoteCompany.toGlobalSettings(resolvedLogoPath)
+                        if (incoming != current && incoming != syncedSettings) {
+                            applyingRemoteSnapshot = true
+                            try {
+                                syncedSettings = incoming
+                                settingsStore.updateSettings(incoming)
+                                markSyncedNow()
+                            } finally {
+                                delay(150L)
+                                applyingRemoteSnapshot = false
+                            }
+                        }
+                    }
+            }
+        )
+
+        // 1b. Company team members real-time listener (also dynamically toggles admin financials access)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeCompanyMembers(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "members") }
+                    .collectLatest { members ->
+                        if (isStopped) return@collectLatest
+                        val myRole = members.firstOrNull { it.userId == currentUserId }?.role
+                        val effectiveRole = myRole ?: _syncState.value.currentUserRole
+                        _syncState.update { state ->
+                            state.copy(
+                                teamMembers = members,
+                                currentUserRole = effectiveRole
+                            )
+                        }
+                        updateAdminFinancialsListener(effectiveRole == CompanyRoles.ADMIN)
+                    }
+            }
+        )
+
+        // 1c. Start admin-only private financials listener if currently an admin
+        updateAdminFinancialsListener(_syncState.value.isAdmin)
+
+        // 2. Estimates real-time listener (pulls child lineItems & reflects team edits/deletes)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeEstimates(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "estimates") }
+                    .collectLatest { remoteEstimates ->
+                        if (isStopped) return@collectLatest
+                        val localMap = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                        val remoteIds = remoteEstimates.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        val membersByUid = _syncState.value.teamMembers.associateBy { it.userId }
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteEstimates.forEach { cloudEst ->
+                                if (cloudEst.localId >= 1L) {
+                                    val local = localMap[cloudEst.localId]
+                                    if (local == null || cloudEst.clientUpdatedAtMs > local.updatedAt) {
+                                        val fallbackActorName = cloudEst.updatedByName.ifBlank {
+                                            membersByUid[cloudEst.updatedByUid]?.displayName.orEmpty()
+                                        }
+                                        val converted = cloudEst.toLocalEntity(local?.photoPathsSerialized.orEmpty())
+                                            .let { entity ->
+                                                if (entity.lastUpdatedByName.isBlank() && fallbackActorName.isNotBlank()) {
+                                                    entity.copy(lastUpdatedByName = fallbackActorName)
+                                                } else entity
+                                            }
+                                        localRepository.upsertEstimateFromCloud(converted)
+                                        syncedEstimates = syncedEstimates + (converted.id to converted)
+                                        cloudRepository.fetchLineItemsForEstimate(currentUserId, companyId, cloudEst.localId)
+                                            .onSuccess { items ->
+                                                reconcileRemoteLineItemsForEstimate(
+                                                    estimateId = cloudEst.localId,
+                                                    remoteItems = items
+                                                )
+                                            }
+                                        changed = true
+                                    }
+                                }
+                            }
+                            // Remove locally only if previously synced and deleted by a teammate
+                            val deletedRemotely = syncedEstimates.keys - remoteIds
+                            deletedRemotely.forEach { removedId ->
+                                localRepository.deleteEstimateFromCloud(removedId)
+                                syncedEstimates = syncedEstimates - removedId
+                                syncedLineItems = syncedLineItems.filterValues { it.estimateId != removedId }
+                                changed = true
+                            }
+                            if (changed) {
+                                _syncState.update {
+                                    it.copy(
+                                        status = CloudSyncStatus.SYNCED,
+                                        lastSyncedAtMs = System.currentTimeMillis(),
+                                        syncedEstimatesCount = remoteEstimates.size
+                                    )
+                                }
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 2b. Real-time line-items listener for the currently open job so any teammate's
+        // line-item add/edit/delete appears immediately without waiting for manual refresh.
+        activeJobs.add(
+            scope.launch {
+                @OptIn(ExperimentalCoroutinesApi::class)
+                localRepository.activeEstimateIdFlow
+                    .distinctUntilChanged()
+                    .flatMapLatest { activeEstId ->
+                        if (activeEstId == null || activeEstId < 1L) {
+                            flowOf<Pair<Long, List<CloudLineItem>>?>(null)
+                        } else {
+                            cloudRepository.observeLineItemsForEstimate(currentUserId, companyId, activeEstId)
+                                .catch { error -> handleListenerStreamError(error, "lineItems") }
+                                .map { items -> activeEstId to items }
+                        }
+                    }
+                    .collectLatest { payload ->
+                        if (isStopped || payload == null) return@collectLatest
+                        val (estId, remoteItems) = payload
+                        syncMutex.withLock {
+                            if (isStopped) return@withLock
+                            val localEstExists = localRepository.getAllEstimatesSnapshot().any { it.id == estId }
+                            if (!localEstExists) return@withLock
+                            applyingRemoteSnapshot = true
+                            try {
+                                val anyChanged = reconcileRemoteLineItemsForEstimate(
+                                    estimateId = estId,
+                                    remoteItems = remoteItems
+                                )
+                                if (anyChanged) {
+                                    markSyncedNow()
+                                }
+                            } finally {
+                                delay(120L)
+                                applyingRemoteSnapshot = false
+                            }
+                        }
+                    }
+            }
+        )
+
+        // 2c. Active Company Jobs (`/companies/{companyId}/jobs`) real-time listener so every
+        // crew member immediately receives Won / In Progress jobs and their locked approved_scope.
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeActiveCompanyJobs(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "activeJobs") }
+                    .collectLatest { remoteJobs ->
+                        if (isStopped) return@collectLatest
+                        val syncedIds = remoteJobs.mapNotNull { it.estimateLocalId.takeIf { id -> id >= 1L } }.toSet()
+                        val inProgressCount = remoteJobs.count {
+                            EstimateStatus.fromWire(it.status) == EstimateStatus.WON_IN_PROGRESS
+                        }
+                        val localMap = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteJobs.forEach { cloudJob ->
+                                val estId = cloudJob.estimateLocalId
+                                if (estId >= 1L) {
+                                    val local = localMap[estId]
+                                    val snapshot = ApprovedScopeSnapshot.fromFirestoreMap(cloudJob.approved_scope)
+                                    if (local != null && snapshot != null) {
+                                        val needsScopeLock = local.approvedScopeJson.isBlank()
+                                        val remoteIsNewer = cloudJob.clientUpdatedAtMs > local.updatedAt
+                                        if (needsScopeLock || remoteIsNewer) {
+                                            val remoteStatus = EstimateStatus.fromWire(cloudJob.status)
+                                            val remoteChecklist = if (cloudJob.checklistItems.isNotEmpty()) {
+                                                val parsed = JobChecklistManager.fromFirestoreMaps(cloudJob.checklistItems)
+                                                if (parsed.isNotEmpty()) JobChecklistManager.serialize(parsed) else ""
+                                            } else ""
+                                            val updated = local.copy(
+                                                status = if (remoteIsNewer) remoteStatus.wireValue else local.status,
+                                                scopeStatus = if (remoteIsNewer) {
+                                                    ScopeStatus.fromWire(cloudJob.scopeStatus).wireValue
+                                                } else local.scopeStatus,
+                                                approvedScopeJson = local.approvedScopeJson.ifBlank { snapshot.toJson() },
+                                                approvedAtMs = local.approvedAtMs ?: cloudJob.wonAtMs.takeIf { it > 0L } ?: snapshot.lockedAtMs,
+                                                checklistJson = if (remoteIsNewer && remoteChecklist.isNotBlank()) {
+                                                    remoteChecklist
+                                                } else {
+                                                    local.checklistJson.ifBlank { remoteChecklist }
+                                                },
+                                                scheduledDateMs = if (remoteIsNewer) {
+                                                    cloudJob.resolvedScheduledDateMs()
+                                                } else {
+                                                    local.scheduledDateMs ?: cloudJob.resolvedScheduledDateMs()
+                                                },
+                                                lastUpdatedByName = cloudJob.updatedByName.ifBlank { local.lastUpdatedByName },
+                                                lastUpdatedByUid = cloudJob.updatedByUid.ifBlank { local.lastUpdatedByUid },
+                                                updatedAt = maxOf(local.updatedAt, cloudJob.clientUpdatedAtMs)
+                                            )
+                                            localRepository.upsertEstimateFromCloud(updated)
+                                            syncedEstimates = syncedEstimates + (updated.id to updated)
+                                            changed = true
+                                        }
+                                    }
+                                }
+                            }
+                            _syncState.update { state ->
+                                state.copy(
+                                    status = if (changed) CloudSyncStatus.SYNCED else state.status,
+                                    lastSyncedAtMs = if (changed) System.currentTimeMillis() else state.lastSyncedAtMs,
+                                    activeCompanyJobsCount = inProgressCount,
+                                    syncedActiveJobEstimateIds = syncedIds
+                                )
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 3. Clients real-time listener
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeClients(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "clients") }
+                    .collectLatest { remoteClients ->
+                        if (isStopped) return@collectLatest
+                        val localMap = localRepository.getAllClientsSnapshot().associateBy { it.id }
+                        val remoteIds = remoteClients.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteClients.forEach { cloudClient ->
+                                if (cloudClient.localId >= 1L) {
+                                    val local = localMap[cloudClient.localId]
+                                    if (local == null || cloudClient.clientUpdatedAtMs > local.updatedAt) {
+                                        val converted = cloudClient.toLocalEntity()
+                                        localRepository.upsertClientFromCloud(converted)
+                                        syncedClients = syncedClients + (converted.id to converted)
+                                        changed = true
+                                    }
+                                }
+                            }
+                            val deletedRemotely = syncedClients.keys - remoteIds
+                            deletedRemotely.forEach { removedId ->
+                                localRepository.deleteClientFromCloud(removedId)
+                                syncedClients = syncedClients - removedId
+                                changed = true
+                            }
+                            if (changed) {
+                                _syncState.update {
+                                    it.copy(
+                                        status = CloudSyncStatus.SYNCED,
+                                        lastSyncedAtMs = System.currentTimeMillis(),
+                                        syncedClientsCount = remoteClients.size
+                                    )
+                                }
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 4. Company Shared Price Book real-time listener (companies/{companyId}/price_book)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeCompanyPriceBook(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "price_book") }
+                    .collectLatest { remoteItems ->
+                        if (isStopped) return@collectLatest
+                        val localMap = localRepository.getPriceBookSnapshot()
+                            .associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
+                        val remoteIds = remoteItems
+                            .mapNotNull { it.resolvedLowesItemNumber().takeIf { id -> id.isNotBlank() } }
+                            .toSet()
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteItems.forEach { cloudPb ->
+                                val resolvedId = cloudPb.resolvedLowesItemNumber()
+                                if (resolvedId.isNotBlank()) {
+                                    val local = localMap[resolvedId]
+                                    val remoteUpdatedMs = cloudPb.effectiveLastUpdatedMs()
+                                    val converted = cloudPb.toLocalEntity()
+                                    val differsFromLocal = local == null ||
+                                        remoteUpdatedMs > local.lastUpdated ||
+                                        (remoteUpdatedMs == local.lastUpdated && local != converted)
+                                    if (differsFromLocal) {
+                                        localRepository.upsertPriceBookItem(converted)
+                                        syncedPriceBook = syncedPriceBook + (converted.lowes_item_number to converted)
+                                        changed = true
+                                    }
+                                }
+                            }
+                            val deletedIds = syncedPriceBook.keys - remoteIds
+                            deletedIds.forEach { itemId ->
+                                localRepository.deletePriceBookItemFromCloud(itemId)
+                                syncedPriceBook = syncedPriceBook - itemId
+                                changed = true
+                            }
+                            if (changed) {
+                                _syncState.update {
+                                    it.copy(
+                                        status = CloudSyncStatus.SYNCED,
+                                        lastSyncedAtMs = System.currentTimeMillis(),
+                                        syncedPriceBookCount = remoteItems.size
+                                    )
+                                }
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 4b. Company Daily Batch Price Refresh Rate Limit real-time listener (15/day per companyId)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeDailyBatchRefreshCount(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "rateLimits") }
+                    .collectLatest { usedCount ->
+                        if (isStopped) return@collectLatest
+                        _syncState.update {
+                            it.copy(
+                                dailyBatchRefreshUsed = usedCount,
+                                dailyBatchRefreshLimit = DAILY_BATCH_REFRESH_LIMIT
+                            )
+                        }
+                    }
+            }
+        )
+
+        // 5. Templates real-time listener
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeTemplates(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "templates") }
+                    .collectLatest { remoteTemplates ->
+                        if (isStopped) return@collectLatest
+                        val localMap = localRepository.getAllTemplatesSnapshot().associateBy { it.id }
+                        val remoteIds = remoteTemplates.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteTemplates.forEach { cloudTpl ->
+                                if (cloudTpl.localId >= 1L) {
+                                    val local = localMap[cloudTpl.localId]
+                                    if (local == null || cloudTpl.clientUpdatedAtMs > local.updatedAt) {
+                                        val converted = cloudTpl.toLocalEntity()
+                                        localRepository.upsertTemplateFromCloud(converted)
+                                        syncedTemplates = syncedTemplates + (converted.id to converted)
+                                        cloudRepository.fetchTemplateItems(currentUserId, companyId, cloudTpl.localId)
+                                            .onSuccess { items ->
+                                                items.forEach { item ->
+                                                    if (item.localId >= 1L) {
+                                                        val localItem = item.toLocalEntity()
+                                                        localRepository.upsertTemplateItemFromCloud(localItem)
+                                                        syncedTemplateItems = syncedTemplateItems + (localItem.id to localItem)
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                            val deletedRemotely = syncedTemplates.keys - remoteIds
+                            deletedRemotely.forEach { removedId ->
+                                localRepository.deleteTemplateFromCloud(removedId)
+                                syncedTemplates = syncedTemplates - removedId
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 6. Company Job Receipts real-time listener (tracks actual spend across all team members)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeReceipts(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "receipts") }
+                    .collectLatest { remoteReceipts ->
+                        if (isStopped) return@collectLatest
+                        val localEstIds = localRepository.getAllEstimatesSnapshot().map { it.id }.toSet()
+                        val localMap = localRepository.getAllReceiptsSnapshot().associateBy { it.id }
+                        val remoteIds = remoteReceipts.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteReceipts.forEach { cloudRec ->
+                                if (cloudRec.localId >= 1L && cloudRec.estimateLocalId in localEstIds) {
+                                    val local = localMap[cloudRec.localId]
+                                    if (local == null || cloudRec.clientUpdatedAtMs > local.updatedAt) {
+                                        val converted = cloudRec.toLocalEntity(
+                                            existingLocalPhotoPath = local?.photoPath.orEmpty()
+                                        )
+                                        localRepository.upsertReceiptFromCloud(converted)
+                                        syncedReceipts = syncedReceipts + (converted.id to converted)
+                                        changed = true
+                                    }
+                                }
+                            }
+                            val deletedRemotely = syncedReceipts.keys - remoteIds
+                            deletedRemotely.forEach { removedId ->
+                                localRepository.deleteReceiptFromCloud(removedId)
+                                syncedReceipts = syncedReceipts - removedId
+                                changed = true
+                            }
+                            if (changed) {
+                                _syncState.update {
+                                    it.copy(
+                                        status = CloudSyncStatus.SYNCED,
+                                        lastSyncedAtMs = System.currentTimeMillis(),
+                                        errorMessage = null,
+                                        syncedReceiptIds = syncedReceipts.keys
+                                    )
+                                }
+                            } else if (_syncState.value.syncedReceiptIds != syncedReceipts.keys) {
+                                _syncState.update { it.copy(syncedReceiptIds = syncedReceipts.keys) }
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 7. Company Change Orders real-time listener (mid-job extras synced across all team members)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeChangeOrders(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "changeOrders") }
+                    .collectLatest { remoteCos ->
+                        if (isStopped) return@collectLatest
+                        val localEstIds = localRepository.getAllEstimatesSnapshot().map { it.id }.toSet()
+                        val localMap = localRepository.getAllChangeOrdersSnapshot().associateBy { it.id }
+                        val remoteIds = remoteCos.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remoteCos.forEach { cloudCo ->
+                                if (cloudCo.localId >= 1L && cloudCo.estimateLocalId in localEstIds) {
+                                    val local = localMap[cloudCo.localId]
+                                    if (local == null || cloudCo.clientUpdatedAtMs > local.updatedAt) {
+                                        val converted = cloudCo.toLocalEntity()
+                                        localRepository.upsertChangeOrderFromCloud(converted)
+                                        syncedChangeOrders = syncedChangeOrders + (converted.id to converted)
+                                        changed = true
+                                    }
+                                }
+                            }
+                            val deletedRemotely = syncedChangeOrders.keys - remoteIds
+                            deletedRemotely.forEach { removedId ->
+                                localRepository.deleteChangeOrderFromCloud(removedId)
+                                syncedChangeOrders = syncedChangeOrders - removedId
+                                changed = true
+                            }
+                            if (changed) {
+                                markSyncedNow()
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+
+        // 8. Company Job-Site Photos real-time listener (shared crew gallery across estimators & field crew)
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeJobPhotos(currentUserId, companyId)
+                    .catch { error -> handleListenerStreamError(error, "jobPhotos") }
+                    .collectLatest { remotePhotos ->
+                        if (isStopped) return@collectLatest
+                        val localEstIds = localRepository.getAllEstimatesSnapshot().map { it.id }.toSet()
+                        val localByRemote = localRepository.getAllProjectPhotosSnapshot()
+                            .filter { it.remotePhotoId.isNotBlank() }
+                            .associateBy { it.remotePhotoId }
+                        val remoteIds = remotePhotos
+                            .map { it.photoId.ifBlank { it.id } }
+                            .filter { it.isNotBlank() }
+                            .toSet()
+                        var changed = false
+                        applyingRemoteSnapshot = true
+                        try {
+                            remotePhotos.forEach { cloudPhoto ->
+                                val docId = cloudPhoto.photoId.ifBlank { cloudPhoto.id }
+                                if (docId.isNotBlank() && cloudPhoto.estimateLocalId in localEstIds) {
+                                    val existing = localByRemote[docId]
+                                    val converted = cloudPhoto.toLocalEntity(existingLocalFilePath = existing?.filePath.orEmpty())
+                                    if (existing == null ||
+                                        existing.caption != converted.caption ||
+                                        existing.category != converted.category ||
+                                        existing.downloadUrl != converted.downloadUrl ||
+                                        existing.syncStatus != converted.syncStatus
+                                    ) {
+                                        localRepository.upsertProjectPhotoFromCloud(converted)
+                                        changed = true
+                                    }
+                                    syncedJobPhotoIds = syncedJobPhotoIds + docId
+                                }
+                            }
+                            val deletedRemotely = syncedJobPhotoIds - remoteIds
+                            deletedRemotely.forEach { removedRemoteId ->
+                                localRepository.deleteProjectPhotoFromCloudByRemoteId(removedRemoteId)
+                                syncedJobPhotoIds = syncedJobPhotoIds - removedRemoteId
+                                changed = true
+                            }
+                            if (changed) {
+                                markSyncedNow()
+                            }
+                        } finally {
+                            delay(150L)
+                            applyingRemoteSnapshot = false
+                        }
+                    }
+            }
+        )
+    }
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun startLocalPushWatchers() {
+        // Push Estimates diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.allEstimates.debounce(650L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deletedIds = syncedEstimates.keys - currentMap.keys
+                        val changed = currentMap.values.filter { syncedEstimates[it.id] != it }
+                        if (deletedIds.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        val fallbackActorName = _syncState.value.teamMembers
+                            .firstOrNull { it.userId == currentUserId }
+                            ?.displayName
+                            .orEmpty()
+                        val priceBookSnapshot = if (changed.any { it.hasLockedApprovedScope && it.estimateStatus().isApprovedOrWon }) {
+                            localRepository.getPriceBookSnapshot()
+                        } else emptyList()
+                        changed.forEach { est ->
+                            val enriched = if (est.lastUpdatedByName.isBlank() && fallbackActorName.isNotBlank()) {
+                                est.copy(lastUpdatedByName = fallbackActorName, lastUpdatedByUid = currentUserId)
+                            } else {
+                                est
+                            }
+                            cloudRepository.upsertEstimate(currentUserId, companyId, enriched)
+                                .onFailure { if (failed == null) failed = it }
+                            val lockedSnapshot = enriched.approvedScopeSnapshot()
+                            if (lockedSnapshot != null && enriched.estimateStatus().isApprovedOrWon) {
+                                val estLines = localRepository.getLineItemsSnapshot(enriched.id)
+                                val approvedCos = localRepository.getChangeOrdersForEstimate(enriched.id).filter { it.isApproved }
+                                cloudRepository.upsertActiveCompanyJob(
+                                    userId = currentUserId,
+                                    companyId = companyId,
+                                    estimate = enriched,
+                                    snapshot = lockedSnapshot,
+                                    currentLineItems = estLines,
+                                    priceBook = priceBookSnapshot,
+                                    approvedChangeOrders = approvedCos
+                                ).onFailure { if (failed == null) failed = it }
+                            }
+                        }
+                        deletedIds.forEach { id ->
+                            cloudRepository.deleteEstimate(currentUserId, companyId, id)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        if (failed == null) {
+                            syncedEstimates = currentMap
+                            _syncState.update {
+                                it.copy(
+                                    status = CloudSyncStatus.SYNCED,
+                                    lastSyncedAtMs = System.currentTimeMillis(),
+                                    errorMessage = null,
+                                    syncedEstimatesCount = currentMap.size
+                                )
+                            }
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Line Items diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.allLineItems.debounce(650L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deleted = syncedLineItems.filterKeys { it !in currentMap }.values
+                        val changed = currentMap.values.filter { syncedLineItems[it.id] != it }
+                        if (deleted.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        val parentsNeeded = changed.map { it.estimateId }.distinct()
+                        val localEsts = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                        parentsNeeded.forEach { estId ->
+                            if (estId !in syncedEstimates) {
+                                localEsts[estId]?.let { parentEst ->
+                                    cloudRepository.upsertEstimate(currentUserId, companyId, parentEst)
+                                        .onSuccess { syncedEstimates = syncedEstimates + (estId to parentEst) }
+                                        .onFailure { if (failed == null) failed = it }
+                                }
+                            }
+                        }
+                        changed.forEach { li ->
+                            if (li.estimateId in syncedEstimates) {
+                                cloudRepository.upsertLineItem(currentUserId, companyId, li)
+                                    .onFailure { if (failed == null) failed = it }
+                            }
+                        }
+                        deleted.forEach { oldLi ->
+                            if (oldLi.estimateId in syncedEstimates) {
+                                cloudRepository.deleteLineItem(currentUserId, companyId, oldLi.estimateId, oldLi.id)
+                                    .onFailure { if (failed == null) failed = it }
+                            }
+                        }
+                        if (failed == null) {
+                            syncedLineItems = currentMap
+                            markSyncedNow()
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Clients diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.allClients.debounce(650L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deletedIds = syncedClients.keys - currentMap.keys
+                        val changed = currentMap.values.filter { syncedClients[it.id] != it }
+                        if (deletedIds.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        changed.forEach { c ->
+                            cloudRepository.upsertClient(currentUserId, companyId, c)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        deletedIds.forEach { id ->
+                            cloudRepository.deleteClient(currentUserId, companyId, id)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        if (failed == null) {
+                            syncedClients = currentMap
+                            _syncState.update {
+                                it.copy(
+                                    status = CloudSyncStatus.SYNCED,
+                                    lastSyncedAtMs = System.currentTimeMillis(),
+                                    errorMessage = null,
+                                    syncedClientsCount = currentMap.size
+                                )
+                            }
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Company Price Book diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.priceBookItems.debounce(800L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.lowes_item_number }
+                        val deletedIds = syncedPriceBook.keys - currentMap.keys
+                        val changed = currentMap.values.filter { syncedPriceBook[it.lowes_item_number] != it }
+                        if (deletedIds.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        if (changed.isNotEmpty()) {
+                            cloudRepository.upsertPriceBookItemsBatch(currentUserId, companyId, changed)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        deletedIds.forEach { itemId ->
+                            cloudRepository.deletePriceBookItem(currentUserId, companyId, itemId)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        if (failed == null) {
+                            syncedPriceBook = currentMap
+                            _syncState.update {
+                                it.copy(
+                                    status = CloudSyncStatus.SYNCED,
+                                    lastSyncedAtMs = System.currentTimeMillis(),
+                                    errorMessage = null,
+                                    syncedPriceBookCount = currentMap.size
+                                )
+                            }
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Templates diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.allTemplates.debounce(700L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deletedIds = syncedTemplates.keys - currentMap.keys
+                        val changed = currentMap.values.filter { syncedTemplates[it.id] != it }
+                        if (deletedIds.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        changed.forEach { tpl ->
+                            cloudRepository.upsertTemplate(currentUserId, companyId, tpl)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        deletedIds.forEach { id ->
+                            cloudRepository.deleteTemplate(currentUserId, companyId, id)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        if (failed == null) {
+                            syncedTemplates = currentMap
+                            _syncState.update {
+                                it.copy(
+                                    status = CloudSyncStatus.SYNCED,
+                                    lastSyncedAtMs = System.currentTimeMillis(),
+                                    errorMessage = null,
+                                    syncedTemplatesCount = currentMap.size
+                                )
+                            }
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Template Items diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.allTemplateItems.debounce(700L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deleted = syncedTemplateItems.filterKeys { it !in currentMap }.values
+                        val changed = currentMap.values.filter { syncedTemplateItems[it.id] != it }
+                        if (deleted.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        val localTpls = localRepository.getAllTemplatesSnapshot().associateBy { it.id }
+                        changed.map { it.templateId }.distinct().forEach { tplId ->
+                            if (tplId !in syncedTemplates) {
+                                localTpls[tplId]?.let { parent ->
+                                    cloudRepository.upsertTemplate(currentUserId, companyId, parent)
+                                        .onSuccess { syncedTemplates = syncedTemplates + (tplId to parent) }
+                                        .onFailure { if (failed == null) failed = it }
+                                }
+                            }
+                        }
+                        changed.forEach { item ->
+                            if (item.templateId in syncedTemplates) {
+                                cloudRepository.upsertTemplateItem(currentUserId, companyId, item)
+                                    .onFailure { if (failed == null) failed = it }
+                            }
+                        }
+                        deleted.forEach { oldItem ->
+                            if (oldItem.templateId in syncedTemplates) {
+                                cloudRepository.deleteTemplateItem(currentUserId, companyId, oldItem.templateId, oldItem.id)
+                                    .onFailure { if (failed == null) failed = it }
+                            }
+                        }
+                        if (failed == null) {
+                            syncedTemplateItems = currentMap
+                            markSyncedNow()
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Shared Company Quoting Rates & Branding diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.settingsFlow.debounce(800L).collect { settings ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        if (settings == syncedSettings) return@withLock
+                        val isAdmin = _syncState.value.isAdmin
+                        if (!isAdmin) {
+                            syncedSettings = settings
+                            return@withLock
+                        }
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        val fallbackName = _syncState.value.companyName.ifBlank { settings.contractorCompany }
+                        cloudRepository.updateCompanySettings(
+                            userId = currentUserId,
+                            companyId = companyId,
+                            fallbackCompanyName = fallbackName,
+                            settings = settings,
+                            isAdmin = true
+                        )
+                            .onSuccess {
+                                syncedSettings = settings
+                                markSyncedNow()
+                            }
+                            .onFailure { reportPushFailure(it) }
+                    }
+                }
+            }
+        )
+
+        // Push Job Receipts diff
+        activeJobs.add(
+            scope.launch {
+                localRepository.allReceipts.debounce(650L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deletedIds = syncedReceipts.keys - currentMap.keys
+                        val changed = currentMap.values.filter { syncedReceipts[it.id] != it }
+                        if (deletedIds.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        val localEsts = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                        changed.map { it.estimateId }.distinct().forEach { estId ->
+                            if (estId !in syncedEstimates) {
+                                localEsts[estId]?.let { parentEst ->
+                                    cloudRepository.upsertEstimate(currentUserId, companyId, parentEst)
+                                        .onSuccess { syncedEstimates = syncedEstimates + (estId to parentEst) }
+                                        .onFailure { if (failed == null) failed = it }
+                                }
+                            }
+                        }
+                        changed.forEach { rec ->
+                            cloudRepository.upsertReceipt(currentUserId, companyId, rec)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        deletedIds.forEach { id ->
+                            cloudRepository.deleteReceipt(currentUserId, companyId, id)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        if (failed == null) {
+                            syncedReceipts = currentMap
+                            _syncState.update {
+                                it.copy(
+                                    status = CloudSyncStatus.SYNCED,
+                                    lastSyncedAtMs = System.currentTimeMillis(),
+                                    errorMessage = null,
+                                    syncedReceiptIds = currentMap.keys
+                                )
+                            }
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+
+        // Push Change Orders diff & keep active job Material Shopping List synchronized
+        activeJobs.add(
+            scope.launch {
+                localRepository.allChangeOrders.debounce(650L).collect { list ->
+                    if (isStopped || applyingRemoteSnapshot) return@collect
+                    syncMutex.withLock {
+                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        val currentMap = list.associateBy { it.id }
+                        val deleted = syncedChangeOrders.filterKeys { it !in currentMap }.values
+                        val changed = currentMap.values.filter { syncedChangeOrders[it.id] != it }
+                        if (deleted.isEmpty() && changed.isEmpty()) return@withLock
+
+                        _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
+                        var failed: Throwable? = null
+                        val localEsts = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                        val affectedEstimateIds = (changed.map { it.estimateId } + deleted.map { it.estimateId }).distinct()
+                        changed.map { it.estimateId }.distinct().forEach { estId ->
+                            if (estId !in syncedEstimates) {
+                                localEsts[estId]?.let { parentEst ->
+                                    cloudRepository.upsertEstimate(currentUserId, companyId, parentEst)
+                                        .onSuccess { syncedEstimates = syncedEstimates + (estId to parentEst) }
+                                        .onFailure { if (failed == null) failed = it }
+                                }
+                            }
+                        }
+                        changed.forEach { co ->
+                            cloudRepository.upsertChangeOrder(currentUserId, companyId, co)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        deleted.forEach { oldCo ->
+                            cloudRepository.deleteChangeOrder(currentUserId, companyId, oldCo.id)
+                                .onFailure { if (failed == null) failed = it }
+                        }
+                        affectedEstimateIds.forEach { estId ->
+                            val refreshErr = refreshActiveJobMaterialListIfNeeded(estId)
+                            if (refreshErr != null && failed == null) failed = refreshErr
+                        }
+                        if (failed == null) {
+                            syncedChangeOrders = currentMap
+                            markSyncedNow()
+                        } else {
+                            reportPushFailure(failed!!)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    private fun handleListenerStreamError(error: Throwable, streamName: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(SYNC_TAG, "Cloud sync listener error ($streamName)", rootError)
+        if (!isStopped) {
+            _syncState.update {
+                it.copy(
+                    status = CloudSyncStatus.ERROR,
+                    errorMessage = friendlySyncError(rootError)
+                )
+            }
+        }
+    }
+
+    private suspend fun reconcileRemoteLineItemsForEstimate(
+        estimateId: Long,
+        remoteItems: List<CloudLineItem>
+    ): Boolean {
+        val localExisting = localRepository.getLineItemsSnapshot(estimateId).associateBy { it.id }
+        val remoteIds = mutableSetOf<Long>()
+        var changed = false
+        remoteItems.forEach { li ->
+            if (li.localId >= 1L) {
+                val localLi = li.toLocalEntity()
+                remoteIds.add(localLi.id)
+                if (localExisting[localLi.id] != localLi) {
+                    localRepository.upsertLineItemFromCloud(localLi)
+                    changed = true
+                }
+                syncedLineItems = syncedLineItems + (localLi.id to localLi)
+            }
+        }
+        val deletedLineIds = syncedLineItems.values
+            .filter { it.estimateId == estimateId && it.id !in remoteIds }
+            .map { it.id }
+        deletedLineIds.forEach { removedLiId ->
+            localRepository.deleteLineItemFromCloud(removedLiId)
+            syncedLineItems = syncedLineItems - removedLiId
+            changed = true
+        }
+        return changed
+    }
+
+    private fun markSyncedNow() {
+        _syncState.update {
+            it.copy(
+                status = CloudSyncStatus.SYNCED,
+                lastSyncedAtMs = System.currentTimeMillis(),
+                errorMessage = null
+            )
+        }
+    }
+
+    private fun reportPushFailure(error: Throwable) {
+        _syncState.update {
+            it.copy(
+                status = CloudSyncStatus.ERROR,
+                errorMessage = friendlySyncError(error)
+            )
+        }
+    }
+
+    private fun friendlySyncError(error: Throwable): String {
+        val root = extractRootFirestoreError(error)
+        val msg = root.message.orEmpty()
+        return when {
+            msg.contains("Quota exceeded", ignoreCase = true) ->
+                "Daily Firestore free-tier quota exceeded. Changes stay saved locally and quota resets tomorrow."
+            msg.contains("UNAVAILABLE", ignoreCase = true) || msg.contains("offline", ignoreCase = true) ->
+                "Unable to reach cloud right now. Changes remain saved locally."
+            else -> root.localizedMessage ?: "Cloud sync encountered an error. Tap Sync Now to retry."
+        }
+    }
+}

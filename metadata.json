@@ -1,0 +1,6 @@
+{
+  "name": "JobSite Quote",
+  "description": "Fast field construction and remodeling estimating app with AI photo scope takeoff, offline Price Book, grounded material lookups, and printable PDF/CSV client proposals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

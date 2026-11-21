@@ -1,0 +1,4577 @@
+package com.example.ui
+
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.ApprovedScopeSnapshot
+import com.example.data.BarcodeScanDestination
+import com.example.data.BarcodeScanDraft
+import com.example.data.BatchRefreshOutcome
+import com.example.data.BatchRefreshQuotaResult
+import com.example.data.ChangeOrderEntity
+import com.example.data.ChangeOrderItem
+import com.example.data.ChangeOrderStatus
+import com.example.data.CloudCompanyMember
+import com.example.data.CloudSyncCoordinator
+import com.example.data.CloudSyncUiState
+import com.example.data.ClientEntity
+import com.example.data.CompanyRoles
+import com.example.data.ConfidenceLevel
+import com.example.data.ConstructionCategories
+import com.example.data.DAILY_BATCH_REFRESH_LIMIT
+import com.example.data.EstimateEntity
+import com.example.data.EstimateLineItemEntity
+import com.example.data.EstimateStatus
+import com.example.data.EstimateTemplateEntity
+import com.example.data.FirestoreCloudSyncRepository
+import com.example.data.GeminiAiService
+import com.example.data.GlobalSettings
+import com.example.data.GroundingSource
+import com.example.data.HubCurrentWeather
+import com.example.data.JobChecklistManager
+import com.example.data.JobReceiptEntity
+import com.example.data.JobSiteRepository
+import com.example.data.OfflineQuickNoteEntity
+import com.example.data.PriceBookIdNormalizer
+import com.example.data.PriceBookItemEntity
+import com.example.data.PriceLookupRequest
+import com.example.data.ProjectPhotoCategory
+import com.example.data.ProjectPhotoEntity
+import com.example.data.ReceiptScanOutcome
+import com.example.data.ScopeStatus
+import com.example.data.SettingsStore
+import com.example.data.VoiceMemoEntity
+import com.example.data.WeatherService
+import java.io.File
+import com.example.domain.ActiveMarginHealthCalculator
+import com.example.domain.ActiveMarginHealthSummary
+import com.example.domain.ActiveMarginSort
+import com.example.domain.BarcodeMaterialParser
+import com.example.domain.ChangeOrderCalculator
+import com.example.domain.ClientMetricsCalculator
+import com.example.domain.ClientsOverviewSummary
+import com.example.domain.EstimateCalculation
+import com.example.domain.EstimateCalculator
+import com.example.domain.EstimateTemplateApplier
+import com.example.domain.EstimateTemplateSummary
+import com.example.domain.ExteriorScopeDetection
+import com.example.domain.ExteriorWeatherRiskAnalyzer
+import com.example.domain.JobChangeOrdersSummary
+import com.example.domain.MarginHealthBand
+import com.example.domain.PnlCostBasis
+import com.example.domain.PnlDashboardSummary
+import com.example.domain.PnlStatusFilter
+import com.example.domain.PnlTimeframeFilter
+import com.example.domain.PriceBookCsvImporter
+import com.example.domain.PriceBookMatcher
+import com.example.domain.ProfitLossCalculator
+import com.example.domain.ProjectWeatherReport
+import com.example.domain.ProposalExporter
+import com.example.domain.TemplateApplyMode
+import com.example.domain.WeatherDelayAssessment
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.math.BigDecimal
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val TAG = "JobSiteViewModel"
+
+enum class AppTab(val label: String) {
+    HUB("Hub"),
+    ESTIMATE("Estimate"),
+    CLIENTS("Clients"),
+    PRICE_BOOK("Price Book"),
+    PROPOSAL("Proposal"),
+    PROFIT_LOSS("P&L")
+}
+
+sealed interface AiTaskState {
+    data object Idle : AiTaskState
+    data class Loading(val statusMessage: String) : AiTaskState
+    data class Error(val message: String) : AiTaskState
+}
+
+sealed interface ReceiptSyncStatus {
+    data object Ready : ReceiptSyncStatus
+
+    data class Syncing(
+        val stageLabel: String,
+        val costBasisApplied: Boolean,
+        val targetJobTitle: String,
+        val amount: Double,
+        val actionLabel: String
+    ) : ReceiptSyncStatus
+
+    data class SyncedToCloud(
+        val companyName: String,
+        val targetJobTitle: String,
+        val vendorName: String,
+        val amount: Double,
+        val priceBookUpdatedCount: Int,
+        val appliedToCostBasis: Boolean,
+        val addedToEstimateQuote: Boolean,
+        val syncedAtMs: Long
+    ) : ReceiptSyncStatus
+
+    data class SavedOffline(
+        val companyName: String,
+        val targetJobTitle: String,
+        val vendorName: String,
+        val amount: Double,
+        val priceBookUpdatedCount: Int,
+        val appliedToCostBasis: Boolean,
+        val addedToEstimateQuote: Boolean
+    ) : ReceiptSyncStatus
+
+    data class SyncError(
+        val message: String,
+        val targetJobTitle: String,
+        val vendorName: String,
+        val amount: Double,
+        val appliedToCostBasis: Boolean,
+        val savedReceiptId: Long? = null
+    ) : ReceiptSyncStatus
+}
+
+sealed interface WeatherUiState {
+    data object Idle : WeatherUiState
+    data class Loading(val address: String) : WeatherUiState
+    data class Loaded(
+        val report: ProjectWeatherReport,
+        val assessment: WeatherDelayAssessment,
+        val addressChecked: String
+    ) : WeatherUiState
+    data class Error(val message: String, val addressChecked: String) : WeatherUiState
+}
+
+sealed interface HubWeatherUiState {
+    data object Idle : HubWeatherUiState
+    data class NeedsLocationPermission(val wasDenied: Boolean = false) : HubWeatherUiState
+    data class Loading(val locationHint: String = "Locating…") : HubWeatherUiState
+    data class Loaded(val weather: HubCurrentWeather) : HubWeatherUiState
+    data object Offline : HubWeatherUiState
+    data class Error(val message: String, val canRequestLocation: Boolean = true) : HubWeatherUiState
+}
+
+data class EstimateListSummary(
+    val estimate: EstimateEntity,
+    val itemCount: Int,
+    val grandTotal: BigDecimal,
+    val approvedChangeOrderCount: Int = 0,
+    val pendingChangeOrderCount: Int = 0
+)
+
+data class PendingChangeOrderRequestSummary(
+    val changeOrder: ChangeOrderEntity,
+    val estimateId: Long,
+    val jobName: String,
+    val clientName: String,
+    val jobStatus: EstimateStatus,
+    val itemCount: Int,
+    val photoCount: Int
+)
+
+data class PendingChangeOrderFocus(
+    val estimateId: Long,
+    val changeOrderId: Long,
+    val requestToken: Long = System.nanoTime()
+)
+
+enum class PriceBookSyncState {
+    SYNCED,
+    PENDING,
+    NEEDS_REFRESH
+}
+
+data class PriceBookSyncSummary(
+    val state: PriceBookSyncState = PriceBookSyncState.SYNCED,
+    val label: String = "Synced",
+    val detail: String = "Local Price Book ready offline",
+    val isOnline: Boolean = true,
+    val isActivelySyncing: Boolean = false,
+    val totalSkus: Int = 0,
+    val staleCount: Int = 0,
+    val unpricedEstimateCount: Int = 0,
+    val lastUpdatedMs: Long? = null
+)
+
+data class JobSiteUiState(
+    val selectedTab: AppTab = AppTab.HUB,
+    val activeEstimate: EstimateEntity? = null,
+    val allEstimateSummaries: List<EstimateListSummary> = emptyList(),
+    val lineItems: List<EstimateLineItemEntity> = emptyList(),
+    val quickNotes: List<OfflineQuickNoteEntity> = emptyList(),
+    val voiceMemos: List<VoiceMemoEntity> = emptyList(),
+    val calculation: EstimateCalculation = EstimateCalculator.calculate(emptyList(), GlobalSettings()),
+    val priceBook: List<PriceBookItemEntity> = emptyList(),
+    val priceBookSync: PriceBookSyncSummary = PriceBookSyncSummary(),
+    val settings: GlobalSettings = GlobalSettings(),
+    val scopeAiState: AiTaskState = AiTaskState.Idle,
+    val priceLookupAiState: AiTaskState = AiTaskState.Idle,
+    val receiptScanAiState: AiTaskState = AiTaskState.Idle,
+    val proposalScopeAiState: AiTaskState = AiTaskState.Idle,
+    val voiceMemoAiState: AiTaskState = AiTaskState.Idle,
+    val transcribingMemoId: Long? = null,
+    val lastBatchRefreshOutcome: BatchRefreshOutcome? = null,
+    val pendingReceiptReview: ReceiptScanOutcome? = null,
+    val receiptSyncStatus: ReceiptSyncStatus = ReceiptSyncStatus.Ready,
+    val pendingCsvImport: PendingCsvImportState? = null,
+    val isBarcodeScannerOpen: Boolean = false,
+    val pendingBarcodeScan: BarcodeScanDraft? = null,
+    val barcodeLookupAiState: AiTaskState = AiTaskState.Idle,
+    val barcodeLookupSources: List<GroundingSource> = emptyList(),
+    val proposalGroupedView: Boolean = false,
+    val pnlStatusFilter: PnlStatusFilter = PnlStatusFilter.ALL,
+    val pnlTimeframeFilter: PnlTimeframeFilter = PnlTimeframeFilter.ALL_TIME,
+    val pnlCostBasis: PnlCostBasis = PnlCostBasis.QUOTED,
+    val pnlHealthBandFilter: MarginHealthBand? = null,
+    val pnlSummary: PnlDashboardSummary = PnlDashboardSummary(),
+    val activeMarginHealth: ActiveMarginHealthSummary = ActiveMarginHealthSummary(),
+    val clientsSummary: ClientsOverviewSummary = ClientsOverviewSummary(),
+    val estimateTemplates: List<EstimateTemplateSummary> = emptyList(),
+    val projectPhotos: List<ProjectPhotoEntity> = emptyList(),
+    val activeJobReceipts: List<JobReceiptEntity> = emptyList(),
+    val activeJobChangeOrders: List<ChangeOrderEntity> = emptyList(),
+    val pendingChangeOrderRequests: List<PendingChangeOrderRequestSummary> = emptyList(),
+    val changeOrdersSummary: JobChangeOrdersSummary = JobChangeOrdersSummary(),
+    val exteriorScope: ExteriorScopeDetection = ExteriorScopeDetection(),
+    val weatherUiState: WeatherUiState = WeatherUiState.Idle,
+    val cloudSyncState: CloudSyncUiState = CloudSyncUiState()
+) {
+    val pendingQuickNotes: List<OfflineQuickNoteEntity>
+        get() = quickNotes.filter { !it.isConverted }
+
+    val untranscribedVoiceMemos: List<VoiceMemoEntity>
+        get() = voiceMemos.filter { !it.isTranscribed }
+
+    val activeEstimateSummaries: List<EstimateListSummary>
+        get() = allEstimateSummaries
+            .filter { !it.estimate.isArchived }
+            .sortedWith(
+                compareBy<EstimateListSummary> { it.estimate.estimateStatus().sortPriority }
+                    .thenByDescending { it.estimate.approvedAtMs ?: 0L }
+                    .thenByDescending { it.estimate.updatedAt }
+            )
+
+    /**
+     * Active accepted jobs (`Won / In Progress`) ordered by `scheduled_date` ascending when set,
+     * followed by unscheduled active jobs ordered by most recently approved / updated.
+     */
+    val acceptedScheduledJobs: List<EstimateListSummary>
+        get() = allEstimateSummaries
+            .filter {
+                !it.estimate.isArchived &&
+                    it.estimate.estimateStatus() == EstimateStatus.WON_IN_PROGRESS
+            }
+            .sortedWith(
+                compareBy<EstimateListSummary> { it.estimate.scheduledDateMs == null }
+                    .thenBy { it.estimate.scheduledDateMs ?: Long.MAX_VALUE }
+                    .thenByDescending { it.estimate.approvedAtMs ?: 0L }
+                    .thenByDescending { it.estimate.updatedAt }
+            )
+
+    val archivedEstimateSummaries: List<EstimateListSummary>
+        get() = allEstimateSummaries
+            .filter { it.estimate.isArchived }
+            .sortedByDescending { it.estimate.archivedAt ?: it.estimate.updatedAt }
+}
+
+class JobSiteViewModel(
+    private val repository: JobSiteRepository,
+    private val aiService: GeminiAiService,
+    private val weatherService: WeatherService? = null,
+    private val cloudSyncRepository: FirestoreCloudSyncRepository? = null,
+    private val settingsStore: SettingsStore? = null,
+    private val currentUserId: String? = null,
+    private val companyId: String? = null,
+    private val userRole: String = CompanyRoles.MEMBER,
+    private val userDisplayName: String = "",
+    private val userEmail: String = ""
+) : ViewModel() {
+
+    private sealed interface RawWeatherState {
+        data object Idle : RawWeatherState
+        data class Loading(val address: String) : RawWeatherState
+        data class Loaded(val report: ProjectWeatherReport, val addressChecked: String) : RawWeatherState
+        data class Error(val message: String, val addressChecked: String) : RawWeatherState
+    }
+
+    private val _selectedTab = MutableStateFlow(AppTab.HUB)
+    private val _scopeAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    private val _priceLookupAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    private val _receiptScanAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    private val _proposalScopeAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    private val _voiceMemoAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    private val _transcribingMemoId = MutableStateFlow<Long?>(null)
+    private val _lastBatchRefresh = MutableStateFlow<BatchRefreshOutcome?>(null)
+    private val _pendingReceipt = MutableStateFlow<ReceiptScanOutcome?>(null)
+    private val _receiptSyncStatus = MutableStateFlow<ReceiptSyncStatus>(ReceiptSyncStatus.Ready)
+    private val _pendingCsvImport = MutableStateFlow<PendingCsvImportState?>(null)
+    private val _isBarcodeScannerOpen = MutableStateFlow(false)
+    private val _barcodeDestination = MutableStateFlow(BarcodeScanDestination.ESTIMATE_PREFERRED)
+    private val _pendingBarcodeScan = MutableStateFlow<BarcodeScanDraft?>(null)
+    private val _barcodeLookupAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    private val _barcodeLookupSources = MutableStateFlow<List<GroundingSource>>(emptyList())
+    private val _proposalGrouped = MutableStateFlow(false)
+    private val _pnlStatusFilter = MutableStateFlow(PnlStatusFilter.ALL)
+    private val _pnlTimeframeFilter = MutableStateFlow(PnlTimeframeFilter.ALL_TIME)
+    private val _pnlCostBasis = MutableStateFlow(PnlCostBasis.QUOTED)
+    private val _pnlHealthBandFilter = MutableStateFlow<MarginHealthBand?>(null)
+    private val _activeMarginTargetPct = MutableStateFlow(25.0)
+    private val _activeMarginSort = MutableStateFlow(ActiveMarginSort.LOWEST_FIRST)
+    private val _rawWeatherState = MutableStateFlow<RawWeatherState>(RawWeatherState.Idle)
+    private var weatherFetchJob: Job? = null
+    private val _hubWeatherState = MutableStateFlow<HubWeatherUiState>(HubWeatherUiState.Idle)
+    val hubWeatherState: StateFlow<HubWeatherUiState> = _hubWeatherState.asStateFlow()
+    private var hubWeatherFetchJob: Job? = null
+    private var lastHubManualLocationQuery: String? = null
+
+    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _openScopeSectionEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val openScopeSectionEvents: SharedFlow<Unit> = _openScopeSectionEvents.asSharedFlow()
+
+    private val _openQuoteSectionEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val openQuoteSectionEvents: SharedFlow<Unit> = _openQuoteSectionEvents.asSharedFlow()
+
+    private val _focusedChangeOrderTarget = MutableStateFlow<PendingChangeOrderFocus?>(null)
+    val focusedChangeOrderTarget: StateFlow<PendingChangeOrderFocus?> = _focusedChangeOrderTarget.asStateFlow()
+
+    private val cloudSyncCoordinator: CloudSyncCoordinator? =
+        if (cloudSyncRepository != null && settingsStore != null && !currentUserId.isNullOrBlank() && !companyId.isNullOrBlank()) {
+            CloudSyncCoordinator(
+                localRepository = repository,
+                cloudRepository = cloudSyncRepository,
+                settingsStore = settingsStore,
+                currentUserId = currentUserId,
+                companyId = companyId,
+                initialUserRole = userRole,
+                scope = viewModelScope
+            )
+        } else {
+            null
+        }
+
+    private val cloudSyncStateFlow: StateFlow<CloudSyncUiState> =
+        cloudSyncCoordinator?.syncState ?: MutableStateFlow(CloudSyncUiState(currentUserRole = userRole)).asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            cloudSyncStateFlow.collect { syncState ->
+                if (!syncState.isAdmin && _selectedTab.value == AppTab.PROFIT_LOSS) {
+                    _selectedTab.value = AppTab.HUB
+                    _snackbarEvents.tryEmit("P&L analytics are restricted to Company Admins.")
+                }
+            }
+        }
+        if (cloudSyncCoordinator != null) {
+            cloudSyncCoordinator.start()
+            viewModelScope.launch {
+                sweepExpiredPendingEstimatesInternal()
+            }
+        } else {
+            viewModelScope.launch {
+                repository.ensureInitialized()
+                sweepExpiredPendingEstimatesInternal()
+            }
+        }
+    }
+
+    fun triggerCloudSyncNow() {
+        cloudSyncCoordinator?.syncNow()
+    }
+
+    fun regenerateCompanyInviteCode() {
+        val repo = cloudSyncRepository ?: return
+        val uid = currentUserId?.takeIf { it.isNotBlank() } ?: return
+        val cid = companyId?.takeIf { it.isNotBlank() } ?: return
+        val sync = uiState.value.cloudSyncState
+        if (!sync.isAdmin) {
+            _snackbarEvents.tryEmit("Only company admins can regenerate the invite code.")
+            return
+        }
+        viewModelScope.launch {
+            cloudSyncCoordinator?.setTeamActionInProgress(true)
+            val result = repo.regenerateInviteCode(
+                userId = uid,
+                companyId = cid,
+                currentInviteCode = sync.inviteCode,
+                companyName = sync.companyName.ifBlank { uiState.value.settings.contractorCompany }
+            )
+            cloudSyncCoordinator?.setTeamActionInProgress(false)
+            result
+                .onSuccess { newCode ->
+                    _snackbarEvents.tryEmit("New company invite code generated: $newCode")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to regenerate invite code.")
+                }
+        }
+    }
+
+    fun removeCompanyMember(member: CloudCompanyMember) {
+        val repo = cloudSyncRepository ?: return
+        val uid = currentUserId?.takeIf { it.isNotBlank() } ?: return
+        val cid = companyId?.takeIf { it.isNotBlank() } ?: return
+        val sync = uiState.value.cloudSyncState
+        if (!sync.isAdmin) {
+            _snackbarEvents.tryEmit("Only company admins can remove team members.")
+            return
+        }
+        if (member.userId == uid) {
+            _snackbarEvents.tryEmit("You cannot remove yourself from the company.")
+            return
+        }
+        if (sync.companyOwnerUid.isNotBlank() && member.userId == sync.companyOwnerUid) {
+            _snackbarEvents.tryEmit("The founding company owner cannot be removed.")
+            return
+        }
+        viewModelScope.launch {
+            cloudSyncCoordinator?.setTeamActionInProgress(true)
+            val result = repo.removeCompanyMember(
+                adminUserId = uid,
+                companyId = cid,
+                targetUserId = member.userId
+            )
+            cloudSyncCoordinator?.setTeamActionInProgress(false)
+            result
+                .onSuccess {
+                    val label = member.displayName.ifBlank { member.email.ifBlank { "Member" } }
+                    _snackbarEvents.tryEmit("Removed $label from ${sync.companyName.ifBlank { "the company" }}.")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to remove team member.")
+                }
+        }
+    }
+
+    fun updateCompanyMemberRole(member: CloudCompanyMember, newRole: String) {
+        val repo = cloudSyncRepository ?: return
+        val uid = currentUserId?.takeIf { it.isNotBlank() } ?: return
+        val cid = companyId?.takeIf { it.isNotBlank() } ?: return
+        val sync = uiState.value.cloudSyncState
+        if (!sync.isAdmin) {
+            _snackbarEvents.tryEmit("Only company admins can change member roles.")
+            return
+        }
+        if (member.userId == uid) {
+            _snackbarEvents.tryEmit("You cannot change your own role.")
+            return
+        }
+        if (sync.companyOwnerUid.isNotBlank() && member.userId == sync.companyOwnerUid) {
+            _snackbarEvents.tryEmit("The founding company owner must remain an Admin.")
+            return
+        }
+        if (member.role == newRole) return
+        viewModelScope.launch {
+            cloudSyncCoordinator?.setTeamActionInProgress(true)
+            val result = repo.updateCompanyMemberRole(
+                adminUserId = uid,
+                companyId = cid,
+                targetUserId = member.userId,
+                newRole = newRole
+            )
+            cloudSyncCoordinator?.setTeamActionInProgress(false)
+            result
+                .onSuccess {
+                    val label = member.displayName.ifBlank { member.email.ifBlank { "Team member" } }
+                    val msg = if (newRole == CompanyRoles.ADMIN) {
+                        "Promoted $label to Admin."
+                    } else {
+                        "Changed $label to Crew Member."
+                    }
+                    _snackbarEvents.tryEmit(msg)
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to update team member role.")
+                }
+        }
+    }
+
+    fun saveCompanyFinancialOverhead(monthlyOverheadCost: Double, notes: String) {
+        val coordinator = cloudSyncCoordinator ?: return
+        val sync = uiState.value.cloudSyncState
+        if (!sync.isAdmin) {
+            _snackbarEvents.tryEmit("Only company admins can edit private company financials.")
+            return
+        }
+        val state = uiState.value
+        viewModelScope.launch {
+            coordinator.syncAdminFinancialSummary(
+                summary = state.pnlSummary,
+                targetMarginPct = _activeMarginTargetPct.value,
+                monthlyOverheadCost = monthlyOverheadCost.coerceAtLeast(0.0),
+                notes = notes
+            )
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Private company financials synced to Admin workspace.")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to save company financials.")
+                }
+        }
+    }
+
+    fun prepareForSignOut() {
+        cloudSyncCoordinator?.stop()
+    }
+
+    override fun onCleared() {
+        cloudSyncCoordinator?.stop()
+        super.onCleared()
+    }
+
+    private val resolvedActiveEstimateId: StateFlow<Long?> = combine(
+        repository.activeEstimateIdFlow,
+        repository.allEstimates
+    ) { savedId, estimates ->
+        if (estimates.isEmpty()) null
+        else if (savedId != null && estimates.any { it.id == savedId }) savedId
+        else estimates.firstOrNull { !it.isArchived }?.id ?: estimates.first().id
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeEstimateFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(null) else repository.observeEstimate(id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeLineItemsFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else repository.observeLineItems(id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeQuickNotesFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else repository.observeQuickNotes(id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeVoiceMemosFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else repository.observeVoiceMemos(id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeProjectPhotosFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else repository.observeProjectPhotos(id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeJobReceiptsFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else repository.observeJobReceipts(id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeChangeOrdersFlow = resolvedActiveEstimateId.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else repository.observeChangeOrders(id)
+    }
+
+    private val activePhotosAndReceiptsFlow = combine(
+        activeProjectPhotosFlow,
+        activeJobReceiptsFlow,
+        activeChangeOrdersFlow
+    ) { photos, receipts, changeOrders -> Triple(photos, receipts, changeOrders) }
+
+    private val barcodeScannerFlow = combine(
+        _isBarcodeScannerOpen,
+        _pendingBarcodeScan,
+        _barcodeLookupAiState,
+        _barcodeLookupSources,
+        _pendingCsvImport
+    ) { isOpen, draft, lookupState, sources, csvImport ->
+        BarcodeScannerBundle(isOpen, draft, lookupState, sources, csvImport)
+    }
+
+    private val fieldCaptureFlow = combine(
+        activeQuickNotesFlow,
+        activeVoiceMemosFlow,
+        _voiceMemoAiState,
+        _transcribingMemoId,
+        barcodeScannerFlow
+    ) { quickNotes, voiceMemos, voiceAiState, transcribingId, barcodeBundle ->
+        FieldCaptureBundle(quickNotes, voiceMemos, voiceAiState, transcribingId, barcodeBundle)
+    }
+
+    private val estimateSummariesFlow = combine(
+        repository.allEstimates,
+        repository.allLineItems,
+        repository.allChangeOrders,
+        repository.settingsFlow
+    ) { estimates, allLines, allChangeOrders, settings ->
+        val linesByEstimate = allLines.groupBy { it.estimateId }
+        val cosByEstimate = allChangeOrders.groupBy { it.estimateId }
+        val estimatesById = estimates.associateBy { it.id }
+
+        val summaries = estimates.map { est ->
+            val items = linesByEstimate[est.id].orEmpty()
+            val calc = EstimateCalculator.calculate(items, settings)
+            val coSummary = ChangeOrderCalculator.summarizeJob(calc, cosByEstimate[est.id].orEmpty(), settings)
+            EstimateListSummary(
+                estimate = est,
+                itemCount = items.size,
+                grandTotal = coSummary.revisedContractTotal,
+                approvedChangeOrderCount = coSummary.approvedCount,
+                pendingChangeOrderCount = coSummary.pendingCount
+            )
+        }
+
+        val pendingRequests = allChangeOrders
+            .asSequence()
+            .filter { it.isPendingApproval }
+            .mapNotNull { co ->
+                val parentEst = estimatesById[co.estimateId] ?: return@mapNotNull null
+                if (parentEst.isArchived) return@mapNotNull null
+                PendingChangeOrderRequestSummary(
+                    changeOrder = co,
+                    estimateId = parentEst.id,
+                    jobName = parentEst.projectTitle.ifBlank { "Untitled Estimate #${parentEst.id}" },
+                    clientName = parentEst.clientName.trim(),
+                    jobStatus = parentEst.estimateStatus(),
+                    itemCount = co.items().size,
+                    photoCount = co.photoIds().size
+                )
+            }
+            .sortedByDescending { it.changeOrder.createdAt }
+            .toList()
+
+        summaries to pendingRequests
+    }
+
+    private val coreDataFlow = combine(
+        activeEstimateFlow,
+        estimateSummariesFlow,
+        activeLineItemsFlow,
+        repository.priceBookItems,
+        repository.settingsFlow
+    ) { activeEst, summariesAndPending, lineItems, priceBook, settings ->
+        CoreDataBundle(
+            activeEstimate = activeEst,
+            summaries = summariesAndPending.first,
+            pendingChangeOrderRequests = summariesAndPending.second,
+            lineItems = lineItems,
+            priceBook = priceBook,
+            settings = settings
+        )
+    }
+
+    private val aiAndUiFlow = combine(
+        _selectedTab,
+        _scopeAiState,
+        _priceLookupAiState,
+        _receiptScanAiState,
+        _proposalGrouped
+    ) { tab, scopeState, lookupState, receiptState, grouped ->
+        UiMetaBundle(tab, scopeState, lookupState, receiptState, grouped)
+    }
+
+    private val receiptReviewFlow = combine(
+        _pendingReceipt,
+        _receiptSyncStatus
+    ) { pending, syncStatus -> pending to syncStatus }
+
+    private val syncMetaFlow = combine(
+        _lastBatchRefresh,
+        receiptReviewFlow,
+        _proposalScopeAiState,
+        repository.isOnlineFlow,
+        fieldCaptureFlow
+    ) { batchOutcome, receiptReview, proposalScopeState, isOnline, fieldCapture ->
+        SyncMetaBundle(
+            lastBatchRefresh = batchOutcome,
+            pendingReceipt = receiptReview.first,
+            receiptSyncStatus = receiptReview.second,
+            proposalScopeAiState = proposalScopeState,
+            isOnline = isOnline,
+            fieldCapture = fieldCapture
+        )
+    }
+
+    private val activeMarginPrefsFlow = combine(
+        _activeMarginTargetPct,
+        _activeMarginSort,
+        _pnlCostBasis,
+        _pnlHealthBandFilter
+    ) { targetPct, sortMode, costBasis, healthBandFilter ->
+        PnlPrefsBundle(
+            targetMarginPct = targetPct,
+            sortMode = sortMode,
+            costBasis = costBasis,
+            healthBandFilter = healthBandFilter
+        )
+    }
+
+    private val pnlFiltersAndMarginPrefsFlow = combine(
+        _pnlStatusFilter,
+        _pnlTimeframeFilter,
+        activeMarginPrefsFlow
+    ) { statusFilter, timeframeFilter, marginPrefs ->
+        Triple(statusFilter, timeframeFilter, marginPrefs)
+    }
+
+    private val pnlSourceRecordsFlow = combine(
+        repository.allReceipts,
+        repository.allChangeOrders
+    ) { receipts, changeOrders -> receipts to changeOrders }
+
+    private val pnlBundleFlow = combine(
+        repository.allEstimates,
+        repository.allLineItems,
+        pnlSourceRecordsFlow,
+        repository.settingsFlow,
+        pnlFiltersAndMarginPrefsFlow
+    ) { estimates, allLines, receiptsAndCos, settings, filtersAndPrefs ->
+        val (allReceipts, allChangeOrders) = receiptsAndCos
+        val (statusFilter, timeframeFilter, prefs) = filtersAndPrefs
+        val summary = ProfitLossCalculator.calculate(
+            estimates = estimates,
+            allLineItems = allLines,
+            settings = settings,
+            statusFilter = statusFilter,
+            timeframeFilter = timeframeFilter,
+            allReceipts = allReceipts,
+            allChangeOrders = allChangeOrders,
+            costBasis = prefs.costBasis
+        )
+        val marginHealth = ActiveMarginHealthCalculator.calculate(
+            estimates = estimates,
+            allLineItems = allLines,
+            settings = settings,
+            targetMarginPct = prefs.targetMarginPct,
+            sortMode = prefs.sortMode,
+            allChangeOrders = allChangeOrders,
+            allReceipts = allReceipts,
+            costBasis = prefs.costBasis
+        )
+        PnlBundle(
+            statusFilter = statusFilter,
+            timeframeFilter = timeframeFilter,
+            costBasis = prefs.costBasis,
+            healthBandFilter = prefs.healthBandFilter,
+            summary = summary,
+            activeMarginHealth = marginHealth
+        )
+    }
+
+    private val clientsSummaryFlow = combine(
+        repository.allClients,
+        repository.allEstimates,
+        repository.allLineItems,
+        repository.settingsFlow
+    ) { clients, estimates, allLines, settings ->
+        ClientMetricsCalculator.calculate(
+            clients = clients,
+            estimates = estimates,
+            allLineItems = allLines,
+            settings = settings
+        )
+    }
+
+    private val estimateTemplatesFlow = combine(
+        repository.allTemplates,
+        repository.allTemplateItems,
+        repository.priceBookItems,
+        repository.settingsFlow
+    ) { templates, templateItems, priceBook, settings ->
+        EstimateTemplateApplier.summarizeTemplates(
+            templates = templates,
+            allTemplateItems = templateItems,
+            priceBook = priceBook,
+            settings = settings
+        )
+    }
+
+    private val directoryAndTemplatesFlow = combine(
+        clientsSummaryFlow,
+        estimateTemplatesFlow,
+        activePhotosAndReceiptsFlow,
+        _rawWeatherState,
+        cloudSyncStateFlow
+    ) { clientsSummary, templates, photosReceiptsCos, rawWeather, cloudSync ->
+        DirectoryAndTemplatesBundle(
+            clientsSummary = clientsSummary,
+            templates = templates,
+            projectPhotos = photosReceiptsCos.first,
+            activeJobReceipts = photosReceiptsCos.second,
+            activeJobChangeOrders = photosReceiptsCos.third,
+            rawWeather = rawWeather,
+            cloudSync = cloudSync
+        )
+    }
+
+    val uiState: StateFlow<JobSiteUiState> = combine(
+        coreDataFlow,
+        aiAndUiFlow,
+        syncMetaFlow,
+        pnlBundleFlow,
+        directoryAndTemplatesFlow
+    ) { core, meta, syncMeta, pnl, dirTemplates ->
+        val calc = EstimateCalculator.calculate(core.lineItems, core.settings)
+        val changeOrdersSummary = ChangeOrderCalculator.summarizeJob(
+            baseCalculation = calc,
+            changeOrders = dirTemplates.activeJobChangeOrders,
+            settings = core.settings,
+            priceBook = core.priceBook
+        )
+        val priceBookSync = computePriceBookSyncSummary(
+            priceBook = core.priceBook,
+            unpricedEstimateCount = calc.unpricedCount,
+            priceLookupAiState = meta.priceLookupAiState,
+            receiptScanAiState = meta.receiptScanAiState,
+            pendingReceiptReview = syncMeta.pendingReceipt,
+            isOnline = syncMeta.isOnline
+        )
+        val exteriorScope = ExteriorWeatherRiskAnalyzer.detectExteriorScope(
+            estimate = core.activeEstimate,
+            lineItems = core.lineItems
+        )
+        val activeAddr = core.activeEstimate?.jobAddress?.trim().orEmpty()
+        val resolvedWeatherState = when (val raw = dirTemplates.rawWeather) {
+            is RawWeatherState.Idle -> WeatherUiState.Idle
+            is RawWeatherState.Loading -> if (raw.address.equals(activeAddr, ignoreCase = true)) {
+                WeatherUiState.Loading(raw.address)
+            } else {
+                WeatherUiState.Idle
+            }
+            is RawWeatherState.Loaded -> if (activeAddr.isNotBlank() && raw.addressChecked.equals(activeAddr, ignoreCase = true)) {
+                WeatherUiState.Loaded(
+                    report = raw.report,
+                    assessment = ExteriorWeatherRiskAnalyzer.evaluateForecast(
+                        days = raw.report.days,
+                        exteriorScope = exteriorScope
+                    ),
+                    addressChecked = raw.addressChecked
+                )
+            } else {
+                WeatherUiState.Idle
+            }
+            is RawWeatherState.Error -> if (activeAddr.isNotBlank() && raw.addressChecked.equals(activeAddr, ignoreCase = true)) {
+                WeatherUiState.Error(raw.message, raw.addressChecked)
+            } else {
+                WeatherUiState.Idle
+            }
+        }
+
+        JobSiteUiState(
+            selectedTab = meta.tab,
+            activeEstimate = core.activeEstimate,
+            allEstimateSummaries = core.summaries,
+            lineItems = core.lineItems,
+            quickNotes = syncMeta.fieldCapture.quickNotes,
+            voiceMemos = syncMeta.fieldCapture.voiceMemos,
+            calculation = calc,
+            priceBook = core.priceBook,
+            priceBookSync = priceBookSync,
+            settings = core.settings,
+            scopeAiState = meta.scopeAiState,
+            priceLookupAiState = meta.priceLookupAiState,
+            receiptScanAiState = meta.receiptScanAiState,
+            proposalScopeAiState = syncMeta.proposalScopeAiState,
+            voiceMemoAiState = syncMeta.fieldCapture.voiceMemoAiState,
+            transcribingMemoId = syncMeta.fieldCapture.transcribingMemoId,
+            lastBatchRefreshOutcome = syncMeta.lastBatchRefresh,
+            pendingReceiptReview = syncMeta.pendingReceipt,
+            receiptSyncStatus = syncMeta.receiptSyncStatus,
+            pendingCsvImport = syncMeta.fieldCapture.barcode.pendingCsvImport,
+            isBarcodeScannerOpen = syncMeta.fieldCapture.barcode.isOpen,
+            pendingBarcodeScan = syncMeta.fieldCapture.barcode.pendingDraft,
+            barcodeLookupAiState = syncMeta.fieldCapture.barcode.lookupAiState,
+            barcodeLookupSources = syncMeta.fieldCapture.barcode.lookupSources,
+            proposalGroupedView = meta.proposalGrouped,
+            pnlStatusFilter = pnl.statusFilter,
+            pnlTimeframeFilter = pnl.timeframeFilter,
+            pnlCostBasis = pnl.costBasis,
+            pnlHealthBandFilter = pnl.healthBandFilter,
+            pnlSummary = pnl.summary,
+            activeMarginHealth = pnl.activeMarginHealth,
+            clientsSummary = dirTemplates.clientsSummary,
+            estimateTemplates = dirTemplates.templates,
+            projectPhotos = dirTemplates.projectPhotos,
+            activeJobReceipts = dirTemplates.activeJobReceipts,
+            activeJobChangeOrders = dirTemplates.activeJobChangeOrders,
+            pendingChangeOrderRequests = core.pendingChangeOrderRequests,
+            changeOrdersSummary = changeOrdersSummary,
+            exteriorScope = exteriorScope,
+            weatherUiState = resolvedWeatherState,
+            cloudSyncState = dirTemplates.cloudSync
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = JobSiteUiState()
+    )
+
+    fun selectTab(tab: AppTab) {
+        if (tab == AppTab.PROFIT_LOSS && !uiState.value.cloudSyncState.isAdmin) {
+            _snackbarEvents.tryEmit("P&L analytics are restricted to Company Admins.")
+            return
+        }
+        _selectedTab.value = tab
+    }
+
+    fun jumpToFieldScopeSummary() {
+        _selectedTab.value = AppTab.ESTIMATE
+        _openScopeSectionEvents.tryEmit(Unit)
+    }
+
+    /**
+     * Admin-only shortcut from the Jobs dropdown Pending Change Order Requests section:
+     * switches to the request's job, opens the Hub tab, and targets that exact
+     * Change Order so the admin can scroll to it and review/approve immediately.
+     */
+    fun openChangeOrderForReview(estimateId: Long, changeOrderId: Long) {
+        if (!requireAdminPermission("review and approve change order requests")) return
+        switchEstimate(estimateId)
+        _selectedTab.value = AppTab.HUB
+        _focusedChangeOrderTarget.value = PendingChangeOrderFocus(
+            estimateId = estimateId,
+            changeOrderId = changeOrderId
+        )
+    }
+
+    fun consumeFocusedChangeOrderTarget(requestToken: Long) {
+        if (_focusedChangeOrderTarget.value?.requestToken == requestToken) {
+            _focusedChangeOrderTarget.value = null
+        }
+    }
+
+    fun setProposalGrouped(grouped: Boolean) {
+        _proposalGrouped.value = grouped
+    }
+
+    fun setPnlStatusFilter(filter: PnlStatusFilter) {
+        _pnlStatusFilter.value = filter
+    }
+
+    fun setPnlTimeframeFilter(filter: PnlTimeframeFilter) {
+        _pnlTimeframeFilter.value = filter
+    }
+
+    fun setPnlCostBasis(basis: PnlCostBasis) {
+        _pnlCostBasis.value = basis
+    }
+
+    fun togglePnlHealthBandFilter(band: MarginHealthBand?) {
+        _pnlHealthBandFilter.value = if (band == null || _pnlHealthBandFilter.value == band) {
+            null
+        } else {
+            band
+        }
+    }
+
+    fun setActiveMarginTargetPct(targetPct: Double) {
+        _activeMarginTargetPct.value = targetPct.coerceIn(5.0, 75.0)
+    }
+
+    fun setActiveMarginSort(sortMode: ActiveMarginSort) {
+        _activeMarginSort.value = sortMode
+    }
+
+    // --- Exterior Weather Check ---
+
+    fun checkProjectWeather(forceRefresh: Boolean = false) {
+        val service = weatherService ?: return
+        val state = uiState.value
+        val address = state.activeEstimate?.jobAddress?.trim().orEmpty()
+        if (address.isBlank()) {
+            _snackbarEvents.tryEmit("Enter a Job Address first to check weather.")
+            return
+        }
+        if (!state.priceBookSync.isOnline) {
+            _rawWeatherState.value = RawWeatherState.Error(
+                message = "You are offline. Connect to check the 7-day weather forecast.",
+                addressChecked = address
+            )
+            return
+        }
+        if (!forceRefresh) {
+            val current = _rawWeatherState.value
+            if (current is RawWeatherState.Loaded && current.addressChecked.equals(address, ignoreCase = true)) {
+                return
+            }
+            if (current is RawWeatherState.Loading && current.address.equals(address, ignoreCase = true)) {
+                return
+            }
+        }
+
+        weatherFetchJob?.cancel()
+        weatherFetchJob = viewModelScope.launch {
+            _rawWeatherState.value = RawWeatherState.Loading(address)
+            try {
+                val report = service.fetch7DayForecastForAddress(
+                    address = address,
+                    forceRefresh = forceRefresh
+                )
+                _rawWeatherState.value = RawWeatherState.Loaded(
+                    report = report,
+                    addressChecked = address
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Weather check failed for $address", e)
+                _rawWeatherState.value = RawWeatherState.Error(
+                    message = e.message ?: "Unable to fetch forecast for \"$address\".",
+                    addressChecked = address
+                )
+            }
+        }
+    }
+
+    // --- Hub Dashboard Weather, Scheduled Date & Quick Prompts ---
+
+    private fun resolveBusinessWeatherFallback(settings: GlobalSettings): String? {
+        val zip = settings.cleanZipCode
+        val cityStateZip = settings.formattedCityStateZip
+        return when {
+            zip.isNotBlank() && cityStateZip.isNotBlank() -> cityStateZip
+            zip.isNotBlank() -> zip
+            cityStateZip.isNotBlank() -> cityStateZip
+            else -> null
+        }
+    }
+
+    fun refreshHubWeatherFromDeviceLocation(forceRefresh: Boolean = false) {
+        val service = weatherService ?: return
+        val state = uiState.value
+        if (!state.priceBookSync.isOnline) {
+            _hubWeatherState.value = HubWeatherUiState.Offline
+            return
+        }
+        val manualFallback = lastHubManualLocationQuery?.takeIf { it.isNotBlank() }
+        val businessZipFallback = resolveBusinessWeatherFallback(state.settings)
+        if (!service.hasCoarseLocationPermission()) {
+            when {
+                manualFallback != null -> {
+                    refreshHubWeatherForManualLocation(
+                        query = manualFallback,
+                        forceRefresh = forceRefresh,
+                        rememberAsManualOverride = true
+                    )
+                }
+                businessZipFallback != null -> {
+                    refreshHubWeatherForManualLocation(
+                        query = businessZipFallback,
+                        forceRefresh = forceRefresh,
+                        rememberAsManualOverride = false
+                    )
+                }
+                else -> {
+                    _hubWeatherState.value = HubWeatherUiState.NeedsLocationPermission(wasDenied = false)
+                }
+            }
+            return
+        }
+        if (!forceRefresh && _hubWeatherState.value is HubWeatherUiState.Loaded) {
+            return
+        }
+
+        hubWeatherFetchJob?.cancel()
+        hubWeatherFetchJob = viewModelScope.launch {
+            _hubWeatherState.value = HubWeatherUiState.Loading("Checking local weather…")
+            try {
+                val weather = service.fetchCurrentWeatherForDeviceLocation(forceRefresh = forceRefresh)
+                lastHubManualLocationQuery = null
+                _hubWeatherState.value = HubWeatherUiState.Loaded(weather)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Hub device location weather failed", e)
+                val fallbackAddr = businessZipFallback
+                    ?: state.activeEstimate?.jobAddress?.trim()?.takeIf { it.length >= 5 }
+                    ?: state.acceptedScheduledJobs.firstOrNull { it.estimate.jobAddress.trim().length >= 5 }
+                        ?.estimate?.jobAddress?.trim()
+                if (fallbackAddr != null) {
+                    try {
+                        val fallbackWeather = service.fetchCurrentWeatherForLocationQuery(
+                            query = fallbackAddr,
+                            forceRefresh = forceRefresh
+                        )
+                        _hubWeatherState.value = HubWeatherUiState.Loaded(fallbackWeather)
+                        return@launch
+                    } catch (inner: CancellationException) {
+                        throw inner
+                    } catch (_: Exception) {
+                        // Fall through to graceful error state below
+                    }
+                }
+                _hubWeatherState.value = HubWeatherUiState.Error(
+                    message = e.message ?: "Unable to fetch local weather right now.",
+                    canRequestLocation = !service.hasCoarseLocationPermission()
+                )
+            }
+        }
+    }
+
+    fun refreshHubWeatherForManualLocation(
+        query: String,
+        forceRefresh: Boolean = true,
+        rememberAsManualOverride: Boolean = true
+    ) {
+        val service = weatherService ?: return
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _snackbarEvents.tryEmit("Enter a city, state, or ZIP code.")
+            return
+        }
+        if (!uiState.value.priceBookSync.isOnline) {
+            _hubWeatherState.value = HubWeatherUiState.Offline
+            return
+        }
+        if (rememberAsManualOverride) {
+            lastHubManualLocationQuery = clean
+        }
+        hubWeatherFetchJob?.cancel()
+        hubWeatherFetchJob = viewModelScope.launch {
+            _hubWeatherState.value = HubWeatherUiState.Loading("Checking weather for $clean…")
+            try {
+                val weather = service.fetchCurrentWeatherForLocationQuery(
+                    query = clean,
+                    forceRefresh = forceRefresh
+                )
+                _hubWeatherState.value = HubWeatherUiState.Loaded(weather)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Hub manual location weather failed for $clean", e)
+                _hubWeatherState.value = HubWeatherUiState.Error(
+                    message = e.message ?: "Could not load weather for \"$clean\".",
+                    canRequestLocation = !service.hasCoarseLocationPermission()
+                )
+            }
+        }
+    }
+
+    fun onHubLocationPermissionDenied() {
+        val state = uiState.value
+        val manualQuery = lastHubManualLocationQuery?.takeIf { it.isNotBlank() }
+        val businessFallback = resolveBusinessWeatherFallback(state.settings)
+        val fallbackAddr = manualQuery
+            ?: businessFallback
+            ?: state.activeEstimate?.jobAddress?.trim()?.takeIf { it.length >= 5 }
+            ?: state.acceptedScheduledJobs.firstOrNull { it.estimate.jobAddress.trim().length >= 5 }
+                ?.estimate?.jobAddress?.trim()
+        if (fallbackAddr != null && state.priceBookSync.isOnline) {
+            refreshHubWeatherForManualLocation(
+                query = fallbackAddr,
+                forceRefresh = false,
+                rememberAsManualOverride = manualQuery != null
+            )
+        } else {
+            _hubWeatherState.value = HubWeatherUiState.NeedsLocationPermission(wasDenied = true)
+        }
+    }
+
+    fun updateJobScheduledDate(estimateId: Long, scheduledDateMs: Long?) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateEstimateScheduledDate(
+                estimateId = estimateId,
+                scheduledDateMs = scheduledDateMs,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+            if (scheduledDateMs != null) {
+                val fmt = SimpleDateFormat("MMM d, yyyy", Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }
+                _snackbarEvents.tryEmit("Scheduled date set to ${fmt.format(Date(scheduledDateMs))}.")
+            } else {
+                _snackbarEvents.tryEmit("Cleared scheduled date.")
+            }
+        }
+    }
+
+    fun saveHubQuickNote(
+        targetEstimateId: Long?,
+        rawNote: String,
+        sendToEstimateScope: Boolean
+    ) {
+        val trimmed = rawNote.trim()
+        if (trimmed.isEmpty()) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        val isOnline = uiState.value.priceBookSync.isOnline
+
+        viewModelScope.launch {
+            val resolvedEstimateId = if (targetEstimateId == null) {
+                val titleSeed = trimmed
+                    .lineSequence()
+                    .firstOrNull()
+                    ?.trim()
+                    ?.take(42)
+                    ?.ifBlank { "New Field Walkthrough" }
+                    ?: "New Field Walkthrough"
+                repository.createNewEstimate(
+                    projectTitle = titleSeed,
+                    createdByName = actorName,
+                    createdByUid = actorUid
+                )
+            } else {
+                targetEstimateId
+            }
+
+            val noteId = repository.addQuickNote(resolvedEstimateId, trimmed)
+            val targetEstimate = repository.getEstimateById(resolvedEstimateId)
+            val targetLabel = targetEstimate?.projectTitle?.ifBlank { "Job #$resolvedEstimateId" }
+                ?: "Job #$resolvedEstimateId"
+
+            if (!sendToEstimateScope) {
+                val suffix = if (!isOnline) " (queued offline)" else ""
+                _snackbarEvents.tryEmit("Saved field note to $targetLabel$suffix.")
+                return@launch
+            }
+
+            // Switch to the target job & open Estimate workspace
+            repository.setActiveEstimate(resolvedEstimateId)
+            _selectedTab.value = AppTab.ESTIMATE
+
+            if (!isOnline || targetEstimate == null) {
+                // Offline fallback: append directly into scopeNotes so contractor sees it immediately in Estimate
+                if (targetEstimate != null) {
+                    val appendedScope = if (targetEstimate.scopeNotes.isBlank()) {
+                        "- $trimmed"
+                    } else {
+                        "${targetEstimate.scopeNotes.trim()}\n- $trimmed"
+                    }
+                    repository.updateEstimate(
+                        targetEstimate.copy(
+                            scopeNotes = appendedScope,
+                            lastUpdatedByName = actorName,
+                            lastUpdatedByUid = actorUid
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit("Saved note to $targetLabel & opened Estimate (ready to convert when online).")
+                return@launch
+            }
+
+            // Online: convert the shorthand note into structured scope line items + append to scopeNotes
+            val formattedNote = "- $trimmed"
+            val combinedNotes = buildString {
+                if (targetEstimate.scopeNotes.isNotBlank()) {
+                    appendLine(targetEstimate.scopeNotes.trim())
+                    appendLine()
+                }
+                appendLine("Field Shorthand Notes:")
+                append(formattedNote)
+            }.trim()
+
+            _scopeAiState.value = AiTaskState.Loading("Sending note to scope for $targetLabel…")
+            try {
+                val extracted = aiService.extractScopeFromPhotosAndNotes(
+                    photoJpegBytes = emptyList(),
+                    projectTitle = targetEstimate.projectTitle,
+                    scopeNotes = combinedNotes,
+                    onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) }
+                )
+                if (extracted.isEmpty()) {
+                    val appendedScope = if (targetEstimate.scopeNotes.isBlank()) {
+                        formattedNote
+                    } else {
+                        "${targetEstimate.scopeNotes.trim()}\n$formattedNote"
+                    }
+                    repository.updateEstimate(
+                        targetEstimate.copy(
+                            scopeNotes = appendedScope,
+                            lastUpdatedByName = actorName,
+                            lastUpdatedByUid = actorUid
+                        )
+                    )
+                    _scopeAiState.value = AiTaskState.Idle
+                    _snackbarEvents.tryEmit("Added note to $targetLabel scope notes. Add more detail to extract line items.")
+                    return@launch
+                }
+
+                _scopeAiState.value = AiTaskState.Loading("Matching against local Price Book…")
+                val priceBook = repository.getPriceBookSnapshot()
+                val existingLines = repository.getLineItemsSnapshot(resolvedEstimateId)
+                var nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                var matchedCount = 0
+
+                val entities = extracted.map { ext ->
+                    val match = PriceBookMatcher.findBestMatch(
+                        itemName = ext.itemName,
+                        category = ext.category,
+                        priceBook = priceBook
+                    )
+                    if (match != null) matchedCount += 1
+
+                    EstimateLineItemEntity(
+                        estimateId = resolvedEstimateId,
+                        category = ext.category,
+                        itemName = ext.itemName,
+                        qty = ext.qty,
+                        unit = ext.unit,
+                        wastePct = ext.wastePct,
+                        unitMaterialCost = match?.unitCost ?: 0.0,
+                        laborHours = if (ext.laborHours > 0.0) {
+                            ext.laborHours
+                        } else {
+                            (match?.defaultLaborHrs ?: 0.0) * ext.qty
+                        },
+                        confidence = ext.confidence.wireValue,
+                        needsVerification = ext.needsVerification,
+                        verificationNote = ext.verificationNote,
+                        matchedSkuCode = match?.lowes_item_number,
+                        sortOrder = nextOrder++
+                    )
+                }
+
+                repository.addLineItems(entities)
+                repository.markQuickNotesConverted(listOf(noteId))
+
+                val appendedScopeNotes = if (targetEstimate.scopeNotes.isBlank()) {
+                    formattedNote
+                } else {
+                    "${targetEstimate.scopeNotes.trim()}\n$formattedNote"
+                }
+                repository.updateEstimate(
+                    targetEstimate.copy(
+                        scopeNotes = appendedScopeNotes,
+                        lastUpdatedByName = actorName,
+                        lastUpdatedByUid = actorUid
+                    )
+                )
+
+                _scopeAiState.value = AiTaskState.Idle
+                _snackbarEvents.tryEmit(
+                    "Sent note to $targetLabel: added ${entities.size} scope item(s) ($matchedCount matched in Price Book)."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Hub quick note scope conversion failed", e)
+                _scopeAiState.value = AiTaskState.Error(e.message ?: "Saved note, but scope conversion failed.")
+            }
+        }
+    }
+
+    // --- Estimate Management ---
+
+    fun switchEstimate(estimateId: Long) {
+        viewModelScope.launch {
+            repository.setActiveEstimate(estimateId)
+            _scopeAiState.value = AiTaskState.Idle
+            _proposalScopeAiState.value = AiTaskState.Idle
+        }
+    }
+
+    fun createNewEstimate(title: String = "New Field Walkthrough") {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.createNewEstimate(
+                projectTitle = title,
+                createdByName = actorName,
+                createdByUid = actorUid
+            )
+            _scopeAiState.value = AiTaskState.Idle
+            _proposalScopeAiState.value = AiTaskState.Idle
+            _snackbarEvents.tryEmit("Created new estimate.")
+        }
+    }
+
+    fun duplicateEstimate(estimateId: Long) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val newId = repository.duplicateEstimate(
+                sourceId = estimateId,
+                createdByName = actorName,
+                createdByUid = actorUid
+            )
+            if (newId != null) {
+                _snackbarEvents.tryEmit("Duplicated estimate.")
+            }
+        }
+    }
+
+    fun archiveEstimate(estimateId: Long) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val currentState = uiState.value
+            val wasActive = currentState.activeEstimate?.id == estimateId
+            val otherActive = currentState.activeEstimateSummaries
+                .firstOrNull { it.estimate.id != estimateId }
+
+            repository.archiveEstimate(estimateId)
+            repository.touchEstimateAttribution(estimateId, actorName, actorUid)
+            if (wasActive) {
+                if (otherActive != null) {
+                    repository.setActiveEstimate(otherActive.estimate.id)
+                } else {
+                    repository.createNewEstimate(
+                        projectTitle = "New Field Walkthrough",
+                        createdByName = actorName,
+                        createdByUid = actorUid
+                    )
+                }
+                _scopeAiState.value = AiTaskState.Idle
+                _proposalScopeAiState.value = AiTaskState.Idle
+            }
+            _snackbarEvents.tryEmit("Moved to Project Archive.")
+        }
+    }
+
+    fun unarchiveEstimate(estimateId: Long, switchToRestored: Boolean = false) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.unarchiveEstimate(estimateId)
+            repository.touchEstimateAttribution(estimateId, actorName, actorUid)
+            if (switchToRestored) {
+                repository.setActiveEstimate(estimateId)
+                _scopeAiState.value = AiTaskState.Idle
+                _proposalScopeAiState.value = AiTaskState.Idle
+            }
+            _snackbarEvents.tryEmit("Restored to Active Jobs.")
+        }
+    }
+
+    fun updateEstimateStatus(estimateId: Long, status: EstimateStatus) {
+        if (status == EstimateStatus.WON_IN_PROGRESS) {
+            convertQuoteToActiveJob(estimateId)
+            return
+        }
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateEstimateStatus(
+                estimateId = estimateId,
+                status = status,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+            _snackbarEvents.tryEmit("Status updated to ${status.label}.")
+        }
+    }
+
+    /**
+     * Converts a Draft or Proposal Sent quote into an active `Won / In Progress` field job:
+     * 1. Captures and locks an immutable [ApprovedScopeSnapshot] baseline (original items,
+     *    quantities, quoted material cost, quoted labor hours, and quoted total).
+     * 2. Marks the job `Won / In Progress` and scope status `In Progress`, pushing it to the
+     *    top of the Jobs list.
+     * 3. Publishes immediately to `/companies/{companyId}/jobs` so linked crew members see
+     *    the active field scope and Material Shopping List right away.
+     */
+    fun convertQuoteToActiveJob(
+        estimateId: Long,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId)
+            if (estimate == null) {
+                _snackbarEvents.tryEmit("Could not find estimate to convert.")
+                return@launch
+            }
+            val lineItems = repository.getLineItemsSnapshot(estimateId)
+            val priceBook = repository.getPriceBookSnapshot()
+            val settings = uiState.value.settings
+            val snapshot = estimate.approvedScopeSnapshot() ?: ApprovedScopeSnapshot.captureFromEntities(
+                estimate = estimate,
+                lineItems = lineItems,
+                settings = settings,
+                priceBook = priceBook,
+                lockedByUid = actorUid,
+                lockedByName = actorName
+            )
+            val updated = repository.convertQuoteToActiveJob(
+                estimateId = estimateId,
+                snapshot = snapshot,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+            if (updated == null) {
+                _snackbarEvents.tryEmit("Unable to start job right now.")
+                return@launch
+            }
+            val syncCoordinator = cloudSyncCoordinator
+            if (syncCoordinator != null) {
+                val publishResult = syncCoordinator.publishActiveJobNow(
+                    estimate = updated,
+                    snapshot = snapshot,
+                    currentLineItems = lineItems,
+                    priceBook = priceBook
+                )
+                if (publishResult.isSuccess) {
+                    _snackbarEvents.tryEmit("Quote marked Won! Scope locked & synced to active team jobs.")
+                } else {
+                    _snackbarEvents.tryEmit("Quote marked Won & scope locked locally — will sync to crew when online.")
+                }
+            } else {
+                _snackbarEvents.tryEmit("Quote marked Won! Approved scope locked.")
+            }
+            onSuccess()
+        }
+    }
+
+    fun updateEstimateScopeStatus(estimateId: Long, scopeStatus: ScopeStatus) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateEstimateScopeStatus(
+                estimateId = estimateId,
+                scopeStatus = scopeStatus,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+            _snackbarEvents.tryEmit("Scope status updated to ${scopeStatus.label}.")
+        }
+    }
+
+    fun toggleChecklistItemCompleted(estimateId: Long, itemId: String) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val currentItems = estimate.checklistItems()
+            val updatedItems = JobChecklistManager.toggleCompleted(
+                items = currentItems,
+                itemId = itemId,
+                actorUid = actorUid,
+                actorName = actorName
+            )
+            repository.updateEstimateChecklist(
+                estimateId = estimateId,
+                items = updatedItems,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+        }
+    }
+
+    fun toggleChecklistItemNotApplicable(estimateId: Long, itemId: String) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val currentItems = estimate.checklistItems()
+            val updatedItems = JobChecklistManager.toggleNotApplicable(
+                items = currentItems,
+                itemId = itemId,
+                actorUid = actorUid,
+                actorName = actorName
+            )
+            repository.updateEstimateChecklist(
+                estimateId = estimateId,
+                items = updatedItems,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+        }
+    }
+
+    fun addCustomChecklistItem(estimateId: Long, title: String, note: String = "") {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val currentItems = estimate.checklistItems()
+            val updatedItems = JobChecklistManager.addCustomItem(
+                items = currentItems,
+                title = cleanTitle,
+                note = note
+            )
+            repository.updateEstimateChecklist(
+                estimateId = estimateId,
+                items = updatedItems,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+            _snackbarEvents.tryEmit("Added milestone \"$cleanTitle\" to Job Checklist.")
+        }
+    }
+
+    fun deleteCustomChecklistItem(estimateId: Long, itemId: String) {
+        if (!requireAdminPermission("delete checklist milestones")) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val currentItems = estimate.checklistItems()
+            val updatedItems = JobChecklistManager.deleteCustomItem(
+                items = currentItems,
+                itemId = itemId
+            )
+            repository.updateEstimateChecklist(
+                estimateId = estimateId,
+                items = updatedItems,
+                updatedByName = actorName,
+                updatedByUid = actorUid
+            )
+            _snackbarEvents.tryEmit("Removed custom milestone from Job Checklist.")
+        }
+    }
+
+    fun sweepExpiredPendingEstimates() {
+        viewModelScope.launch {
+            sweepExpiredPendingEstimatesInternal()
+        }
+    }
+
+    private suspend fun sweepExpiredPendingEstimatesInternal() {
+        val archivedCount = repository.archiveExpiredPendingEstimates()
+        if (archivedCount > 0) {
+            val allAfter = repository.getAllEstimatesSnapshot()
+            val currentActiveId = uiState.value.activeEstimate?.id
+            val currentEst = allAfter.firstOrNull { it.id == currentActiveId }
+            if (currentEst != null && currentEst.isArchived) {
+                val nextActive = allAfter.firstOrNull { !it.isArchived }
+                if (nextActive != null) {
+                    repository.setActiveEstimate(nextActive.id)
+                } else {
+                    repository.createNewEstimate(
+                        projectTitle = "New Field Walkthrough",
+                        createdByName = resolveCurrentUserDisplayLabel(),
+                        createdByUid = resolveCurrentActorUid()
+                    )
+                }
+                _scopeAiState.value = AiTaskState.Idle
+                _proposalScopeAiState.value = AiTaskState.Idle
+            }
+            val noun = if (archivedCount == 1) "pending estimate" else "pending estimates"
+            _snackbarEvents.tryEmit("Auto-archived $archivedCount $noun older than 30 days as Denied.")
+        }
+    }
+
+    fun deleteEstimate(estimateId: Long) {
+        if (!requireAdminPermission("delete jobs or estimates")) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val currentList = uiState.value.allEstimateSummaries
+            val remainingAfterDelete = currentList.filterNot { it.estimate.id == estimateId }
+            val wasActive = uiState.value.activeEstimate?.id == estimateId
+            repository.deleteEstimate(estimateId)
+            if (remainingAfterDelete.isEmpty()) {
+                repository.createNewEstimate(
+                    projectTitle = "New Field Walkthrough",
+                    createdByName = actorName,
+                    createdByUid = actorUid
+                )
+            } else if (wasActive) {
+                val nextId = remainingAfterDelete.firstOrNull { !it.estimate.isArchived }?.estimate?.id
+                    ?: remainingAfterDelete.first().estimate.id
+                repository.setActiveEstimate(nextId)
+            }
+            _snackbarEvents.tryEmit("Estimate deleted.")
+        }
+    }
+
+    fun updateEstimateHeader(
+        clientName: String,
+        jobAddress: String,
+        projectTitle: String,
+        scopeNotes: String
+    ) {
+        val current = uiState.value.activeEstimate ?: return
+        if (current.clientName == clientName &&
+            current.jobAddress == jobAddress &&
+            current.projectTitle == projectTitle &&
+            current.scopeNotes == scopeNotes
+        ) return
+        val keptClientId = if (current.clientName == clientName) current.clientId else null
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateEstimate(
+                current.copy(
+                    clientId = keptClientId,
+                    clientName = clientName,
+                    jobAddress = jobAddress,
+                    projectTitle = projectTitle,
+                    scopeNotes = scopeNotes,
+                    lastUpdatedByName = actorName,
+                    lastUpdatedByUid = actorUid
+                )
+            )
+        }
+    }
+
+    // --- Estimate Templates ---
+
+    fun saveActiveEstimateAsTemplate(
+        name: String,
+        category: String,
+        description: String
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            _snackbarEvents.tryEmit("Enter a template name first.")
+            return
+        }
+        val currentLines = uiState.value.lineItems
+        if (currentLines.isEmpty()) {
+            _snackbarEvents.tryEmit("Add at least one line item before saving as a template.")
+            return
+        }
+        viewModelScope.launch {
+            val templateItems = EstimateTemplateApplier.createTemplateItemsFromEstimate(currentLines)
+            repository.saveEstimateTemplate(
+                name = cleanName,
+                category = category.trim().ifBlank { "Custom" },
+                description = description.trim(),
+                items = templateItems
+            )
+            _snackbarEvents.tryEmit("Saved template \"$cleanName\" (${templateItems.size} items).")
+        }
+    }
+
+    fun applyEstimateTemplate(
+        templateId: Long,
+        mode: TemplateApplyMode = TemplateApplyMode.APPEND_TO_CURRENT
+    ) {
+        viewModelScope.launch {
+            val loaded = repository.getTemplateWithItems(templateId)
+            if (loaded == null) {
+                _snackbarEvents.tryEmit("Template could not be found.")
+                return@launch
+            }
+            val (template, templateItems) = loaded
+            if (templateItems.isEmpty()) {
+                _snackbarEvents.tryEmit("Template \"${template.name}\" has no line items.")
+                return@launch
+            }
+
+            val priceBook = repository.getPriceBookSnapshot()
+            val currentEst = uiState.value.activeEstimate
+            val actorName = resolveCurrentUserDisplayLabel()
+            val actorUid = resolveCurrentActorUid()
+
+            when {
+                mode == TemplateApplyMode.CREATE_NEW_ESTIMATE || currentEst == null -> {
+                    val newId = repository.createNewEstimate(
+                        projectTitle = template.name,
+                        createdByName = actorName,
+                        createdByUid = actorUid
+                    )
+                    if (template.description.isNotBlank()) {
+                        val freshEst = repository.getAllEstimatesSnapshot().firstOrNull { it.id == newId }
+                        if (freshEst != null) {
+                            repository.updateEstimate(
+                                freshEst.copy(
+                                    scopeNotes = template.description,
+                                    lastUpdatedByName = actorName,
+                                    lastUpdatedByUid = actorUid
+                                )
+                            )
+                        }
+                    }
+                    val newLines = EstimateTemplateApplier.buildLineItemsFromTemplate(
+                        targetEstimateId = newId,
+                        templateItems = templateItems,
+                        priceBook = priceBook,
+                        startingSortOrder = 0
+                    )
+                    repository.addLineItems(newLines)
+                    repository.touchEstimateAttribution(newId, actorName, actorUid)
+                    _scopeAiState.value = AiTaskState.Idle
+                    _proposalScopeAiState.value = AiTaskState.Idle
+                    _snackbarEvents.tryEmit("Created \"${template.name}\" with ${newLines.size} template items.")
+                }
+
+                mode == TemplateApplyMode.REPLACE_CURRENT -> {
+                    val newLines = EstimateTemplateApplier.buildLineItemsFromTemplate(
+                        targetEstimateId = currentEst.id,
+                        templateItems = templateItems,
+                        priceBook = priceBook,
+                        startingSortOrder = 0
+                    )
+                    repository.replaceEstimateLineItems(currentEst.id, newLines)
+                    val updatedTitle = if (isGenericProjectTitle(currentEst.projectTitle)) {
+                        template.name
+                    } else {
+                        currentEst.projectTitle
+                    }
+                    val updatedNotes = if (currentEst.scopeNotes.isBlank() && template.description.isNotBlank()) {
+                        template.description
+                    } else {
+                        currentEst.scopeNotes
+                    }
+                    repository.updateEstimate(
+                        currentEst.copy(
+                            projectTitle = updatedTitle,
+                            scopeNotes = updatedNotes,
+                            lastUpdatedByName = actorName,
+                            lastUpdatedByUid = actorUid
+                        )
+                    )
+                    _snackbarEvents.tryEmit("Populated estimate from \"${template.name}\" (${newLines.size} items).")
+                }
+
+                else -> {
+                    val existingLines = repository.getLineItemsSnapshot(currentEst.id)
+                    val startOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                    val newLines = EstimateTemplateApplier.buildLineItemsFromTemplate(
+                        targetEstimateId = currentEst.id,
+                        templateItems = templateItems,
+                        priceBook = priceBook,
+                        startingSortOrder = startOrder
+                    )
+                    repository.addLineItems(newLines)
+                    val updatedTitle = if (isGenericProjectTitle(currentEst.projectTitle)) {
+                        template.name
+                    } else {
+                        currentEst.projectTitle
+                    }
+                    val updatedNotes = if (currentEst.scopeNotes.isBlank() && template.description.isNotBlank()) {
+                        template.description
+                    } else {
+                        currentEst.scopeNotes
+                    }
+                    repository.updateEstimate(
+                        currentEst.copy(
+                            projectTitle = updatedTitle,
+                            scopeNotes = updatedNotes,
+                            lastUpdatedByName = actorName,
+                            lastUpdatedByUid = actorUid
+                        )
+                    )
+                    _snackbarEvents.tryEmit("Added ${newLines.size} items from \"${template.name}\".")
+                }
+            }
+        }
+    }
+
+    fun updateEstimateTemplateMetadata(
+        template: EstimateTemplateEntity,
+        newName: String,
+        newCategory: String,
+        newDescription: String
+    ) {
+        if (newName.isBlank()) {
+            _snackbarEvents.tryEmit("Template name cannot be blank.")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateEstimateTemplateMetadata(template, newName, newCategory, newDescription)
+            _snackbarEvents.tryEmit("Updated template \"${newName.trim()}\".")
+        }
+    }
+
+    fun deleteEstimateTemplate(templateId: Long, templateName: String) {
+        if (!requireAdminPermission("delete templates or assemblies")) return
+        viewModelScope.launch {
+            repository.deleteEstimateTemplate(templateId)
+            _snackbarEvents.tryEmit("Deleted template \"$templateName\".")
+        }
+    }
+
+    private fun isGenericProjectTitle(title: String): Boolean {
+        val trimmed = title.trim()
+        return trimmed.isEmpty() ||
+            trimmed.equals("New Field Walkthrough", ignoreCase = true) ||
+            trimmed.equals("Untitled Estimate", ignoreCase = true)
+    }
+
+    // --- Project Photo Gallery & Line-Item Photo Attachments ---
+
+    fun addProjectGalleryPhotos(
+        uris: List<Uri>,
+        category: ProjectPhotoCategory,
+        caption: String = "",
+        lineItemId: Long? = null,
+        lineItemName: String = "",
+        tempFileToDelete: File? = null,
+        targetEstimateId: Long? = null,
+        onSaved: ((List<ProjectPhotoEntity>) -> Unit)? = null
+    ) {
+        val resolvedEstimateId = targetEstimateId ?: uiState.value.activeEstimate?.id ?: return
+        if (uris.isEmpty()) {
+            runCatching { tempFileToDelete?.delete() }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val uploaderName = resolveCurrentUserDisplayLabel()
+                val uploaderUid = resolveCurrentActorUid()
+                val saved = repository.importGalleryPhotosFromUris(
+                    estimateId = resolvedEstimateId,
+                    uris = uris,
+                    category = category,
+                    caption = caption,
+                    lineItemId = lineItemId,
+                    lineItemName = lineItemName,
+                    uploadedByName = uploaderName,
+                    uploadedByUid = uploaderUid
+                )
+                if (saved.isNotEmpty()) {
+                    onSaved?.invoke(saved)
+                    val targetDesc = if (lineItemName.isNotBlank()) {
+                        "\"${lineItemName.trim()}\""
+                    } else {
+                        "${category.label} gallery"
+                    }
+                    val coordinator = cloudSyncCoordinator
+                    if (coordinator != null) {
+                        var storageUploaded = 0
+                        var firestoreSynced = 0
+                        saved.forEach { entity ->
+                            val syncRes = coordinator.uploadAndSyncJobPhotoNow(entity)
+                            if (syncRes.isSuccess) {
+                                firestoreSynced++
+                                if (syncRes.getOrNull()?.photoSyncStatus() == com.example.data.PhotoSyncStatus.SYNCED) {
+                                    storageUploaded++
+                                }
+                            }
+                        }
+                        val msg = when {
+                            storageUploaded == saved.size ->
+                                if (saved.size == 1) "Photo compressed & uploaded to $targetDesc."
+                                else "${saved.size} photos compressed & uploaded to $targetDesc."
+                            firestoreSynced == saved.size ->
+                                if (saved.size == 1) "Photo saved & shared with crew for $targetDesc."
+                                else "${saved.size} photos saved & shared with crew for $targetDesc."
+                            else ->
+                                "Saved photo locally — will sync to company workspace when back online."
+                        }
+                        _snackbarEvents.tryEmit(msg)
+                    } else {
+                        _snackbarEvents.tryEmit(
+                            if (saved.size == 1) "Saved compressed photo to $targetDesc."
+                            else "Saved ${saved.size} compressed photos to $targetDesc."
+                        )
+                    }
+                } else {
+                    _snackbarEvents.tryEmit("Could not read selected image(s).")
+                }
+            } finally {
+                runCatching { tempFileToDelete?.delete() }
+            }
+        }
+    }
+
+    fun updateProjectPhoto(
+        photo: ProjectPhotoEntity,
+        newCategory: ProjectPhotoCategory,
+        newCaption: String
+    ) {
+        viewModelScope.launch {
+            val updated = photo.copy(
+                category = newCategory.wireValue,
+                caption = newCaption.trim()
+            )
+            repository.updateProjectPhoto(updated)
+            cloudSyncCoordinator?.updateJobPhotoNow(updated)
+            _snackbarEvents.tryEmit("Updated photo note (${newCategory.label}).")
+        }
+    }
+
+    fun retryProjectPhotoUpload(photo: ProjectPhotoEntity) {
+        val coordinator = cloudSyncCoordinator ?: return
+        viewModelScope.launch {
+            val res = coordinator.uploadAndSyncJobPhotoNow(photo)
+            if (res.isSuccess) {
+                val synced = res.getOrNull()?.photoSyncStatus() == com.example.data.PhotoSyncStatus.SYNCED
+                _snackbarEvents.tryEmit(
+                    if (synced) "Photo uploaded to Firebase Storage & shared with crew."
+                    else "Photo preview synced with crew workspace."
+                )
+            } else {
+                _snackbarEvents.tryEmit("Upload retry failed — check connection and try again.")
+            }
+        }
+    }
+
+    fun deleteProjectPhoto(photo: ProjectPhotoEntity) {
+        if (!requireAdminPermission("delete job photos")) return
+        viewModelScope.launch {
+            repository.deleteProjectPhoto(photo)
+            cloudSyncCoordinator?.deleteJobPhotoNow(photo)
+            _snackbarEvents.tryEmit("Deleted photo from shared job gallery.")
+        }
+    }
+
+    // --- Client Management ---
+
+    fun saveClient(client: ClientEntity) {
+        if (client.name.isBlank()) {
+            _snackbarEvents.tryEmit("Client name is required.")
+            return
+        }
+        viewModelScope.launch {
+            val isNew = client.id == 0L
+            repository.saveClient(client)
+            _snackbarEvents.tryEmit(
+                if (isNew) "Added client ${client.name.trim()}." else "Updated ${client.name.trim()}."
+            )
+        }
+    }
+
+    fun deleteClient(clientId: Long, clientName: String) {
+        if (!requireAdminPermission("delete clients")) return
+        viewModelScope.launch {
+            repository.deleteClient(clientId)
+            _snackbarEvents.tryEmit("Removed $clientName from Clients (estimates preserved).")
+        }
+    }
+
+    fun createEstimateForClient(client: ClientEntity) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val title = "${client.name} – New Estimate"
+            repository.createNewEstimate(
+                projectTitle = title,
+                clientId = client.id,
+                clientName = client.name,
+                jobAddress = client.address,
+                createdByName = actorName,
+                createdByUid = actorUid
+            )
+            _scopeAiState.value = AiTaskState.Idle
+            _proposalScopeAiState.value = AiTaskState.Idle
+            _selectedTab.value = AppTab.ESTIMATE
+            _snackbarEvents.tryEmit("Started new estimate for ${client.name}.")
+        }
+    }
+
+    fun linkActiveEstimateToClient(client: ClientEntity) {
+        val current = uiState.value.activeEstimate ?: return
+        viewModelScope.launch {
+            repository.linkEstimateToClient(current.id, client)
+            _snackbarEvents.tryEmit("Linked estimate to ${client.name}.")
+        }
+    }
+
+    fun saveActiveEstimateClientToDirectory() {
+        val current = uiState.value.activeEstimate ?: return
+        val cleanName = current.clientName.trim()
+        if (cleanName.isBlank()) {
+            _snackbarEvents.tryEmit("Enter a Client Name first.")
+            return
+        }
+        viewModelScope.launch {
+            val newId = repository.saveClient(
+                ClientEntity(
+                    name = cleanName,
+                    address = current.jobAddress.trim()
+                )
+            )
+            val savedClient = ClientEntity(
+                id = newId,
+                name = cleanName,
+                address = current.jobAddress.trim()
+            )
+            repository.linkEstimateToClient(current.id, savedClient)
+            _snackbarEvents.tryEmit("Saved $cleanName to Clients.")
+        }
+    }
+
+    fun importClientsFromEstimates() {
+        viewModelScope.launch {
+            val count = repository.importMissingClientsFromEstimates()
+            if (count > 0) {
+                _snackbarEvents.tryEmit("Imported $count client(s) from saved estimates.")
+            } else {
+                _snackbarEvents.tryEmit("All named estimates are already linked to Clients.")
+            }
+        }
+    }
+
+    // --- Photos (1 to 8) ---
+
+    fun addJobsitePhotos(uris: List<Uri>) {
+        val current = uiState.value.activeEstimate ?: return
+        val existingPaths = current.photoPaths()
+        val remaining = (8 - existingPaths.size).coerceAtLeast(0)
+        if (remaining == 0) {
+            _snackbarEvents.tryEmit("Maximum of 8 jobsite photos reached.")
+            return
+        }
+        viewModelScope.launch {
+            val imported = repository.importPhotosToLocalCache(uris, maxToKeep = remaining)
+            if (imported.isEmpty()) {
+                _snackbarEvents.tryEmit("Could not load selected photos.")
+                return@launch
+            }
+            val merged = (existingPaths + imported).take(8)
+            repository.updateEstimate(
+                current.copy(photoPathsSerialized = EstimateEntity.serializePhotoPaths(merged))
+            )
+            _snackbarEvents.tryEmit("Added ${imported.size} photo(s) (${merged.size}/8).")
+        }
+    }
+
+    fun removeJobsitePhoto(path: String) {
+        val current = uiState.value.activeEstimate ?: return
+        val updated = current.photoPaths().filterNot { it == path }
+        viewModelScope.launch {
+            repository.updateEstimate(
+                current.copy(photoPathsSerialized = EstimateEntity.serializePhotoPaths(updated))
+            )
+            repository.deleteCachedPhotoFile(path)
+        }
+    }
+
+    // --- Tab 1: Offline Quick Notes & AI Scope Generation + Instant Local Price Book Match ---
+
+    fun saveOfflineQuickNote(rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return
+        val current = uiState.value.activeEstimate ?: return
+        viewModelScope.launch {
+            repository.addQuickNote(current.id, trimmed)
+            val suffix = if (!uiState.value.priceBookSync.isOnline) {
+                " (queued offline for AI scope sync)"
+            } else {
+                ""
+            }
+            _snackbarEvents.tryEmit("Saved offline quick note$suffix.")
+        }
+    }
+
+    fun deleteOfflineQuickNote(noteId: Long) {
+        viewModelScope.launch {
+            repository.deleteQuickNote(noteId)
+            _snackbarEvents.tryEmit("Deleted quick note.")
+        }
+    }
+
+    // --- Tab 1: Onsite Audio Voice Memos (Record Offline, Transcribe Later) ---
+
+    fun createVoiceMemoOutputFile(): java.io.File = repository.createVoiceMemoOutputFile()
+
+    fun saveRecordedVoiceMemo(filePath: String, durationMs: Long) {
+        val state = uiState.value
+        val current = state.activeEstimate ?: return
+        val nextNum = state.voiceMemos.size + 1
+        viewModelScope.launch {
+            repository.addVoiceMemo(
+                estimateId = current.id,
+                title = "Onsite Voice Memo #$nextNum",
+                filePath = filePath,
+                durationMs = durationMs
+            )
+            val suffix = if (!state.priceBookSync.isOnline) " (saved offline — ready to transcribe later)" else ""
+            _snackbarEvents.tryEmit("Saved voice memo$suffix.")
+        }
+    }
+
+    fun renameVoiceMemo(memoId: Long, newTitle: String) {
+        viewModelScope.launch {
+            repository.renameVoiceMemo(memoId, newTitle)
+        }
+    }
+
+    fun deleteVoiceMemo(memo: VoiceMemoEntity) {
+        viewModelScope.launch {
+            repository.deleteVoiceMemo(memo)
+            _snackbarEvents.tryEmit("Deleted voice memo.")
+        }
+    }
+
+    fun transcribeVoiceMemo(memoId: Long) {
+        val state = uiState.value
+        if (!state.priceBookSync.isOnline) {
+            _voiceMemoAiState.value = AiTaskState.Error(
+                "You're offline. Your voice memo is safely stored on this device and ready to transcribe once back online."
+            )
+            return
+        }
+        if (_voiceMemoAiState.value is AiTaskState.Loading) return
+
+        val projectTitle = state.activeEstimate?.projectTitle.orEmpty()
+        viewModelScope.launch {
+            val memo = repository.getVoiceMemoById(memoId) ?: return@launch
+            _transcribingMemoId.value = memo.id
+            _voiceMemoAiState.value = AiTaskState.Loading("Reading audio file…")
+            try {
+                val audioBytes = repository.readVoiceMemoBytes(memo.filePath)
+                if (audioBytes == null || audioBytes.isEmpty()) {
+                    _voiceMemoAiState.value = AiTaskState.Error("Voice memo audio file could not be read or exceeded 18MB.")
+                    return@launch
+                }
+                val result = aiService.transcribeVoiceMemo(
+                    audioBytes = audioBytes,
+                    projectTitle = projectTitle,
+                    onProgress = { status -> _voiceMemoAiState.value = AiTaskState.Loading(status) }
+                )
+                val updatedTitle = if (memo.title.startsWith("Onsite Voice Memo", ignoreCase = true) && result.suggestedTitle.isNotBlank()) {
+                    result.suggestedTitle
+                } else {
+                    memo.title
+                }
+                repository.updateVoiceMemoTranscript(
+                    memoId = memo.id,
+                    title = updatedTitle,
+                    transcript = result.transcript
+                )
+                _voiceMemoAiState.value = AiTaskState.Idle
+                _snackbarEvents.tryEmit("Transcribed \"$updatedTitle\".")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Voice memo transcription failed", e)
+                _voiceMemoAiState.value = AiTaskState.Error(e.message ?: "Failed to transcribe voice memo.")
+            } finally {
+                _transcribingMemoId.value = null
+            }
+        }
+    }
+
+    fun transcribeAllPendingVoiceMemos() {
+        val state = uiState.value
+        if (!state.priceBookSync.isOnline) {
+            _voiceMemoAiState.value = AiTaskState.Error(
+                "You're offline. Connect to the internet to transcribe saved voice memos."
+            )
+            return
+        }
+        val pending = state.untranscribedVoiceMemos
+        if (pending.isEmpty()) {
+            _snackbarEvents.tryEmit("All voice memos are already transcribed.")
+            return
+        }
+        if (_voiceMemoAiState.value is AiTaskState.Loading) return
+
+        val projectTitle = state.activeEstimate?.projectTitle.orEmpty()
+        viewModelScope.launch {
+            var completed = 0
+            try {
+                pending.forEachIndexed { idx, memo ->
+                    _transcribingMemoId.value = memo.id
+                    _voiceMemoAiState.value = AiTaskState.Loading("Transcribing memo ${idx + 1} of ${pending.size}…")
+                    val audioBytes = repository.readVoiceMemoBytes(memo.filePath) ?: return@forEachIndexed
+                    val result = aiService.transcribeVoiceMemo(
+                        audioBytes = audioBytes,
+                        projectTitle = projectTitle,
+                        onProgress = { status ->
+                            _voiceMemoAiState.value = AiTaskState.Loading("(${idx + 1}/${pending.size}) $status")
+                        }
+                    )
+                    val updatedTitle = if (memo.title.startsWith("Onsite Voice Memo", ignoreCase = true) && result.suggestedTitle.isNotBlank()) {
+                        result.suggestedTitle
+                    } else {
+                        memo.title
+                    }
+                    repository.updateVoiceMemoTranscript(
+                        memoId = memo.id,
+                        title = updatedTitle,
+                        transcript = result.transcript
+                    )
+                    completed++
+                }
+                _voiceMemoAiState.value = AiTaskState.Idle
+                _snackbarEvents.tryEmit("Transcribed $completed voice memo(s).")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Batch voice memo transcription failed", e)
+                _voiceMemoAiState.value = AiTaskState.Error(e.message ?: "Failed while transcribing voice memos.")
+            } finally {
+                _transcribingMemoId.value = null
+            }
+        }
+    }
+
+    fun addVoiceMemoTranscriptToScopeNotes(memo: VoiceMemoEntity) {
+        val current = uiState.value.activeEstimate ?: return
+        val cleanTranscript = memo.transcript.trim()
+        if (cleanTranscript.isBlank()) {
+            _snackbarEvents.tryEmit("Transcribe this voice memo first.")
+            return
+        }
+        viewModelScope.launch {
+            val formattedEntry = "[Voice Memo – ${memo.title}]: $cleanTranscript"
+            val updatedScope = if (current.scopeNotes.isBlank()) {
+                formattedEntry
+            } else {
+                "${current.scopeNotes.trim()}\n\n$formattedEntry"
+            }
+            repository.updateEstimate(current.copy(scopeNotes = updatedScope))
+            repository.markVoiceMemoAddedToScope(memo.id)
+            _snackbarEvents.tryEmit("Added voice memo transcript to Field Scope Notes.")
+        }
+    }
+
+    fun dismissVoiceMemoError() {
+        _voiceMemoAiState.value = AiTaskState.Idle
+    }
+
+    fun convertQuickNotesToScope(singleNoteId: Long? = null) {
+        val state = uiState.value
+        val current = state.activeEstimate ?: return
+        if (!state.priceBookSync.isOnline) {
+            _scopeAiState.value = AiTaskState.Error(
+                "You're offline. Your quick note(s) are safely saved locally and ready to convert once connected."
+            )
+            return
+        }
+
+        val targetNotes = if (singleNoteId != null) {
+            state.quickNotes.filter { it.id == singleNoteId && !it.isConverted }
+        } else {
+            state.pendingQuickNotes
+        }
+        if (targetNotes.isEmpty()) {
+            _snackbarEvents.tryEmit("No pending offline quick notes to convert.")
+            return
+        }
+
+        viewModelScope.launch {
+            val formattedNotes = targetNotes.joinToString("\n") { "- ${it.noteText}" }
+            val combinedNotes = buildString {
+                if (current.scopeNotes.isNotBlank()) {
+                    appendLine(current.scopeNotes.trim())
+                    appendLine()
+                }
+                appendLine("Field Shorthand Notes:")
+                append(formattedNotes)
+            }.trim()
+
+            _scopeAiState.value = AiTaskState.Loading(
+                "Converting ${targetNotes.size} offline note(s) into scope…"
+            )
+            try {
+                val priceBook = repository.getPriceBookSnapshot()
+                val extracted = aiService.extractScopeFromPhotosAndNotes(
+                    photoJpegBytes = emptyList(),
+                    projectTitle = current.projectTitle,
+                    scopeNotes = combinedNotes,
+                    priceBook = priceBook,
+                    onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) }
+                )
+                if (extracted.isEmpty()) {
+                    _scopeAiState.value = AiTaskState.Error(
+                        "No scope line items were detected from those notes. Try adding more detail."
+                    )
+                    return@launch
+                }
+
+                _scopeAiState.value = AiTaskState.Loading("Matching against Company Price Book…")
+                val existingLines = repository.getLineItemsSnapshot(current.id)
+                var nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                var matchedCount = 0
+
+                val entities = extracted.map { ext ->
+                    val match = PriceBookMatcher.findBestMatch(
+                        itemName = ext.itemName,
+                        category = ext.category,
+                        skuHint = ext.matchedLowesItemNumber,
+                        priceBook = priceBook
+                    )
+                    if (match != null) matchedCount += 1
+
+                    EstimateLineItemEntity(
+                        estimateId = current.id,
+                        category = ext.category,
+                        itemName = ext.itemName,
+                        qty = ext.qty,
+                        unit = ext.unit,
+                        wastePct = ext.wastePct,
+                        unitMaterialCost = match?.unitCost ?: 0.0,
+                        laborHours = if (ext.laborHours > 0.0) {
+                            ext.laborHours
+                        } else {
+                            (match?.defaultLaborHrs ?: 0.0) * ext.qty
+                        },
+                        confidence = ext.confidence.wireValue,
+                        needsVerification = ext.needsVerification,
+                        verificationNote = ext.verificationNote,
+                        matchedSkuCode = match?.lowes_item_number,
+                        sortOrder = nextOrder++
+                    )
+                }
+
+                repository.addLineItems(entities)
+                repository.markQuickNotesConverted(targetNotes.map { it.id })
+
+                // Also append converted shorthand into estimate scopeNotes for Proposal context
+                val appendedScopeNotes = if (current.scopeNotes.isBlank()) {
+                    formattedNotes
+                } else {
+                    "${current.scopeNotes.trim()}\n$formattedNotes"
+                }
+                repository.updateEstimate(
+                    current.copy(
+                        scopeNotes = appendedScopeNotes,
+                        lastUpdatedByName = resolveCurrentUserDisplayLabel(),
+                        lastUpdatedByUid = resolveCurrentActorUid()
+                    )
+                )
+
+                _scopeAiState.value = AiTaskState.Idle
+                _openQuoteSectionEvents.tryEmit(Unit)
+                _snackbarEvents.tryEmit(
+                    "Added ${entities.size} line item(s) to Quote ($matchedCount matched in Company Price Book)."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Offline quick note conversion error", e)
+                _scopeAiState.value = AiTaskState.Error(e.message ?: "Failed to convert offline notes.")
+            }
+        }
+    }
+
+    fun generateScopeFromPhotosAndNotes() {
+        val state = uiState.value
+        val current = state.activeEstimate ?: return
+        val galleryPhotos = state.projectPhotos
+        val legacyPhotoPaths = current.photoPaths()
+        val totalAvailablePhotos = galleryPhotos.size + legacyPhotoPaths.count { legacyPath ->
+            galleryPhotos.none { it.filePath == legacyPath }
+        }
+        val pendingNotes = state.pendingQuickNotes
+
+        if (!state.priceBookSync.isOnline) {
+            _scopeAiState.value = AiTaskState.Error(
+                "No internet connection for AI extraction. Save your thoughts in Offline Quick Notes below and sync when back online."
+            )
+            return
+        }
+
+        if (totalAvailablePhotos == 0 && current.scopeNotes.isBlank() && pendingNotes.isEmpty()) {
+            _scopeAiState.value = AiTaskState.Error(
+                "Add at least 1 photo to the gallery, field scope notes, or an offline quick note first."
+            )
+            return
+        }
+
+        val combinedNotes = buildString {
+            if (current.scopeNotes.isNotBlank()) {
+                appendLine(current.scopeNotes.trim())
+            }
+            if (pendingNotes.isNotEmpty()) {
+                if (isNotEmpty()) appendLine()
+                appendLine("Offline Quick Notes:")
+                pendingNotes.forEach { appendLine("- ${it.noteText}") }
+            }
+        }.trim()
+
+        val photoCaptions = galleryPhotos.take(8).mapNotNull { photo ->
+            val tag = photo.photoCategory().label
+            val cap = photo.caption.trim()
+            val itemRef = photo.lineItemName.trim()
+            when {
+                cap.isNotBlank() && itemRef.isNotBlank() -> "[$tag • $itemRef] $cap"
+                cap.isNotBlank() -> "[$tag] $cap"
+                itemRef.isNotBlank() -> "[$tag] $itemRef"
+                else -> "[$tag] Jobsite photo"
+            }
+        }
+
+        viewModelScope.launch {
+            val photosToSend = totalAvailablePhotos.coerceAtMost(8)
+            _scopeAiState.value = AiTaskState.Loading(
+                if (photosToSend > 0) "Compressing $photosToSend photo(s) (≤1024px)…"
+                else "Analyzing field scope notes…"
+            )
+            val photoBytes = repository.loadCompressedGalleryPhotosForAi(
+                galleryPhotos = galleryPhotos,
+                legacyPaths = legacyPhotoPaths,
+                maxPhotos = 8
+            )
+            if (totalAvailablePhotos > 0 && photoBytes.isEmpty() && combinedNotes.isBlank()) {
+                _scopeAiState.value = AiTaskState.Error(
+                    "Unable to read attached photo files for AI analysis. Re-capture or pick a photo and try again."
+                )
+                return@launch
+            }
+            val totalKb = (photoBytes.sumOf { it.size } / 1024).coerceAtLeast(if (photoBytes.isEmpty()) 0 else 1)
+            try {
+                val priceBook = repository.getPriceBookSnapshot()
+                _scopeAiState.value = AiTaskState.Loading(
+                    if (photoBytes.isNotEmpty()) {
+                        "Analyzing ${photoBytes.size} photo(s) (${totalKb} KB) with Gemini Flash…"
+                    } else {
+                        "Extracting structured scope with Gemini Flash…"
+                    }
+                )
+                val extracted = aiService.extractScopeFromPhotosAndNotes(
+                    photoJpegBytes = photoBytes,
+                    projectTitle = current.projectTitle,
+                    scopeNotes = combinedNotes,
+                    priceBook = priceBook,
+                    photoCaptions = photoCaptions.take(photoBytes.size),
+                    onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) }
+                )
+                if (extracted.isEmpty()) {
+                    _scopeAiState.value = AiTaskState.Error("No scope line items were detected. Try adding clearer notes or photos.")
+                    return@launch
+                }
+
+                _scopeAiState.value = AiTaskState.Loading("Matching against Company Price Book…")
+                val existingLines = repository.getLineItemsSnapshot(current.id)
+                var nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                var matchedCount = 0
+
+                val entities = extracted.map { ext ->
+                    val match = PriceBookMatcher.findBestMatch(
+                        itemName = ext.itemName,
+                        category = ext.category,
+                        skuHint = ext.matchedLowesItemNumber,
+                        priceBook = priceBook
+                    )
+                    if (match != null) matchedCount += 1
+
+                    EstimateLineItemEntity(
+                        estimateId = current.id,
+                        category = ext.category,
+                        itemName = ext.itemName,
+                        qty = ext.qty,
+                        unit = ext.unit,
+                        wastePct = ext.wastePct,
+                        unitMaterialCost = match?.unitCost ?: 0.0,
+                        laborHours = if (ext.laborHours > 0.0) {
+                            ext.laborHours
+                        } else {
+                            (match?.defaultLaborHrs ?: 0.0) * ext.qty
+                        },
+                        confidence = ext.confidence.wireValue,
+                        needsVerification = ext.needsVerification,
+                        verificationNote = ext.verificationNote,
+                        matchedSkuCode = match?.lowes_item_number,
+                        sortOrder = nextOrder++
+                    )
+                }
+
+                repository.addLineItems(entities)
+                repository.touchEstimateAttribution(
+                    estimateId = current.id,
+                    updatedByName = resolveCurrentUserDisplayLabel(),
+                    updatedByUid = resolveCurrentActorUid()
+                )
+                if (pendingNotes.isNotEmpty()) {
+                    repository.markQuickNotesConverted(pendingNotes.map { it.id })
+                }
+                _scopeAiState.value = AiTaskState.Idle
+                _openQuoteSectionEvents.tryEmit(Unit)
+                _snackbarEvents.tryEmit(
+                    "Added ${entities.size} line item(s) to Quote ($matchedCount matched by Lowe's Item # in Price Book)."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Scope generation error", e)
+                _scopeAiState.value = AiTaskState.Error(e.message ?: "Failed to generate scope.")
+            }
+        }
+    }
+
+    fun dismissScopeError() {
+        _scopeAiState.value = AiTaskState.Idle
+    }
+
+    // --- Tab 1: Deterministic Line-Item Editing ---
+
+    fun addManualLineItem(
+        category: String = "Framing",
+        itemName: String = "Custom Material / Task",
+        qty: Double = 1.0,
+        unit: String = "each",
+        wastePct: Double = ConstructionCategories.defaultWastePct(category, unit, itemName),
+        unitCost: Double = 0.0,
+        laborHours: Double = 1.0,
+        needsVerification: Boolean = false,
+        verificationNote: String = ""
+    ) {
+        val current = uiState.value.activeEstimate ?: return
+        viewModelScope.launch {
+            val priceBook = repository.getPriceBookSnapshot()
+            val match = if (unitCost <= 0.0) {
+                PriceBookMatcher.findBestMatch(itemName, category, priceBook = priceBook)
+            } else null
+
+            val existing = repository.getLineItemsSnapshot(current.id)
+            val nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            repository.addLineItem(
+                EstimateLineItemEntity(
+                    estimateId = current.id,
+                    category = category,
+                    itemName = itemName,
+                    qty = qty.coerceAtLeast(0.0),
+                    unit = unit.ifBlank { "each" },
+                    wastePct = wastePct.coerceIn(0.0, 100.0),
+                    unitMaterialCost = if (unitCost > 0.0) unitCost else (match?.unitCost ?: 0.0),
+                    laborHours = laborHours.coerceAtLeast(0.0),
+                    confidence = ConfidenceLevel.HIGH.wireValue,
+                    needsVerification = needsVerification,
+                    verificationNote = verificationNote,
+                    matchedSkuCode = match?.lowes_item_number,
+                    sortOrder = nextOrder
+                )
+            )
+            repository.touchEstimateAttribution(
+                estimateId = current.id,
+                updatedByName = resolveCurrentUserDisplayLabel(),
+                updatedByUid = resolveCurrentActorUid()
+            )
+        }
+    }
+
+    fun updateLineItemNumbers(
+        item: EstimateLineItemEntity,
+        qty: Double = item.qty,
+        wastePct: Double = item.wastePct,
+        unitCost: Double = item.unitMaterialCost,
+        laborHours: Double = item.laborHours
+    ) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateLineItem(
+                item.copy(
+                    qty = qty.coerceAtLeast(0.0),
+                    wastePct = wastePct.coerceIn(0.0, 100.0),
+                    unitMaterialCost = unitCost.coerceAtLeast(0.0),
+                    laborHours = laborHours.coerceAtLeast(0.0)
+                )
+            )
+            repository.touchEstimateAttribution(item.estimateId, actorName, actorUid)
+        }
+    }
+
+    fun updateLineItemDetails(updated: EstimateLineItemEntity) {
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateLineItem(updated)
+            repository.touchEstimateAttribution(updated.estimateId, actorName, actorUid)
+        }
+    }
+
+    fun deleteLineItem(itemId: Long) {
+        if (!requireAdminPermission("delete scope line items")) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val estId = repository.getEstimateIdForLineItem(itemId)
+            repository.deleteLineItem(itemId)
+            if (estId != null) {
+                repository.touchEstimateAttribution(estId, actorName, actorUid)
+            }
+        }
+    }
+
+    // --- Tab 2: Price Book CRUD, JSON Export/Import, Batch Search Refresh, Receipt Scan ---
+
+    fun upsertPriceBookItem(item: PriceBookItemEntity, previousItemId: String? = null) {
+        viewModelScope.launch {
+            val existingBook = repository.getPriceBookSnapshot()
+            val normalizedPrev = previousItemId?.let { PriceBookIdNormalizer.normalize(it) }?.takeIf { it.isNotBlank() }
+            val existingIds = existingBook
+                .map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
+                .filter { it.isNotBlank() && it != normalizedPrev }
+                .toSet()
+            val resolvedId = PriceBookIdNormalizer.resolveOrGenerate(
+                raw = item.lowes_item_number,
+                seed = "${item.category}|${item.itemName}",
+                existingIds = existingIds
+            )
+            val stamped = item.copy(
+                lowes_item_number = resolvedId,
+                lastUpdated = System.currentTimeMillis()
+            )
+            if (normalizedPrev != null && normalizedPrev != resolvedId) {
+                // Re-keyed item (e.g. upgraded CUSTOM-XXXX to a Lowe's Item #): clean up old local row and re-link active lines
+                repository.deletePriceBookItem(normalizedPrev)
+                val activeEst = uiState.value.activeEstimate
+                if (activeEst != null) {
+                    val activeLines = repository.getLineItemsSnapshot(activeEst.id)
+                    activeLines
+                        .filter { PriceBookIdNormalizer.normalize(it.matchedSkuCode.orEmpty()) == normalizedPrev }
+                        .forEach { line ->
+                            repository.updateLineItem(line.copy(matchedSkuCode = resolvedId))
+                        }
+                }
+            }
+            repository.upsertPriceBookItem(stamped)
+            propagatePriceBookUpdatesToActiveEstimate(listOf(stamped))
+            val badge = stamped.displayBadge
+            val coordinator = cloudSyncCoordinator
+            if (coordinator != null) {
+                coordinator.pushPriceBookItemsNow(listOf(stamped))
+                    .onSuccess {
+                        _snackbarEvents.tryEmit("Synced $badge to Company Price Book.")
+                    }
+                    .onFailure { err ->
+                        val msg = err.localizedMessage ?: err.message ?: "Unknown Firestore error"
+                        _snackbarEvents.tryEmit("Saved $badge locally — Firestore sync failed: $msg")
+                    }
+            } else {
+                _snackbarEvents.tryEmit("Saved $badge to Price Book.")
+            }
+        }
+    }
+
+    fun deletePriceBookItem(lowesItemNumber: String) {
+        if (!requireAdminPermission("delete Price Book items")) return
+        viewModelScope.launch {
+            repository.deletePriceBookItem(lowesItemNumber)
+            val badge = PriceBookIdNormalizer.displayBadge(lowesItemNumber).ifBlank { lowesItemNumber }
+            _snackbarEvents.tryEmit("Removed $badge from Price Book.")
+        }
+    }
+
+    suspend fun generatePriceBookJson(): String = repository.exportPriceBookJson()
+
+    suspend fun generatePriceBookCsvExport(): String =
+        PriceBookCsvImporter.exportToCsv(repository.getPriceBookSnapshot())
+
+    fun importPriceBookJson(rawJson: String) {
+        viewModelScope.launch {
+            try {
+                val count = repository.importPriceBookJson(rawJson)
+                val updatedBook = repository.getPriceBookSnapshot()
+                propagatePriceBookUpdatesToActiveEstimate(updatedBook)
+                val coordinator = cloudSyncCoordinator
+                if (coordinator != null && updatedBook.isNotEmpty()) {
+                    coordinator.pushPriceBookItemsNow(updatedBook)
+                        .onSuccess { syncedCount ->
+                            val word = if (syncedCount == 1) "item" else "items"
+                            _snackbarEvents.tryEmit("Synced $syncedCount $word to Company Price Book.")
+                        }
+                        .onFailure { err ->
+                            val msg = err.localizedMessage ?: err.message ?: "Unknown Firestore error"
+                            _snackbarEvents.tryEmit("Imported $count locally — Firestore sync failed: $msg")
+                        }
+                } else {
+                    _snackbarEvents.tryEmit("Imported $count Price Book item(s).")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "JSON import failed", e)
+                _snackbarEvents.tryEmit("Import failed: ${e.localizedMessage ?: "Invalid JSON"}")
+            }
+        }
+    }
+
+    fun generatePriceBookCsvTemplate(): String = PriceBookCsvImporter.buildSampleCsvTemplate()
+
+    fun openPriceBookCsvImportModal(initialMode: CsvImportInputMode = CsvImportInputMode.UPLOAD_FILE) {
+        _pendingCsvImport.value = PendingCsvImportState(inputMode = initialMode)
+    }
+
+    fun selectCsvImportInputMode(mode: CsvImportInputMode) {
+        val current = _pendingCsvImport.value ?: PendingCsvImportState()
+        _pendingCsvImport.value = current.copy(
+            inputMode = mode,
+            parseError = null
+        )
+    }
+
+    fun updatePastedCsvText(text: String) {
+        val current = _pendingCsvImport.value ?: PendingCsvImportState(inputMode = CsvImportInputMode.PASTE_TEXT)
+        _pendingCsvImport.value = current.copy(
+            pastedCsvText = text,
+            parseError = null
+        )
+    }
+
+    fun returnToCsvImportInput() {
+        val current = _pendingCsvImport.value ?: return
+        _pendingCsvImport.value = current.copy(
+            table = null,
+            mapping = null,
+            preview = null,
+            parseError = null,
+            syncState = CsvImportSyncState.Idle
+        )
+    }
+
+    fun parsePastedPriceBookCsv() {
+        val current = _pendingCsvImport.value ?: return
+        preparePriceBookCsvImport(
+            rawCsv = current.pastedCsvText,
+            fileName = "pasted.csv",
+            inputMode = CsvImportInputMode.PASTE_TEXT
+        )
+    }
+
+    fun preparePriceBookCsvImport(
+        rawCsv: String,
+        fileName: String,
+        inputMode: CsvImportInputMode = CsvImportInputMode.UPLOAD_FILE
+    ) {
+        viewModelScope.launch {
+            val previous = _pendingCsvImport.value ?: PendingCsvImportState(inputMode = inputMode)
+            try {
+                val table = PriceBookCsvImporter.parseCsv(rawCsv, fileName = fileName)
+                val mapping = PriceBookCsvImporter.autoDetectMapping(table.headers)
+                val existingBook = repository.getPriceBookSnapshot()
+                val preview = PriceBookCsvImporter.mapToPriceBookPreview(
+                    table = table,
+                    mapping = mapping,
+                    existingPriceBook = existingBook
+                )
+                _pendingCsvImport.value = previous.copy(
+                    inputMode = inputMode,
+                    pastedCsvText = if (inputMode == CsvImportInputMode.PASTE_TEXT) rawCsv else previous.pastedCsvText,
+                    parseError = null,
+                    table = table,
+                    mapping = mapping,
+                    preview = preview,
+                    syncState = CsvImportSyncState.Idle
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "CSV parse failed", e)
+                val errorMsg = e.localizedMessage ?: "Unreadable CSV format"
+                _pendingCsvImport.value = previous.copy(
+                    inputMode = inputMode,
+                    parseError = errorMsg,
+                    table = null,
+                    mapping = null,
+                    preview = null,
+                    syncState = CsvImportSyncState.Idle
+                )
+            }
+        }
+    }
+
+    fun updateCsvImportMapping(newMapping: PriceBookCsvImporter.CsvColumnMapping) {
+        val current = _pendingCsvImport.value ?: return
+        val table = current.table ?: return
+        val existingBook = uiState.value.priceBook
+        val updatedPreview = PriceBookCsvImporter.mapToPriceBookPreview(
+            table = table,
+            mapping = newMapping,
+            existingPriceBook = existingBook
+        )
+        _pendingCsvImport.value = current.copy(
+            mapping = newMapping,
+            preview = updatedPreview
+        )
+    }
+
+    fun confirmPriceBookCsvImport() {
+        val pending = _pendingCsvImport.value ?: return
+        val preview = pending.preview ?: return
+        val itemsToSave = preview.validItems
+        if (itemsToSave.isEmpty()) {
+            _pendingCsvImport.value = null
+            return
+        }
+        viewModelScope.launch {
+            _pendingCsvImport.value = pending.copy(
+                syncState = CsvImportSyncState.Syncing(itemCount = itemsToSave.size)
+            )
+            try {
+                repository.upsertPriceBookItems(itemsToSave)
+                propagatePriceBookUpdatesToActiveEstimate(itemsToSave)
+            } catch (e: Exception) {
+                Log.e(TAG, "CSV Room upsert failed", e)
+                val errMsg = e.localizedMessage ?: e.message ?: "Failed to write items locally"
+                _pendingCsvImport.value = pending.copy(
+                    syncState = CsvImportSyncState.Error(
+                        savedLocallyCount = 0,
+                        errorMessage = "Local save failed: $errMsg"
+                    )
+                )
+                _snackbarEvents.tryEmit("CSV import failed: $errMsg")
+                return@launch
+            }
+
+            syncCsvItemsToFirestore(pending, preview, itemsToSave)
+        }
+    }
+
+    fun retryPriceBookCsvCloudSync() {
+        val pending = _pendingCsvImport.value ?: return
+        val preview = pending.preview ?: return
+        val itemsToSave = preview.validItems
+        if (itemsToSave.isEmpty()) return
+        viewModelScope.launch {
+            _pendingCsvImport.value = pending.copy(
+                syncState = CsvImportSyncState.Syncing(itemCount = itemsToSave.size)
+            )
+            syncCsvItemsToFirestore(pending, preview, itemsToSave)
+        }
+    }
+
+    private suspend fun syncCsvItemsToFirestore(
+        pending: PendingCsvImportState,
+        preview: PriceBookCsvImporter.CsvPreviewResult,
+        itemsToSave: List<PriceBookItemEntity>
+    ) {
+        val coordinator = cloudSyncCoordinator
+        val cloudState = uiState.value.cloudSyncState
+        val companyId = cloudState.companyId.trim()
+        val companyName = cloudState.companyName.trim().ifBlank { "Company Workspace" }
+
+        if (coordinator == null || companyId.isBlank()) {
+            val errMsg = "Not signed in to an active Company Workspace. Join or create a company to sync to Firestore."
+            _pendingCsvImport.value = pending.copy(
+                syncState = CsvImportSyncState.Error(
+                    savedLocallyCount = itemsToSave.size,
+                    errorMessage = errMsg
+                )
+            )
+            _snackbarEvents.tryEmit(errMsg)
+            return
+        }
+
+        coordinator.pushPriceBookItemsNow(itemsToSave)
+            .onSuccess { syncedCount ->
+                val itemWord = if (syncedCount == 1) "item" else "items"
+                val confirmation = "Synced $syncedCount $itemWord to Company Price Book"
+                _pendingCsvImport.value = pending.copy(
+                    syncState = CsvImportSyncState.Synced(
+                        syncedCount = syncedCount,
+                        newCount = preview.newCount,
+                        updateCount = preview.updateCount,
+                        companyName = companyName,
+                        firestorePath = "companies/$companyId/price_book"
+                    )
+                )
+                _snackbarEvents.tryEmit(confirmation)
+            }
+            .onFailure { err ->
+                Log.e(TAG, "CSV Firestore batch sync failed", err)
+                val exactError = err.localizedMessage ?: err.message ?: err.javaClass.simpleName
+                _pendingCsvImport.value = pending.copy(
+                    syncState = CsvImportSyncState.Error(
+                        savedLocallyCount = itemsToSave.size,
+                        errorMessage = exactError
+                    )
+                )
+                _snackbarEvents.tryEmit("Firestore sync failed: $exactError")
+            }
+    }
+
+    fun dismissPriceBookCsvImport() {
+        _pendingCsvImport.value = null
+    }
+
+    fun batchRefreshMissingOrStalePrices() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val priceBook = repository.getPriceBookSnapshot()
+            val activeLines = uiState.value.lineItems
+
+            // 1. Prioritize unpriced active estimate items first
+            val existingIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
+            val requests = LinkedHashMap<String, PriceLookupRequest>()
+            activeLines
+                .filter { it.unitMaterialCost <= 0.0 }
+                .forEach { line ->
+                    val itemId = PriceBookIdNormalizer.normalize(line.matchedSkuCode.orEmpty()).ifBlank {
+                        val gen = PriceBookIdNormalizer.generateCustomId("${line.category}|${line.itemName}", existingIds)
+                        existingIds.add(gen)
+                        gen
+                    }
+                    if (!requests.containsKey(itemId) && requests.size < 15) {
+                        requests[itemId] = PriceLookupRequest(
+                            lowesItemNumber = itemId,
+                            itemName = line.itemName,
+                            category = line.category,
+                            unit = line.unit
+                        )
+                    }
+                }
+
+            // 2. Then add unpriced or stale (>30 days) Price Book items up to 15 total
+            priceBook
+                .filter { it.isStale(now) }
+                .forEach { pb ->
+                    val itemId = PriceBookIdNormalizer.normalize(pb.lowes_item_number)
+                    if (itemId.isNotBlank() && !requests.containsKey(itemId) && requests.size < 15) {
+                        requests[itemId] = PriceLookupRequest(
+                            lowesItemNumber = itemId,
+                            itemName = pb.itemName,
+                            category = pb.category,
+                            unit = pb.unit
+                        )
+                    }
+                }
+
+            if (requests.isEmpty()) {
+                _snackbarEvents.tryEmit("All Price Book and estimate items have fresh prices (<30 days old).")
+                return@launch
+            }
+
+            // Fast client-side check before hitting Firestore or Gemini
+            val currentSyncState = uiState.value.cloudSyncState
+            if (currentSyncState.isDailyBatchRefreshLimitReached) {
+                val limitMsg =
+                    "Company daily limit reached (${currentSyncState.dailyBatchRefreshUsed}/${currentSyncState.dailyBatchRefreshLimit} batch price refreshes used today). Resets at midnight UTC — you can still scan a receipt or edit prices manually."
+                _priceLookupAiState.value = AiTaskState.Error(limitMsg)
+                _snackbarEvents.tryEmit(limitMsg)
+                return@launch
+            }
+
+            _priceLookupAiState.value = AiTaskState.Loading(
+                "Checking company daily quota & refreshing ${requests.size} missing/stale item(s)…"
+            )
+
+            // Atomically enforce 15/day per companyId cap in Firestore before invoking Gemini
+            var quotaRemainingAfter: Int? = null
+            if (cloudSyncRepository != null && !currentUserId.isNullOrBlank() && !companyId.isNullOrBlank()) {
+                val quotaResult = cloudSyncRepository.consumeCompanyBatchRefreshQuota(
+                    userId = currentUserId,
+                    companyId = companyId,
+                    maxPerDay = DAILY_BATCH_REFRESH_LIMIT
+                )
+                val quotaOutcome = quotaResult.getOrElse { error ->
+                    val isPermDenied = error.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
+                    val msg = if (isPermDenied) {
+                        "Company daily limit reached ($DAILY_BATCH_REFRESH_LIMIT/$DAILY_BATCH_REFRESH_LIMIT batch price refreshes used today). Resets at midnight UTC."
+                    } else {
+                        "Unable to verify your company's daily batch refresh quota right now. Check your internet connection and try again."
+                    }
+                    _priceLookupAiState.value = AiTaskState.Error(msg)
+                    _snackbarEvents.tryEmit(msg)
+                    return@launch
+                }
+                when (quotaOutcome) {
+                    is BatchRefreshQuotaResult.LimitReached -> {
+                        val limitMsg =
+                            "Company daily limit reached (${quotaOutcome.usedToday}/${quotaOutcome.dailyLimit} batch price refreshes used today). Resets at midnight UTC — you can still scan a receipt or edit prices manually."
+                        _priceLookupAiState.value = AiTaskState.Error(limitMsg)
+                        _snackbarEvents.tryEmit(limitMsg)
+                        return@launch
+                    }
+                    is BatchRefreshQuotaResult.Allowed -> {
+                        quotaRemainingAfter = quotaOutcome.remainingToday
+                    }
+                }
+            }
+
+            val currentSettings = uiState.value.settings
+            val savedZip = currentSettings.cleanZipCode
+            val savedRegion = currentSettings.formattedCityStateZip
+            _priceLookupAiState.value = AiTaskState.Loading(
+                if (savedZip.isNotBlank()) {
+                    "Searching local retail prices near ZIP $savedZip for ${requests.size} missing/stale item(s)…"
+                } else {
+                    "Searching retail prices for ${requests.size} missing/stale item(s)…"
+                }
+            )
+            try {
+                val outcome = aiService.batchLookupPrices(
+                    requests = requests.values.toList(),
+                    localZipCode = savedZip,
+                    localRegionHint = savedRegion
+                )
+                val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
+                val updatedEntities = outcome.results.map { res ->
+                    val normalizedResId = PriceBookIdNormalizer.normalize(res.lowesItemNumber)
+                    val existing = priceBook.firstOrNull {
+                        PriceBookIdNormalizer.normalize(it.lowes_item_number) == normalizedResId
+                    }
+                    val req = requests[normalizedResId] ?: requests[res.lowesItemNumber]
+                    val resolvedId = when {
+                        existing != null -> existing.lowes_item_number
+                        res.discoveredLowesItemNumber.isNotBlank() && PriceBookIdNormalizer.isCustomId(normalizedResId) -> {
+                            PriceBookIdNormalizer.normalize(res.discoveredLowesItemNumber).ifBlank { normalizedResId }
+                        }
+                        normalizedResId.isNotBlank() -> normalizedResId
+                        else -> PriceBookIdNormalizer.resolveOrGenerate(
+                            raw = res.discoveredLowesItemNumber,
+                            seed = "${req?.category ?: "General"}|${req?.itemName ?: res.itemName}",
+                            existingIds = usedIds
+                        )
+                    }
+                    usedIds.add(resolvedId)
+                    PriceBookItemEntity(
+                        lowes_item_number = resolvedId,
+                        itemName = existing?.itemName ?: req?.itemName ?: res.itemName,
+                        category = existing?.category ?: req?.category ?: "General",
+                        unit = existing?.unit ?: res.unit.ifBlank { req?.unit ?: "each" },
+                        unitCost = res.unitCost,
+                        defaultLaborHrs = existing?.defaultLaborHrs ?: res.defaultLaborHrs ?: 0.0,
+                        lastUpdated = System.currentTimeMillis(),
+                        sourceNote = if (res.standardSpec.isNotBlank()) {
+                            "Search: ${res.standardSpec}"
+                        } else {
+                            "Google Search Grounded"
+                        }
+                    )
+                }
+
+                if (updatedEntities.isNotEmpty()) {
+                    repository.upsertPriceBookItems(updatedEntities)
+                    propagatePriceBookUpdatesToActiveEstimate(updatedEntities)
+                }
+                _priceLookupAiState.value = AiTaskState.Idle
+                _lastBatchRefresh.value = outcome
+                val quotaSuffix = quotaRemainingAfter?.let { " • $it/$DAILY_BATCH_REFRESH_LIMIT refreshes left today" }.orEmpty()
+                _snackbarEvents.tryEmit("Updated ${updatedEntities.size} shared price(s)$quotaSuffix.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Batch refresh error", e)
+                _priceLookupAiState.value = AiTaskState.Error(e.message ?: "Batch price refresh failed.")
+            }
+        }
+    }
+
+    fun dismissBatchRefreshOutcome() {
+        _lastBatchRefresh.value = null
+    }
+
+    fun dismissPriceLookupError() {
+        _priceLookupAiState.value = AiTaskState.Idle
+    }
+
+    fun scanReceiptImage(uri: Uri, tempFileToDelete: java.io.File? = null) {
+        viewModelScope.launch {
+            _receiptScanAiState.value = AiTaskState.Loading("Reading receipt / pro quote photo…")
+            val receiptBytes = try {
+                repository.loadCompressedReceiptBytes(uri)
+            } finally {
+                if (tempFileToDelete != null) {
+                    runCatching { tempFileToDelete.delete() }
+                }
+            }
+            if (receiptBytes == null) {
+                _receiptScanAiState.value = AiTaskState.Error("Could not decode the selected receipt image.")
+                return@launch
+            }
+            try {
+                val rawOutcome = aiService.scanReceiptOrQuote(receiptBytes)
+                if (rawOutcome.items.isEmpty()) {
+                    _receiptScanAiState.value = AiTaskState.Error("No priced line items were found on that receipt.")
+                    return@launch
+                }
+                val priceBook = repository.getPriceBookSnapshot()
+                val enrichedItems = rawOutcome.items.map { scanned ->
+                    val existing = PriceBookMatcher.findBestMatch(
+                        itemName = scanned.itemName,
+                        category = scanned.category,
+                        skuHint = scanned.lowesItemNumber,
+                        priceBook = priceBook
+                    )
+                    scanned.copy(
+                        lowesItemNumber = existing?.lowes_item_number ?: scanned.lowesItemNumber,
+                        matchedExistingItemId = existing?.lowes_item_number
+                    )
+                }
+                val savedPhotoPath = repository.saveReceiptPhotoBytes(receiptBytes).orEmpty()
+                _receiptScanAiState.value = AiTaskState.Idle
+                _receiptSyncStatus.value = ReceiptSyncStatus.Ready
+                _pendingReceipt.value = rawOutcome.copy(
+                    items = enrichedItems,
+                    photoPath = savedPhotoPath
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Receipt scan error", e)
+                _receiptScanAiState.value = AiTaskState.Error(e.message ?: "Receipt scan failed.")
+            }
+        }
+    }
+
+    fun toggleScannedReceiptItem(index: Int) {
+        if (_receiptSyncStatus.value !is ReceiptSyncStatus.Ready) return
+        val current = _pendingReceipt.value ?: return
+        val updated = current.items.mapIndexed { idx, item ->
+            if (idx == index) item.copy(selected = !item.selected) else item
+        }
+        _pendingReceipt.value = current.copy(items = updated)
+    }
+
+    fun logScannedReceiptAsJobExpense(targetEstimateId: Long?, notes: String = "") {
+        if (_receiptSyncStatus.value is ReceiptSyncStatus.Syncing) return
+        val outcome = _pendingReceipt.value ?: return
+        val selected = outcome.items.filter { it.selected }
+        if (selected.isEmpty()) {
+            dismissReceiptReview()
+            return
+        }
+        val resolvedEstimateId = targetEstimateId ?: uiState.value.activeEstimate?.id
+        if (resolvedEstimateId == null) {
+            applyScannedReceiptToPriceBook()
+            return
+        }
+        val stateSnapshot = uiState.value
+        val companyLabel = stateSnapshot.cloudSyncState.companyName
+            .ifBlank { stateSnapshot.settings.contractorCompany }
+            .ifBlank { "Company" }
+        val targetJobTitle = stateSnapshot.allEstimateSummaries
+            .firstOrNull { it.estimate.id == resolvedEstimateId }
+            ?.estimate?.projectTitle?.ifBlank { "Estimate #$resolvedEstimateId" }
+            ?: "Active Job"
+        val vendorLabel = outcome.vendorName.trim().ifBlank { "Supply Receipt" }
+        val totalAmount = selected.sumOf {
+            it.qty.coerceAtLeast(1.0) * it.unitCost.coerceAtLeast(0.0)
+        }
+
+        viewModelScope.launch {
+            _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                stageLabel = "Applying receipt to project cost basis & Price Book…",
+                costBasisApplied = false,
+                targetJobTitle = targetJobTitle,
+                amount = totalAmount,
+                actionLabel = "Log as Job Expense"
+            )
+
+            val priceBook = repository.getPriceBookSnapshot()
+            val now = System.currentTimeMillis()
+            val sourceLabel = "Receipt: $vendorLabel" +
+                if (outcome.receiptDate.isNotBlank()) " (${outcome.receiptDate})" else ""
+
+            val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
+            val toUpsert = selected.map { item ->
+                val normalizedId = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
+                val existing = priceBook.firstOrNull {
+                    PriceBookIdNormalizer.normalize(it.lowes_item_number) == normalizedId
+                }
+                val resolvedId = existing?.lowes_item_number ?: PriceBookIdNormalizer.resolveOrGenerate(
+                    raw = item.lowesItemNumber,
+                    seed = "${item.category}|${item.itemName}",
+                    existingIds = usedIds
+                )
+                usedIds.add(resolvedId)
+                PriceBookItemEntity(
+                    lowes_item_number = resolvedId,
+                    itemName = existing?.itemName ?: item.itemName,
+                    category = existing?.category ?: item.category,
+                    unit = existing?.unit ?: item.unit,
+                    unitCost = item.unitCost,
+                    defaultLaborHrs = existing?.defaultLaborHrs ?: 0.0,
+                    lastUpdated = now,
+                    sourceNote = sourceLabel
+                )
+            }
+            repository.upsertPriceBookItems(toUpsert)
+            propagatePriceBookUpdatesToActiveEstimate(toUpsert)
+
+            val itemsSummary = selected.joinToString("\n") { item ->
+                val qtyStr = EstimateCalculator.formatDecimal(item.qty.coerceAtLeast(1.0))
+                val unitStr = item.unit.ifBlank { "ea" }
+                val priceStr = EstimateCalculator.formatCurrency(item.unitCost.coerceAtLeast(0.0))
+                "$qtyStr $unitStr × ${item.itemName} ($priceStr)"
+            }
+            val effectiveDate = outcome.receiptDate.trim().ifBlank { todayIsoDate() }
+            val loggedBy = resolveCurrentUserDisplayLabel()
+
+            val newReceipt = JobReceiptEntity(
+                estimateId = resolvedEstimateId,
+                vendorName = vendorLabel,
+                receiptDate = effectiveDate,
+                totalAmount = totalAmount,
+                itemCount = selected.size,
+                itemsSummary = itemsSummary,
+                notes = notes.trim(),
+                photoPath = outcome.photoPath,
+                loggedByName = loggedBy,
+                createdAt = now,
+                updatedAt = now
+            )
+            val savedReceiptId = repository.addJobReceipt(newReceipt)
+            val savedReceipt = newReceipt.copy(id = savedReceiptId)
+
+            val coordinator = cloudSyncCoordinator
+            val isOnline = uiState.value.priceBookSync.isOnline
+            if (coordinator != null && isOnline) {
+                _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                    stageLabel = "Uploading receipt to $companyLabel Firestore workspace…",
+                    costBasisApplied = true,
+                    targetJobTitle = targetJobTitle,
+                    amount = totalAmount,
+                    actionLabel = "Log as Job Expense"
+                )
+                coordinator.pushReceiptNow(savedReceipt, toUpsert)
+                    .onSuccess {
+                        _receiptSyncStatus.value = ReceiptSyncStatus.SyncedToCloud(
+                            companyName = companyLabel,
+                            targetJobTitle = targetJobTitle,
+                            vendorName = vendorLabel,
+                            amount = totalAmount,
+                            priceBookUpdatedCount = toUpsert.size,
+                            appliedToCostBasis = true,
+                            addedToEstimateQuote = false,
+                            syncedAtMs = System.currentTimeMillis()
+                        )
+                        _snackbarEvents.tryEmit(
+                            "Uploaded ${EstimateCalculator.formatCurrency(totalAmount)} receipt ($vendorLabel) to $companyLabel workspace & applied to cost basis."
+                        )
+                    }
+                    .onFailure { err ->
+                        val msg = err.localizedMessage.orEmpty()
+                        val looksOffline = msg.contains("UNAVAILABLE", ignoreCase = true) ||
+                            msg.contains("offline", ignoreCase = true) ||
+                            !uiState.value.priceBookSync.isOnline
+                        if (looksOffline) {
+                            _receiptSyncStatus.value = ReceiptSyncStatus.SavedOffline(
+                                companyName = companyLabel,
+                                targetJobTitle = targetJobTitle,
+                                vendorName = vendorLabel,
+                                amount = totalAmount,
+                                priceBookUpdatedCount = toUpsert.size,
+                                appliedToCostBasis = true,
+                                addedToEstimateQuote = false
+                            )
+                        } else {
+                            _receiptSyncStatus.value = ReceiptSyncStatus.SyncError(
+                                message = msg.ifBlank { "Cloud upload failed. Receipt is safely saved to project cost basis locally." },
+                                targetJobTitle = targetJobTitle,
+                                vendorName = vendorLabel,
+                                amount = totalAmount,
+                                appliedToCostBasis = true,
+                                savedReceiptId = savedReceiptId
+                            )
+                        }
+                    }
+            } else {
+                _receiptSyncStatus.value = ReceiptSyncStatus.SavedOffline(
+                    companyName = companyLabel,
+                    targetJobTitle = targetJobTitle,
+                    vendorName = vendorLabel,
+                    amount = totalAmount,
+                    priceBookUpdatedCount = toUpsert.size,
+                    appliedToCostBasis = true,
+                    addedToEstimateQuote = false
+                )
+                _snackbarEvents.tryEmit(
+                    "Saved ${EstimateCalculator.formatCurrency(totalAmount)} receipt ($vendorLabel) to job cost basis — queued for cloud sync."
+                )
+            }
+        }
+    }
+
+    fun retryPendingReceiptCloudSync() {
+        val currentError = _receiptSyncStatus.value as? ReceiptSyncStatus.SyncError ?: return
+        val coordinator = cloudSyncCoordinator ?: return
+        val companyLabel = uiState.value.cloudSyncState.companyName
+            .ifBlank { uiState.value.settings.contractorCompany }
+            .ifBlank { "Company" }
+        val receiptId = currentError.savedReceiptId
+
+        viewModelScope.launch {
+            _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                stageLabel = "Retrying upload to $companyLabel Firestore workspace…",
+                costBasisApplied = currentError.appliedToCostBasis,
+                targetJobTitle = currentError.targetJobTitle,
+                amount = currentError.amount,
+                actionLabel = "Cloud Sync Retry"
+            )
+            if (receiptId != null) {
+                val savedReceipt = repository.getAllReceiptsSnapshot().firstOrNull { it.id == receiptId }
+                if (savedReceipt != null) {
+                    coordinator.pushReceiptNow(savedReceipt)
+                        .onSuccess {
+                            _receiptSyncStatus.value = ReceiptSyncStatus.SyncedToCloud(
+                                companyName = companyLabel,
+                                targetJobTitle = currentError.targetJobTitle,
+                                vendorName = currentError.vendorName,
+                                amount = currentError.amount,
+                                priceBookUpdatedCount = savedReceipt.itemCount,
+                                appliedToCostBasis = true,
+                                addedToEstimateQuote = false,
+                                syncedAtMs = System.currentTimeMillis()
+                            )
+                            _snackbarEvents.tryEmit("Receipt uploaded to $companyLabel workspace.")
+                        }
+                        .onFailure { err ->
+                            _receiptSyncStatus.value = currentError.copy(
+                                message = err.localizedMessage ?: "Retry failed. Receipt remains saved locally."
+                            )
+                        }
+                    return@launch
+                }
+            }
+            coordinator.syncNow()
+            _receiptSyncStatus.value = ReceiptSyncStatus.SavedOffline(
+                companyName = companyLabel,
+                targetJobTitle = currentError.targetJobTitle,
+                vendorName = currentError.vendorName,
+                amount = currentError.amount,
+                priceBookUpdatedCount = 0,
+                appliedToCostBasis = currentError.appliedToCostBasis,
+                addedToEstimateQuote = false
+            )
+        }
+    }
+
+    fun logManualJobReceipt(
+        estimateId: Long,
+        vendorName: String,
+        receiptDate: String,
+        totalAmount: Double,
+        notes: String
+    ) {
+        val cleanVendor = vendorName.trim()
+        if (cleanVendor.isBlank()) {
+            _snackbarEvents.tryEmit("Enter a vendor or supplier name.")
+            return
+        }
+        val cleanAmount = totalAmount.coerceAtLeast(0.0)
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val effectiveDate = receiptDate.trim().ifBlank { todayIsoDate() }
+            repository.addJobReceipt(
+                JobReceiptEntity(
+                    estimateId = estimateId,
+                    vendorName = cleanVendor,
+                    receiptDate = effectiveDate,
+                    totalAmount = cleanAmount,
+                    itemCount = 0,
+                    itemsSummary = "",
+                    notes = notes.trim(),
+                    photoPath = "",
+                    loggedByName = resolveCurrentUserDisplayLabel(),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            _snackbarEvents.tryEmit(
+                "Logged ${EstimateCalculator.formatCurrency(cleanAmount)} receipt ($cleanVendor) to job expenses."
+            )
+        }
+    }
+
+    fun deleteJobReceipt(receiptId: Long) {
+        if (!requireAdminPermission("delete job receipts")) return
+        viewModelScope.launch {
+            repository.deleteJobReceipt(receiptId)
+            _snackbarEvents.tryEmit("Removed receipt from job expenses.")
+        }
+    }
+
+    private fun requireAdminPermission(actionLabel: String): Boolean {
+        if (!uiState.value.cloudSyncState.isAdmin) {
+            _snackbarEvents.tryEmit("Admin permission required to $actionLabel.")
+            return false
+        }
+        return true
+    }
+
+    private fun resolveCurrentUserDisplayLabel(): String {
+        val memberName = uiState.value.cloudSyncState.teamMembers
+            .firstOrNull { !currentUserId.isNullOrBlank() && it.userId == currentUserId }
+            ?.displayName
+            ?.trim()
+            .orEmpty()
+        return memberName
+            .ifBlank { userDisplayName.trim() }
+            .ifBlank { userEmail.substringBefore("@").trim() }
+            .ifBlank { "Team Member" }
+    }
+
+    private fun resolveCurrentActorUid(): String = currentUserId?.trim().orEmpty()
+
+    private fun todayIsoDate(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    fun applyScannedReceiptToPriceBook() {
+        if (_receiptSyncStatus.value is ReceiptSyncStatus.Syncing) return
+        val outcome = _pendingReceipt.value ?: return
+        val selected = outcome.items.filter { it.selected }
+        if (selected.isEmpty()) {
+            dismissReceiptReview()
+            return
+        }
+        val stateSnapshot = uiState.value
+        val companyLabel = stateSnapshot.cloudSyncState.companyName
+            .ifBlank { stateSnapshot.settings.contractorCompany }
+            .ifBlank { "Company" }
+        val vendorLabel = outcome.vendorName.trim().ifBlank { "Supply Receipt" }
+        val totalAmount = outcome.selectedTotalAmount
+
+        viewModelScope.launch {
+            _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                stageLabel = "Updating shared Price Book catalog…",
+                costBasisApplied = false,
+                targetJobTitle = "Company Price Book",
+                amount = totalAmount,
+                actionLabel = "Price Book Only"
+            )
+            val priceBook = repository.getPriceBookSnapshot()
+            val now = System.currentTimeMillis()
+            val sourceLabel = "Receipt: $vendorLabel" +
+                if (outcome.receiptDate.isNotBlank()) " (${outcome.receiptDate})" else ""
+
+            val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
+            val toUpsert = selected.map { item ->
+                val normalizedId = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
+                val existing = priceBook.firstOrNull {
+                    PriceBookIdNormalizer.normalize(it.lowes_item_number) == normalizedId
+                }
+                val resolvedId = existing?.lowes_item_number ?: PriceBookIdNormalizer.resolveOrGenerate(
+                    raw = item.lowesItemNumber,
+                    seed = "${item.category}|${item.itemName}",
+                    existingIds = usedIds
+                )
+                usedIds.add(resolvedId)
+                PriceBookItemEntity(
+                    lowes_item_number = resolvedId,
+                    itemName = existing?.itemName ?: item.itemName,
+                    category = existing?.category ?: item.category,
+                    unit = existing?.unit ?: item.unit,
+                    unitCost = item.unitCost,
+                    defaultLaborHrs = existing?.defaultLaborHrs ?: 0.0,
+                    lastUpdated = now,
+                    sourceNote = sourceLabel
+                )
+            }
+            repository.upsertPriceBookItems(toUpsert)
+            propagatePriceBookUpdatesToActiveEstimate(toUpsert)
+            if (outcome.photoPath.isNotBlank()) {
+                repository.deleteReceiptPhotoFile(outcome.photoPath)
+            }
+
+            val coordinator = cloudSyncCoordinator
+            val isOnline = uiState.value.priceBookSync.isOnline
+            if (coordinator != null && isOnline) {
+                _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                    stageLabel = "Uploading ${toUpsert.size} price update(s) to $companyLabel Firestore workspace…",
+                    costBasisApplied = true,
+                    targetJobTitle = "Company Price Book",
+                    amount = totalAmount,
+                    actionLabel = "Price Book Only"
+                )
+                coordinator.pushPriceBookAndLineItemsNow(updatedPriceBookItems = toUpsert)
+                    .onSuccess {
+                        _receiptSyncStatus.value = ReceiptSyncStatus.SyncedToCloud(
+                            companyName = companyLabel,
+                            targetJobTitle = "Company Price Book",
+                            vendorName = vendorLabel,
+                            amount = totalAmount,
+                            priceBookUpdatedCount = toUpsert.size,
+                            appliedToCostBasis = false,
+                            addedToEstimateQuote = false,
+                            syncedAtMs = System.currentTimeMillis()
+                        )
+                        _snackbarEvents.tryEmit("Synced ${toUpsert.size} item(s) to $companyLabel Price Book ($vendorLabel).")
+                    }
+                    .onFailure { err ->
+                        _receiptSyncStatus.value = ReceiptSyncStatus.SyncError(
+                            message = err.localizedMessage ?: "Price Book updated locally; cloud sync will retry automatically.",
+                            targetJobTitle = "Company Price Book",
+                            vendorName = vendorLabel,
+                            amount = totalAmount,
+                            appliedToCostBasis = false
+                        )
+                    }
+            } else {
+                _receiptSyncStatus.value = ReceiptSyncStatus.SavedOffline(
+                    companyName = companyLabel,
+                    targetJobTitle = "Company Price Book",
+                    vendorName = vendorLabel,
+                    amount = totalAmount,
+                    priceBookUpdatedCount = toUpsert.size,
+                    appliedToCostBasis = false,
+                    addedToEstimateQuote = false
+                )
+                _snackbarEvents.tryEmit("Saved ${toUpsert.size} item(s) to local Price Book — queued for cloud sync.")
+            }
+        }
+    }
+
+    fun applyScannedReceiptToEstimateAndPriceBook() {
+        if (_receiptSyncStatus.value is ReceiptSyncStatus.Syncing) return
+        val outcome = _pendingReceipt.value ?: return
+        val selected = outcome.items.filter { it.selected }
+        if (selected.isEmpty()) {
+            dismissReceiptReview()
+            return
+        }
+        val activeEst = uiState.value.activeEstimate
+        if (activeEst == null) {
+            applyScannedReceiptToPriceBook()
+            return
+        }
+        val stateSnapshot = uiState.value
+        val companyLabel = stateSnapshot.cloudSyncState.companyName
+            .ifBlank { stateSnapshot.settings.contractorCompany }
+            .ifBlank { "Company" }
+        val targetJobTitle = activeEst.projectTitle.ifBlank { "Estimate #${activeEst.id}" }
+        val vendorLabel = outcome.vendorName.trim().ifBlank { "Supply Receipt" }
+        val totalAmount = outcome.selectedTotalAmount
+
+        viewModelScope.launch {
+            _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                stageLabel = "Adding items to estimate & updating shared Price Book…",
+                costBasisApplied = false,
+                targetJobTitle = targetJobTitle,
+                amount = totalAmount,
+                actionLabel = "Add to Estimate"
+            )
+            val priceBook = repository.getPriceBookSnapshot()
+            val now = System.currentTimeMillis()
+            val sourceLabel = "Receipt: $vendorLabel" +
+                if (outcome.receiptDate.isNotBlank()) " (${outcome.receiptDate})" else ""
+
+            val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
+            val resolvedPairs = selected.map { item ->
+                val normalizedId = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
+                val existing = priceBook.firstOrNull {
+                    PriceBookIdNormalizer.normalize(it.lowes_item_number) == normalizedId
+                }
+                val resolvedId = existing?.lowes_item_number ?: PriceBookIdNormalizer.resolveOrGenerate(
+                    raw = item.lowesItemNumber,
+                    seed = "${item.category}|${item.itemName}",
+                    existingIds = usedIds
+                )
+                usedIds.add(resolvedId)
+                val pbEntity = PriceBookItemEntity(
+                    lowes_item_number = resolvedId,
+                    itemName = existing?.itemName ?: item.itemName,
+                    category = existing?.category ?: item.category,
+                    unit = existing?.unit ?: item.unit,
+                    unitCost = item.unitCost,
+                    defaultLaborHrs = existing?.defaultLaborHrs ?: 0.0,
+                    lastUpdated = now,
+                    sourceNote = sourceLabel
+                )
+                Triple(item, existing, pbEntity)
+            }
+            val toUpsert = resolvedPairs.map { it.third }
+            repository.upsertPriceBookItems(toUpsert)
+
+            val existingLines = repository.getLineItemsSnapshot(activeEst.id)
+            val existingIdsBefore = existingLines.map { it.id }.toSet()
+            var nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val newLines = resolvedPairs.map { (item, existingPb, pbEntity) ->
+                val qty = item.qty.coerceAtLeast(1.0)
+                val unit = (existingPb?.unit ?: item.unit).ifBlank { "each" }
+                val category = (existingPb?.category ?: item.category).ifBlank { "General" }
+                val laborPerUnit = existingPb?.defaultLaborHrs ?: 0.0
+                EstimateLineItemEntity(
+                    estimateId = activeEst.id,
+                    category = category,
+                    itemName = item.itemName,
+                    qty = qty,
+                    unit = unit,
+                    wastePct = ConstructionCategories.defaultWastePct(category, unit, item.itemName),
+                    unitMaterialCost = item.unitCost.coerceAtLeast(0.0),
+                    laborHours = (laborPerUnit * qty).coerceAtLeast(0.0),
+                    confidence = ConfidenceLevel.HIGH.wireValue,
+                    needsVerification = false,
+                    verificationNote = "",
+                    matchedSkuCode = pbEntity.lowes_item_number,
+                    sortOrder = nextOrder++
+                )
+            }
+            repository.addLineItems(newLines)
+            repository.touchEstimateAttribution(
+                estimateId = activeEst.id,
+                updatedByName = resolveCurrentUserDisplayLabel(),
+                updatedByUid = resolveCurrentActorUid()
+            )
+            val persistedNewLines = repository.getLineItemsSnapshot(activeEst.id)
+                .filter { it.id !in existingIdsBefore }
+            if (outcome.photoPath.isNotBlank()) {
+                repository.deleteReceiptPhotoFile(outcome.photoPath)
+            }
+
+            val coordinator = cloudSyncCoordinator
+            val isOnline = uiState.value.priceBookSync.isOnline
+            if (coordinator != null && isOnline) {
+                _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
+                    stageLabel = "Uploading estimate items & prices to $companyLabel Firestore workspace…",
+                    costBasisApplied = true,
+                    targetJobTitle = targetJobTitle,
+                    amount = totalAmount,
+                    actionLabel = "Add to Estimate"
+                )
+                coordinator.pushPriceBookAndLineItemsNow(
+                    updatedPriceBookItems = toUpsert,
+                    addedLineItems = persistedNewLines
+                )
+                    .onSuccess {
+                        _receiptSyncStatus.value = ReceiptSyncStatus.SyncedToCloud(
+                            companyName = companyLabel,
+                            targetJobTitle = targetJobTitle,
+                            vendorName = vendorLabel,
+                            amount = totalAmount,
+                            priceBookUpdatedCount = toUpsert.size,
+                            appliedToCostBasis = false,
+                            addedToEstimateQuote = true,
+                            syncedAtMs = System.currentTimeMillis()
+                        )
+                        _snackbarEvents.tryEmit(
+                            "Added ${newLines.size} receipt item(s) to estimate & synced $companyLabel workspace."
+                        )
+                    }
+                    .onFailure { err ->
+                        _receiptSyncStatus.value = ReceiptSyncStatus.SyncError(
+                            message = err.localizedMessage ?: "Items added to estimate locally; cloud sync will retry automatically.",
+                            targetJobTitle = targetJobTitle,
+                            vendorName = vendorLabel,
+                            amount = totalAmount,
+                            appliedToCostBasis = false
+                        )
+                    }
+            } else {
+                _receiptSyncStatus.value = ReceiptSyncStatus.SavedOffline(
+                    companyName = companyLabel,
+                    targetJobTitle = targetJobTitle,
+                    vendorName = vendorLabel,
+                    amount = totalAmount,
+                    priceBookUpdatedCount = toUpsert.size,
+                    appliedToCostBasis = false,
+                    addedToEstimateQuote = true
+                )
+                _snackbarEvents.tryEmit(
+                    "Added ${newLines.size} receipt item(s) to estimate locally — queued for cloud sync."
+                )
+            }
+        }
+    }
+
+    fun dismissReceiptReview() {
+        val currentStatus = _receiptSyncStatus.value
+        val unusedPath = if (currentStatus is ReceiptSyncStatus.Ready) {
+            _pendingReceipt.value?.photoPath.orEmpty()
+        } else {
+            ""
+        }
+        _pendingReceipt.value = null
+        _receiptSyncStatus.value = ReceiptSyncStatus.Ready
+        if (unusedPath.isNotBlank()) {
+            viewModelScope.launch {
+                repository.deleteReceiptPhotoFile(unusedPath)
+            }
+        }
+    }
+
+    fun dismissReceiptError() {
+        _receiptScanAiState.value = AiTaskState.Idle
+    }
+
+    // --- Camera QR & Barcode Material Scanner ---
+
+    fun openBarcodeScanner(destination: BarcodeScanDestination = BarcodeScanDestination.ESTIMATE_PREFERRED) {
+        _barcodeDestination.value = destination
+        _barcodeLookupAiState.value = AiTaskState.Idle
+        _barcodeLookupSources.value = emptyList()
+        _pendingBarcodeScan.value = null
+        _isBarcodeScannerOpen.value = true
+    }
+
+    fun closeBarcodeScanner() {
+        _isBarcodeScannerOpen.value = false
+    }
+
+    fun onBarcodeScanned(rawValue: String, formatLabel: String) {
+        val cleaned = rawValue.trim()
+        if (cleaned.isEmpty()) return
+        _isBarcodeScannerOpen.value = false
+        _barcodeLookupAiState.value = AiTaskState.Idle
+        _barcodeLookupSources.value = emptyList()
+
+        viewModelScope.launch {
+            val priceBook = repository.getPriceBookSnapshot()
+            val draft = BarcodeMaterialParser.buildDraftFromScan(
+                rawValue = cleaned,
+                formatLabel = formatLabel,
+                priceBook = priceBook,
+                destinationHint = _barcodeDestination.value
+            )
+            _pendingBarcodeScan.value = draft
+            if (draft.matchedExistingItemId != null) {
+                val badge = PriceBookIdNormalizer.displayBadge(draft.matchedExistingItemId)
+                _snackbarEvents.tryEmit("Matched Price Book $badge.")
+            }
+        }
+    }
+
+    fun lookupPendingBarcodeOnline(currentDraft: BarcodeScanDraft) {
+        if (!uiState.value.priceBookSync.isOnline) {
+            _barcodeLookupAiState.value = AiTaskState.Error(
+                "You're offline. Enter the material name and price below, or look it up once back online."
+            )
+            return
+        }
+        if (_barcodeLookupAiState.value is AiTaskState.Loading) return
+
+        viewModelScope.launch {
+            _barcodeLookupAiState.value = AiTaskState.Loading("Identifying product & retail price…")
+            try {
+                val result = aiService.identifyMaterialFromBarcode(
+                    rawCode = currentDraft.rawCode,
+                    formatLabel = currentDraft.formatLabel,
+                    lowesItemHint = currentDraft.lowesItemNumber,
+                    nameHint = currentDraft.itemName
+                )
+                val normalizedCategory = BarcodeMaterialParser.normalizeCategory(result.category, result.itemName)
+                val normalizedUnit = BarcodeMaterialParser.normalizeUnit(result.unit, result.itemName, normalizedCategory)
+                val resolvedItemNumber = when {
+                    result.lowesItemNumber.isNotBlank() &&
+                        (currentDraft.lowesItemNumber.isBlank() || PriceBookIdNormalizer.isCustomId(currentDraft.lowesItemNumber)) ->
+                        result.lowesItemNumber
+                    else -> currentDraft.lowesItemNumber.ifBlank { result.lowesItemNumber }
+                }
+                val updatedDraft = currentDraft.copy(
+                    lowesItemNumber = resolvedItemNumber,
+                    itemName = result.itemName,
+                    category = normalizedCategory,
+                    unit = normalizedUnit,
+                    unitCost = if (result.unitCost > 0.0) result.unitCost else currentDraft.unitCost,
+                    defaultLaborHrs = if (result.defaultLaborHrs > 0.0) result.defaultLaborHrs else currentDraft.defaultLaborHrs,
+                    sourceHint = BarcodeMaterialParser.buildSourceNote(
+                        rawCode = currentDraft.rawCode,
+                        formatLabel = currentDraft.formatLabel,
+                        aiSpec = result.standardSpec
+                    ),
+                    aiLookupApplied = true
+                )
+                _pendingBarcodeScan.value = updatedDraft
+                _barcodeLookupSources.value = result.sources
+                _barcodeLookupAiState.value = AiTaskState.Idle
+                _snackbarEvents.tryEmit("Identified \"${result.itemName}\".")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Barcode online lookup error", e)
+                _barcodeLookupAiState.value = AiTaskState.Error(
+                    e.message ?: "Could not identify that barcode online."
+                )
+            }
+        }
+    }
+
+    fun dismissBarcodeLookupError() {
+        _barcodeLookupAiState.value = AiTaskState.Idle
+    }
+
+    fun dismissPendingBarcodeScan() {
+        _pendingBarcodeScan.value = null
+        _barcodeLookupAiState.value = AiTaskState.Idle
+        _barcodeLookupSources.value = emptyList()
+    }
+
+    fun applyScannedBarcodeToPriceBook(draft: BarcodeScanDraft, scanAnother: Boolean = false) {
+        viewModelScope.launch {
+            val savedItem = upsertScannedDraftIntoPriceBook(draft)
+            _pendingBarcodeScan.value = null
+            _barcodeLookupAiState.value = AiTaskState.Idle
+            _barcodeLookupSources.value = emptyList()
+            _snackbarEvents.tryEmit("Saved ${savedItem.itemName} (${savedItem.displayBadge}) to Price Book.")
+            if (scanAnother) {
+                _isBarcodeScannerOpen.value = true
+            }
+        }
+    }
+
+    fun applyScannedBarcodeToEstimateAndPriceBook(draft: BarcodeScanDraft, scanAnother: Boolean = false) {
+        val activeEst = uiState.value.activeEstimate
+        if (activeEst == null) {
+            applyScannedBarcodeToPriceBook(draft, scanAnother)
+            return
+        }
+        viewModelScope.launch {
+            val savedItem = upsertScannedDraftIntoPriceBook(draft)
+            val qty = draft.qty.coerceAtLeast(1.0)
+            val existingLines = repository.getLineItemsSnapshot(activeEst.id)
+            val nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+
+            repository.addLineItem(
+                EstimateLineItemEntity(
+                    estimateId = activeEst.id,
+                    category = savedItem.category,
+                    itemName = savedItem.itemName,
+                    qty = qty,
+                    unit = savedItem.unit,
+                    wastePct = ConstructionCategories.defaultWastePct(
+                        savedItem.category,
+                        savedItem.unit,
+                        savedItem.itemName
+                    ),
+                    unitMaterialCost = savedItem.unitCost,
+                    laborHours = (savedItem.defaultLaborHrs * qty).coerceAtLeast(0.0),
+                    confidence = ConfidenceLevel.HIGH.wireValue,
+                    needsVerification = savedItem.unitCost <= 0.0,
+                    verificationNote = if (savedItem.unitCost <= 0.0) {
+                        "Confirm unit price for scanned item ${savedItem.displayBadge}."
+                    } else "",
+                    matchedSkuCode = savedItem.lowes_item_number,
+                    sortOrder = nextOrder
+                )
+            )
+            repository.touchEstimateAttribution(
+                estimateId = activeEst.id,
+                updatedByName = resolveCurrentUserDisplayLabel(),
+                updatedByUid = resolveCurrentActorUid()
+            )
+
+            _pendingBarcodeScan.value = null
+            _barcodeLookupAiState.value = AiTaskState.Idle
+            _barcodeLookupSources.value = emptyList()
+            _snackbarEvents.tryEmit(
+                "Added ${EstimateCalculator.formatDecimal(qty)} ${savedItem.unit} of ${savedItem.itemName} to estimate & Price Book."
+            )
+            if (scanAnother) {
+                _isBarcodeScannerOpen.value = true
+            }
+        }
+    }
+
+    private suspend fun upsertScannedDraftIntoPriceBook(draft: BarcodeScanDraft): PriceBookItemEntity {
+        val existingIds = repository.getPriceBookSnapshot()
+            .map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
+            .toSet()
+        val finalItemNumber = PriceBookIdNormalizer.resolveOrGenerate(
+            raw = draft.lowesItemNumber.ifBlank { draft.rawCode },
+            seed = "${draft.category}|${draft.itemName}|${draft.rawCode}",
+            existingIds = existingIds
+        )
+        val finalName = draft.itemName.trim().ifBlank { "Scanned Material ($finalItemNumber)" }
+        val finalCategory = draft.category.trim().ifBlank { "General" }
+        val finalUnit = draft.unit.trim().ifBlank { "each" }
+        val sourceNote = draft.sourceHint.ifBlank {
+            BarcodeMaterialParser.buildSourceNote(draft.rawCode, draft.formatLabel)
+        }
+        val item = PriceBookItemEntity(
+            lowes_item_number = finalItemNumber,
+            itemName = finalName,
+            category = finalCategory,
+            unit = finalUnit,
+            unitCost = draft.unitCost.coerceAtLeast(0.0),
+            defaultLaborHrs = draft.defaultLaborHrs.coerceAtLeast(0.0),
+            lastUpdated = System.currentTimeMillis(),
+            sourceNote = sourceNote
+        )
+        repository.upsertPriceBookItem(item)
+        propagatePriceBookUpdatesToActiveEstimate(listOf(item))
+        return item
+    }
+
+    // --- Tab 3: Global Settings, AI Proposal Scope Writer & Exports ---
+
+    fun generateDetailedProposalScope() {
+        val state = uiState.value
+        val current = state.activeEstimate ?: return
+        val lineItems = state.lineItems
+        if (lineItems.isEmpty() && current.scopeNotes.isBlank()) {
+            _proposalScopeAiState.value = AiTaskState.Error(
+                "Add line items or field scope notes on the Estimate tab before arranging the proposal scope."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _proposalScopeAiState.value = AiTaskState.Loading("Preparing scope details for Gemini…")
+            try {
+                val draft = aiService.arrangeDetailedProposalScope(
+                    estimate = current,
+                    lineItems = lineItems,
+                    totalLaborHours = state.calculation.totalLaborHours,
+                    emergencyMultiplier = state.settings.safeEmergencyMultiplier,
+                    contractorCompany = state.settings.contractorCompany,
+                    onProgress = { status -> _proposalScopeAiState.value = AiTaskState.Loading(status) }
+                )
+                val formatted = draft.toFormattedNarrative()
+                if (formatted.isBlank()) {
+                    _proposalScopeAiState.value = AiTaskState.Error("Gemini returned an empty scope narrative. Please retry.")
+                    return@launch
+                }
+
+                val isGenericTitle = current.projectTitle.isBlank() ||
+                    current.projectTitle.equals("New Field Walkthrough", ignoreCase = true) ||
+                    current.projectTitle.equals("Untitled Estimate", ignoreCase = true)
+
+                val updatedTitle = if (isGenericTitle && draft.polishedProjectTitle.isNotBlank()) {
+                    draft.polishedProjectTitle
+                } else {
+                    current.projectTitle
+                }
+
+                repository.updateEstimate(
+                    current.copy(
+                        projectTitle = updatedTitle,
+                        proposalScopeNarrative = formatted,
+                        lastUpdatedByName = resolveCurrentUserDisplayLabel(),
+                        lastUpdatedByUid = resolveCurrentActorUid()
+                    )
+                )
+                _proposalScopeAiState.value = AiTaskState.Idle
+                _snackbarEvents.tryEmit("Detailed proposal scope arranged and added to your proposal.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Proposal scope arrangement error", e)
+                _proposalScopeAiState.value = AiTaskState.Error(
+                    e.message ?: "Failed to arrange detailed proposal scope."
+                )
+            }
+        }
+    }
+
+    fun updateProposalScopeNarrative(narrative: String) {
+        val current = uiState.value.activeEstimate ?: return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateEstimate(
+                current.copy(
+                    proposalScopeNarrative = narrative.trim(),
+                    lastUpdatedByName = actorName,
+                    lastUpdatedByUid = actorUid
+                )
+            )
+            _snackbarEvents.tryEmit("Updated proposal scope.")
+        }
+    }
+
+    fun clearProposalScopeNarrative() {
+        if (!requireAdminPermission("clear proposal scope")) return
+        val current = uiState.value.activeEstimate ?: return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.updateEstimate(
+                current.copy(
+                    proposalScopeNarrative = "",
+                    lastUpdatedByName = actorName,
+                    lastUpdatedByUid = actorUid
+                )
+            )
+            _snackbarEvents.tryEmit("Cleared detailed proposal scope.")
+        }
+    }
+
+    fun dismissProposalScopeError() {
+        _proposalScopeAiState.value = AiTaskState.Idle
+    }
+
+    fun updateSettings(settings: GlobalSettings) {
+        if (!requireAdminPermission("update company rates and settings")) return
+        viewModelScope.launch {
+            repository.updateSettings(settings)
+        }
+    }
+
+    fun saveBusinessProfile(
+        businessName: String,
+        phone: String,
+        email: String,
+        address: String,
+        city: String,
+        state: String,
+        zipCode: String,
+        licensesRaw: String,
+        website: String
+    ) {
+        if (!requireAdminPermission("update business profile")) return
+        viewModelScope.launch {
+            val currentSettings = uiState.value.settings
+            val previousZip = currentSettings.cleanZipCode
+            val parsedLicenses = GlobalSettings.parseLicenseInput(licensesRaw)
+            val updated = currentSettings.copy(
+                contractorCompany = businessName.trim().ifBlank { currentSettings.contractorCompany },
+                contractorPhone = phone.trim(),
+                contractorEmail = email.trim(),
+                contractorAddress = address.trim(),
+                contractorCity = city.trim(),
+                contractorState = state.trim(),
+                contractorZip = zipCode.trim(),
+                contractorLicenses = parsedLicenses,
+                contractorWebsite = website.trim()
+            )
+            repository.updateSettings(updated)
+            _snackbarEvents.tryEmit("Business Info saved & synced to company workspace.")
+
+            // If ZIP changed and GPS isn't active, refresh Hub Weather automatically for the new ZIP
+            val newZip = updated.cleanZipCode
+            val hasGps = weatherService?.hasCoarseLocationPermission() == true
+            if (newZip.isNotBlank() && newZip != previousZip && !hasGps && lastHubManualLocationQuery.isNullOrBlank()) {
+                val weatherTarget = resolveBusinessWeatherFallback(updated)
+                if (weatherTarget != null && uiState.value.priceBookSync.isOnline) {
+                    refreshHubWeatherForManualLocation(
+                        query = weatherTarget,
+                        forceRefresh = true,
+                        rememberAsManualOverride = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveCompanyLogo(uri: Uri, tempFileToDelete: File? = null) {
+        if (!requireAdminPermission("update company branding")) {
+            runCatching { tempFileToDelete?.delete() }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val currentSettings = uiState.value.settings
+                val imported = repository.importCompanyLogoFromUri(
+                    uri = uri,
+                    previousPath = currentSettings.contractorLogoPath
+                )
+                if (imported != null) {
+                    repository.updateSettings(
+                        currentSettings.copy(
+                            contractorLogoPath = imported.localPath,
+                            contractorLogoDataUrl = imported.dataUrl
+                        )
+                    )
+                    _snackbarEvents.tryEmit("Company logo saved & synced to proposals and PDFs.")
+                } else {
+                    _snackbarEvents.tryEmit("Could not process the selected logo image.")
+                }
+            } finally {
+                runCatching { tempFileToDelete?.delete() }
+            }
+        }
+    }
+
+    fun removeCompanyLogo() {
+        if (!requireAdminPermission("remove company logo")) return
+        viewModelScope.launch {
+            val currentSettings = uiState.value.settings
+            if (currentSettings.contractorLogoPath.isNotBlank() || currentSettings.contractorLogoDataUrl.isNotBlank()) {
+                if (currentSettings.contractorLogoPath.isNotBlank()) {
+                    repository.deleteCompanyLogoFile(currentSettings.contractorLogoPath)
+                }
+                repository.updateSettings(
+                    currentSettings.copy(
+                        contractorLogoPath = "",
+                        contractorLogoDataUrl = ""
+                    )
+                )
+                _snackbarEvents.tryEmit("Removed company logo.")
+            }
+        }
+    }
+
+    fun toggleLineItemProposalVisibility(item: EstimateLineItemEntity) {
+        viewModelScope.launch {
+            repository.setLineItemHiddenInProposal(
+                itemId = item.id,
+                hidden = !item.hiddenInClientProposal
+            )
+        }
+    }
+
+    fun setAllLineItemsProposalVisibility(hidden: Boolean) {
+        val current = uiState.value.activeEstimate ?: return
+        viewModelScope.launch {
+            repository.setAllLineItemsHiddenInProposal(
+                estimateId = current.id,
+                hidden = hidden
+            )
+            _snackbarEvents.tryEmit(
+                if (hidden) {
+                    "Hidden all detailed items from client proposal (rolled into grouped categories)."
+                } else {
+                    "Showing all detailed items on client proposal."
+                }
+            )
+        }
+    }
+
+    fun buildActiveProposalCsv(): String? {
+        val state = uiState.value
+        val est = state.activeEstimate ?: return null
+        return ProposalExporter.buildCsv(
+            estimate = est,
+            calculation = state.calculation,
+            settings = state.settings,
+            groupedView = state.proposalGroupedView,
+            changeOrdersSummary = state.changeOrdersSummary
+        )
+    }
+
+    // --- Mid-Job Change Orders ---
+
+    fun createChangeOrder(
+        estimateId: Long,
+        title: String,
+        reasonNote: String,
+        items: List<ChangeOrderItem>,
+        initialStatus: ChangeOrderStatus = ChangeOrderStatus.PENDING_APPROVAL,
+        photoIds: List<String> = emptyList()
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) {
+            _snackbarEvents.tryEmit("Enter a title for this Change Order.")
+            return
+        }
+        val isAdmin = uiState.value.cloudSyncState.isAdmin
+        val effectiveStatus = if (isAdmin) initialStatus else ChangeOrderStatus.PENDING_APPROVAL
+        val cleanItems = items.filter { it.itemName.isNotBlank() }
+        val cleanReason = reasonNote.trim()
+        val cleanPhotoIds = photoIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12)
+
+        if (effectiveStatus == ChangeOrderStatus.APPROVED && cleanItems.isEmpty()) {
+            _snackbarEvents.tryEmit("Add at least one item before approving a Change Order.")
+            return
+        }
+        if (isAdmin && cleanItems.isEmpty() && cleanReason.isBlank()) {
+            _snackbarEvents.tryEmit("Add at least one Price Book/custom item or field reason.")
+            return
+        }
+        if (!isAdmin && cleanReason.isBlank() && cleanItems.isEmpty() && cleanPhotoIds.isEmpty()) {
+            _snackbarEvents.tryEmit("Add a description/reason, photo, or item to submit your Change Order Request.")
+            return
+        }
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val existing = repository.getChangeOrdersForEstimate(estimateId)
+            val coNumber = ChangeOrderCalculator.nextCoNumber(existing)
+            val now = System.currentTimeMillis()
+            val saved = repository.addChangeOrder(
+                ChangeOrderEntity(
+                    estimateId = estimateId,
+                    coNumber = coNumber,
+                    title = cleanTitle,
+                    reasonNote = cleanReason,
+                    status = effectiveStatus.wireValue,
+                    itemsJson = ChangeOrderItem.encodeListToJson(cleanItems),
+                    photoIdsJson = ChangeOrderEntity.encodePhotoIdsJson(cleanPhotoIds),
+                    createdBy = actorName,
+                    createdByUid = actorUid,
+                    createdAt = now,
+                    approvedAt = if (effectiveStatus == ChangeOrderStatus.APPROVED) now else null,
+                    updatedAt = now
+                )
+            )
+            repository.touchEstimateAttribution(estimateId, actorName, actorUid)
+            cloudSyncCoordinator?.pushChangeOrderNow(saved)
+            val msg = when {
+                effectiveStatus == ChangeOrderStatus.APPROVED ->
+                    "$coNumber approved — added ${cleanItems.size} item(s) to Shopping List, Revised Total & P&L."
+                !isAdmin ->
+                    "Submitted $coNumber Change Order Request for Admin review."
+                else ->
+                    "Created $coNumber as Pending Approval (original bid unchanged until approved)."
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun updateChangeOrder(
+        changeOrder: ChangeOrderEntity,
+        title: String,
+        reasonNote: String,
+        items: List<ChangeOrderItem>,
+        status: ChangeOrderStatus,
+        photoIds: List<String> = changeOrder.photoIds()
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) {
+            _snackbarEvents.tryEmit("Change Order title cannot be blank.")
+            return
+        }
+        val isAdmin = uiState.value.cloudSyncState.isAdmin
+        val actorUid = resolveCurrentActorUid()
+        if (!isAdmin) {
+            if (!changeOrder.isPendingApproval || changeOrder.createdByUid != actorUid) {
+                _snackbarEvents.tryEmit("Admin permission required to edit or approve this Change Order.")
+                return
+            }
+        }
+        val effectiveStatus = if (isAdmin) status else ChangeOrderStatus.PENDING_APPROVAL
+        val cleanItems = items.filter { it.itemName.isNotBlank() }
+        val cleanPhotoIds = photoIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12)
+        if (effectiveStatus == ChangeOrderStatus.APPROVED && cleanItems.isEmpty()) {
+            _snackbarEvents.tryEmit("Add at least one item before approving ${changeOrder.coNumber}.")
+            return
+        }
+        val actorName = resolveCurrentUserDisplayLabel()
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val updated = changeOrder.copy(
+                title = cleanTitle,
+                reasonNote = reasonNote.trim(),
+                status = effectiveStatus.wireValue,
+                itemsJson = ChangeOrderItem.encodeListToJson(cleanItems),
+                photoIdsJson = ChangeOrderEntity.encodePhotoIdsJson(cleanPhotoIds),
+                approvedAt = when {
+                    effectiveStatus == ChangeOrderStatus.APPROVED -> changeOrder.approvedAt ?: now
+                    else -> null
+                },
+                updatedAt = now
+            )
+            repository.updateChangeOrder(updated)
+            repository.touchEstimateAttribution(updated.estimateId, actorName, actorUid)
+            cloudSyncCoordinator?.pushChangeOrderNow(updated)
+            val msg = if (effectiveStatus == ChangeOrderStatus.APPROVED) {
+                "${updated.coNumber} approved & executed — ${cleanItems.size} item(s) rolled into Shopping List, Revised Total & P&L."
+            } else {
+                "Updated ${updated.coNumber} (${effectiveStatus.label})."
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun toggleChangeOrderStatus(
+        changeOrder: ChangeOrderEntity,
+        newStatus: ChangeOrderStatus
+    ) {
+        if (!requireAdminPermission("approve or change Change Order status")) return
+        if (changeOrder.statusEnum() == newStatus) return
+        if (newStatus == ChangeOrderStatus.APPROVED && changeOrder.parsedItems().isEmpty()) {
+            _snackbarEvents.tryEmit("Review ${changeOrder.coNumber} and add priced items before approving.")
+            return
+        }
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val updated = repository.setChangeOrderStatus(changeOrder.id, newStatus) ?: return@launch
+            repository.touchEstimateAttribution(updated.estimateId, actorName, actorUid)
+            cloudSyncCoordinator?.pushChangeOrderNow(updated)
+            val itemCount = updated.parsedItems().size
+            val msg = if (newStatus == ChangeOrderStatus.APPROVED) {
+                "${updated.coNumber} Approved — $itemCount item(s) rolled into Material Shopping List, Revised Contract Total & P&L."
+            } else {
+                "${updated.coNumber} moved to Pending Approval — removed from active totals & Shopping List."
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun deleteChangeOrder(changeOrder: ChangeOrderEntity) {
+        if (!requireAdminPermission("delete Change Orders")) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.deleteChangeOrder(changeOrder.id)
+            repository.touchEstimateAttribution(changeOrder.estimateId, actorName, actorUid)
+            cloudSyncCoordinator?.deleteChangeOrderNow(changeOrder)
+            _snackbarEvents.tryEmit("Deleted ${changeOrder.coNumber}.")
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        _snackbarEvents.tryEmit(message)
+    }
+
+    private suspend fun propagatePriceBookUpdatesToActiveEstimate(updatedBookItems: List<PriceBookItemEntity>) {
+        val activeEst = uiState.value.activeEstimate ?: return
+        val lines = repository.getLineItemsSnapshot(activeEst.id)
+        for (line in lines) {
+            val match = PriceBookMatcher.findBestMatch(
+                itemName = line.itemName,
+                category = line.category,
+                skuHint = line.matchedSkuCode,
+                priceBook = updatedBookItems
+            )
+            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || line.matchedSkuCode == match.lowes_item_number)) {
+                repository.updateLineItem(
+                    line.copy(
+                        unitMaterialCost = match.unitCost,
+                        matchedSkuCode = match.lowes_item_number
+                    )
+                )
+            }
+        }
+    }
+
+    private fun computePriceBookSyncSummary(
+        priceBook: List<PriceBookItemEntity>,
+        unpricedEstimateCount: Int,
+        priceLookupAiState: AiTaskState,
+        receiptScanAiState: AiTaskState,
+        pendingReceiptReview: ReceiptScanOutcome?,
+        isOnline: Boolean
+    ): PriceBookSyncSummary {
+        val now = System.currentTimeMillis()
+        val staleCount = priceBook.count { it.isStale(now) }
+        val totalSkus = priceBook.size
+        val lastUpdatedMs = priceBook.maxOfOrNull { it.lastUpdated }
+        val isActivelySyncing = priceLookupAiState is AiTaskState.Loading ||
+            receiptScanAiState is AiTaskState.Loading
+        val needsWorkCount = staleCount + unpricedEstimateCount
+
+        return when {
+            isActivelySyncing -> {
+                val activeMsg = (priceLookupAiState as? AiTaskState.Loading)?.statusMessage
+                    ?: (receiptScanAiState as? AiTaskState.Loading)?.statusMessage
+                    ?: "Updating local Price Book…"
+                PriceBookSyncSummary(
+                    state = PriceBookSyncState.PENDING,
+                    label = "Pending",
+                    detail = activeMsg,
+                    isOnline = isOnline,
+                    isActivelySyncing = true,
+                    totalSkus = totalSkus,
+                    staleCount = staleCount,
+                    unpricedEstimateCount = unpricedEstimateCount,
+                    lastUpdatedMs = lastUpdatedMs
+                )
+            }
+            pendingReceiptReview != null -> {
+                PriceBookSyncSummary(
+                    state = PriceBookSyncState.PENDING,
+                    label = "Pending",
+                    detail = "${pendingReceiptReview.items.size} scanned receipt item(s) awaiting confirmation • $totalSkus items offline",
+                    isOnline = isOnline,
+                    isActivelySyncing = false,
+                    totalSkus = totalSkus,
+                    staleCount = staleCount,
+                    unpricedEstimateCount = unpricedEstimateCount,
+                    lastUpdatedMs = lastUpdatedMs
+                )
+            }
+            !isOnline && needsWorkCount > 0 -> {
+                PriceBookSyncSummary(
+                    state = PriceBookSyncState.PENDING,
+                    label = "Pending (Offline)",
+                    detail = "Offline — $needsWorkCount item(s) waiting for connection to refresh • $totalSkus items cached locally",
+                    isOnline = false,
+                    isActivelySyncing = false,
+                    totalSkus = totalSkus,
+                    staleCount = staleCount,
+                    unpricedEstimateCount = unpricedEstimateCount,
+                    lastUpdatedMs = lastUpdatedMs
+                )
+            }
+            priceLookupAiState is AiTaskState.Error -> {
+                PriceBookSyncSummary(
+                    state = PriceBookSyncState.NEEDS_REFRESH,
+                    label = "Refresh Needed",
+                    detail = "Last price refresh failed — tap Refresh to retry • $totalSkus items available offline",
+                    isOnline = isOnline,
+                    isActivelySyncing = false,
+                    totalSkus = totalSkus,
+                    staleCount = staleCount,
+                    unpricedEstimateCount = unpricedEstimateCount,
+                    lastUpdatedMs = lastUpdatedMs
+                )
+            }
+            needsWorkCount > 0 -> {
+                val parts = buildList {
+                    if (unpricedEstimateCount > 0) add("$unpricedEstimateCount unpriced in quote")
+                    if (staleCount > 0) add("$staleCount stale (>30d)")
+                }.joinToString(" • ")
+                PriceBookSyncSummary(
+                    state = PriceBookSyncState.NEEDS_REFRESH,
+                    label = "Refresh Needed",
+                    detail = "$parts • $totalSkus items cached offline",
+                    isOnline = isOnline,
+                    isActivelySyncing = false,
+                    totalSkus = totalSkus,
+                    staleCount = staleCount,
+                    unpricedEstimateCount = unpricedEstimateCount,
+                    lastUpdatedMs = lastUpdatedMs
+                )
+            }
+            else -> {
+                PriceBookSyncSummary(
+                    state = PriceBookSyncState.SYNCED,
+                    label = "Synced",
+                    detail = if (isOnline) {
+                        "All $totalSkus items up to date and available offline"
+                    } else {
+                        "Offline mode — all $totalSkus items synced & ready locally"
+                    },
+                    isOnline = isOnline,
+                    isActivelySyncing = false,
+                    totalSkus = totalSkus,
+                    staleCount = 0,
+                    unpricedEstimateCount = 0,
+                    lastUpdatedMs = lastUpdatedMs
+                )
+            }
+        }
+    }
+
+    private data class CoreDataBundle(
+        val activeEstimate: EstimateEntity?,
+        val summaries: List<EstimateListSummary>,
+        val pendingChangeOrderRequests: List<PendingChangeOrderRequestSummary>,
+        val lineItems: List<EstimateLineItemEntity>,
+        val priceBook: List<PriceBookItemEntity>,
+        val settings: GlobalSettings
+    )
+
+    private data class UiMetaBundle(
+        val tab: AppTab,
+        val scopeAiState: AiTaskState,
+        val priceLookupAiState: AiTaskState,
+        val receiptScanAiState: AiTaskState,
+        val proposalGrouped: Boolean
+    )
+
+    private data class BarcodeScannerBundle(
+        val isOpen: Boolean,
+        val pendingDraft: BarcodeScanDraft?,
+        val lookupAiState: AiTaskState,
+        val lookupSources: List<GroundingSource>,
+        val pendingCsvImport: PendingCsvImportState?
+    )
+
+    private data class FieldCaptureBundle(
+        val quickNotes: List<OfflineQuickNoteEntity>,
+        val voiceMemos: List<VoiceMemoEntity>,
+        val voiceMemoAiState: AiTaskState,
+        val transcribingMemoId: Long?,
+        val barcode: BarcodeScannerBundle
+    )
+
+    private data class SyncMetaBundle(
+        val lastBatchRefresh: BatchRefreshOutcome?,
+        val pendingReceipt: ReceiptScanOutcome?,
+        val receiptSyncStatus: ReceiptSyncStatus,
+        val proposalScopeAiState: AiTaskState,
+        val isOnline: Boolean,
+        val fieldCapture: FieldCaptureBundle
+    )
+
+    private data class PnlPrefsBundle(
+        val targetMarginPct: Double,
+        val sortMode: ActiveMarginSort,
+        val costBasis: PnlCostBasis,
+        val healthBandFilter: MarginHealthBand?
+    )
+
+    private data class PnlBundle(
+        val statusFilter: PnlStatusFilter,
+        val timeframeFilter: PnlTimeframeFilter,
+        val costBasis: PnlCostBasis,
+        val healthBandFilter: MarginHealthBand?,
+        val summary: PnlDashboardSummary,
+        val activeMarginHealth: ActiveMarginHealthSummary
+    )
+
+    private data class DirectoryAndTemplatesBundle(
+        val clientsSummary: ClientsOverviewSummary,
+        val templates: List<EstimateTemplateSummary>,
+        val projectPhotos: List<ProjectPhotoEntity>,
+        val activeJobReceipts: List<JobReceiptEntity>,
+        val activeJobChangeOrders: List<ChangeOrderEntity>,
+        val rawWeather: RawWeatherState,
+        val cloudSync: CloudSyncUiState
+    )
+
+    class Factory(
+        private val repository: JobSiteRepository,
+        private val aiService: GeminiAiService,
+        private val weatherService: WeatherService? = null,
+        private val cloudSyncRepository: FirestoreCloudSyncRepository? = null,
+        private val settingsStore: SettingsStore? = null,
+        private val currentUserId: String? = null,
+        private val companyId: String? = null,
+        private val userRole: String = CompanyRoles.MEMBER,
+        private val userDisplayName: String = "",
+        private val userEmail: String = ""
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return JobSiteViewModel(
+                repository = repository,
+                aiService = aiService,
+                weatherService = weatherService,
+                cloudSyncRepository = cloudSyncRepository,
+                settingsStore = settingsStore,
+                currentUserId = currentUserId,
+                companyId = companyId,
+                userRole = userRole,
+                userDisplayName = userDisplayName,
+                userEmail = userEmail
+            ) as T
+        }
+    }
+}

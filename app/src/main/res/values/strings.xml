@@ -1,0 +1,390 @@
+<resources>
+    <string name="app_name">JobSite Quote</string>
+
+    <!-- Navigation -->
+    <string name="nav_hub">Hub</string>
+    <string name="nav_new_estimate">Estimate</string>
+    <string name="nav_clients">Clients</string>
+    <string name="nav_price_book">Price Book</string>
+    <string name="nav_proposal">Proposal</string>
+    <string name="nav_profit_loss">P&amp;L</string>
+
+    <!-- Common Actions -->
+    <string name="action_add">Add</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_close">Close</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_apply">Apply</string>
+    <string name="action_duplicate">Duplicate</string>
+
+    <!-- Tab 1: New Estimate -->
+    <string name="estimate_switcher_title">Saved Estimates</string>
+    <string name="estimate_new_job">New Estimate</string>
+    <string name="estimate_project_details">Project Details</string>
+    <string name="estimate_client_name">Client Name</string>
+    <string name="estimate_job_address">Job Address</string>
+    <string name="estimate_project_title">Project Title</string>
+    <string name="estimate_scope_notes">Field Scope Notes</string>
+    <string name="estimate_scope_notes_placeholder">e.g. Replace 12x16 backyard pressure-treated deck, new ledger board, 6x6 posts, composite railing, demo old stairs...</string>
+    <string name="estimate_photos_title">Jobsite Photos</string>
+    <string name="estimate_add_photos">Add Photos (1–8)</string>
+    <string name="estimate_generate_scope">Generate Scope from Photos &amp; Notes</string>
+    <string name="estimate_line_items_title">Scope Line Items</string>
+    <string name="estimate_add_row">Add Row</string>
+    <string name="estimate_empty_items">Add jobsite photos and notes above to extract a scope with AI, or tap Add Row to build manually.</string>
+    <string name="estimate_rates_markups_tax_title">Rates, Markups &amp; Tax</string>
+
+    <!-- Tab 2: Price Book -->
+    <string name="pricebook_title">Company Price Book</string>
+    <string name="pricebook_search_hint">Search Lowe\'s Item #, name, or category…</string>
+    <string name="pricebook_batch_refresh">Batch Refresh Missing/Stale Prices</string>
+    <string name="pricebook_scan_receipt">Scan Receipt / Pro Quote</string>
+    <string name="pricebook_export_json">Export JSON</string>
+    <string name="pricebook_import_json">Import JSON</string>
+    <string name="pricebook_add_item">Add Item</string>
+
+    <!-- Tab 3: Client Proposal -->
+    <string name="proposal_title">Client Proposal</string>
+    <string name="proposal_rates_settings">Contractor Info &amp; Proposal Header</string>
+    <string name="proposal_view_summary">Summary Total</string>
+    <string name="proposal_view_itemized">Itemized Scope</string>
+    <string name="proposal_view_grouped">Summary Total</string>
+    <string name="proposal_print_pdf">Print / Save PDF</string>
+    <string name="proposal_share_pdf">Share PDF</string>
+    <string name="proposal_client_preview">Client View</string>
+    <string name="proposal_download_csv">Export CSV</string>
+    <string name="proposal_payment_schedule_title">Payment Schedule &amp; Terms</string>
+    <string name="proposal_exclusions_title">Site Verification &amp; Exclusions</string>
+    <string name="proposal_signature_title">Client Acceptance &amp; Authorization</string>
+    <string name="proposal_internal_controls_header">Internal Quote Controls (Hidden from Client PDF &amp; Share)</string>
+
+    <!-- Tab 4: Profit & Loss Analytics -->
+    <string name="pnl_title">Profit &amp; Loss Analytics</string>
+    <string name="pnl_subtitle">Live totals across all saved estimates (excl. pass-through tax)</string>
+    <string name="pnl_kpi_revenue">Total Revenue</string>
+    <string name="pnl_kpi_costs">Total Costs</string>
+    <string name="pnl_kpi_net_profit">Net Profit</string>
+    <string name="pnl_chart_title">Monthly Revenue vs. Costs</string>
+    <string name="pnl_chart_title_by_job">Job Revenue vs. Costs</string>
+    <string name="pnl_breakdown_title">Job Breakdown</string>
+    <string name="pnl_cost_basis_quoted">Quoted</string>
+    <string name="pnl_cost_basis_actuals">Actuals</string>
+    <string name="pnl_chart_mode_monthly">Monthly</string>
+    <string name="pnl_chart_mode_by_job">By Job</string>
+    <string name="pnl_overhead_breakeven_title">Overhead Break-Even Progress</string>
+    <string name="pnl_open_quote_cta">Open Quote</string>
+
+    <!-- Tab 5: Client Management -->
+    <string name="clients_title">Clients</string>
+    <string name="clients_subtitle">Contacts, job history &amp; customer lifetime value</string>
+    <string name="clients_add_button">Add Client</string>
+    <string name="clients_search_hint">Search name, company, phone, or email…</string>
+    <string name="clients_new_estimate">New Estimate for Client</string>
+    <string name="clients_job_history">Job History</string>
+
+    <!-- Home Quick Action FAB -->
+    <string name="fab_quick_actions">Quick actions</string>
+    <string name="fab_close_actions">Close quick actions</string>
+    <string name="fab_new_estimate">New Estimate</string>
+    <string name="fab_scan_receipt_camera">Scan Receipt</string>
+    <string name="receipt_review_add_to_estimate">Add to Estimate</string>
+    <string name="receipt_review_update_price_book">Price Book Only</string>
+
+    <!-- Project Voice Memos -->
+    <string name="voice_memos_title">Onsite Voice Memos</string>
+    <string name="voice_memos_subtitle">Record short jobsite audio notes offline and transcribe later</string>
+    <string name="voice_memos_record">Record Voice Memo</string>
+    <string name="voice_memos_stop_save">Save Memo</string>
+    <string name="voice_memos_transcribe">Transcribe</string>
+    <string name="voice_memos_transcribe_all">Transcribe All Pending</string>
+    <string name="voice_memos_add_to_scope">Add to Scope Notes</string>
+    <string name="voice_memos_empty">Tap Record to capture hands-free walkthrough audio notes for this project. Memos stay saved offline so you can replay or transcribe them anytime.</string>
+
+    <!-- Proposal Line-Item Visibility -->
+    <string name="proposal_visibility_title">Client Line-Item Visibility</string>
+    <string name="proposal_visibility_subtitle">Hide specific internal details so clients only see grouped category totals</string>
+    <string name="proposal_visibility_shown">Shown</string>
+    <string name="proposal_visibility_hidden">Hidden</string>
+    <string name="proposal_visibility_show_all">Show All</string>
+    <string name="proposal_visibility_hide_all">Hide All</string>
+
+    <!-- Barcode & QR Material Scanner -->
+    <string name="fab_scan_barcode_qr">Scan Label / QR</string>
+    <string name="scanner_title">Scan Material Label</string>
+    <string name="scanner_instruction">Align product barcode or QR code inside the frame</string>
+    <string name="scanner_manual_entry">Type Code Manually</string>
+    <string name="scanner_torch_toggle">Toggle flashlight</string>
+    <string name="scanner_permission_title">Camera Access Needed</string>
+    <string name="scanner_permission_body">Allow camera access to scan product barcodes and QR labels directly into your Price Book or estimate.</string>
+    <string name="scanner_permission_grant">Allow Camera</string>
+    <string name="pricebook_scan_barcode">Scan Barcode / QR Label</string>
+    <string name="estimate_scan_label">Scan Label</string>
+    <string name="barcode_lookup_online">Look Up Product &amp; Price</string>
+    <string name="barcode_add_to_estimate">Add to Estimate</string>
+    <string name="barcode_save_pricebook_only">Save to Price Book</string>
+    <string name="barcode_scan_another">Scan Another</string>
+
+    <!-- Price Book CSV Import -->
+    <string name="pricebook_csv_import">CSV Import</string>
+    <string name="pricebook_csv_export">Export CSV</string>
+    <string name="pricebook_csv_template">CSV Template</string>
+    <string name="pricebook_csv_modal_title">Import Price Book CSV</string>
+    <string name="pricebook_csv_review_title">Review CSV Import</string>
+    <string name="pricebook_csv_upload_tab">Upload File</string>
+    <string name="pricebook_csv_paste_tab">Paste CSV Text</string>
+    <string name="pricebook_csv_pick_file">Choose CSV / TSV File</string>
+    <string name="pricebook_csv_paste_clipboard">Paste Clipboard</string>
+    <string name="pricebook_csv_parse_preview">Parse &amp; Preview</string>
+    <string name="pricebook_csv_column_mapping">Column Mapping to Price Book</string>
+
+    <!-- Estimate Templates -->
+    <string name="templates_title">Estimate Templates</string>
+    <string name="templates_subtitle">Apply common project scopes or save this estimate for reuse</string>
+    <string name="templates_browse_all">Browse All</string>
+    <string name="templates_save_current">Save as Template</string>
+    <string name="templates_apply_to_estimate">Apply Template</string>
+    <string name="templates_new_from_template">New Estimate</string>
+    <string name="templates_save_dialog_title">Save Project as Template</string>
+    <string name="templates_edit_dialog_title">Edit Template</string>
+
+    <!-- Project Photo Gallery -->
+    <string name="gallery_title">Project Photo Gallery</string>
+    <string name="gallery_subtitle">Organize Before, During &amp; After progress photos with captions</string>
+    <string name="gallery_take_photo">Take Photo</string>
+    <string name="gallery_pick_photos">From Library</string>
+    <string name="gallery_compare_before_after">Compare</string>
+    <string name="gallery_view_all">Full Gallery</string>
+    <string name="gallery_empty_state">Capture or import photos tagged as Before, During, After, or Issue / Punch to document job progress with captions.</string>
+    <string name="gallery_caption_placeholder">Add a progress note or location caption…</string>
+    <string name="gallery_edit_photo_title">Photo Details &amp; Caption</string>
+    <string name="gallery_compare_title">Before &amp; After Progress</string>
+
+    <!-- Active Projected Margin Health Dashboard -->
+    <string name="margin_dash_title">Projected Profit Margins</string>
+    <string name="margin_dash_subtitle">Financial health across %1$d active estimate(s) • Tap any bar to inspect</string>
+    <string name="margin_dash_distribution_title">Active Job Margin Health Breakdown</string>
+    <string name="margin_remediation_info_cd">View ways to hit target profit margin</string>
+    <string name="margin_remediation_eyebrow">HOW TO HIT %1$d%% TARGET MARGIN</string>
+    <string name="margin_remediation_option_price_title">1. Increase Quote Price</string>
+    <string name="margin_remediation_option_labor_title">2. Trim Labor Cost</string>
+    <string name="margin_remediation_option_material_title">3. Trim Material Cost</string>
+    <string name="margin_remediation_tip">Tip: Review line-item markups, waste factors, crew hours, or unbilled scope items before finalizing this quote.</string>
+    <string name="margin_remediation_edit_quote_cta">Edit Quote</string>
+
+    <!-- Exterior Weather Delay Warning -->
+    <string name="weather_card_title">Exterior Weather Check</string>
+    <string name="weather_card_subtitle">7-day rain, freeze &amp; extreme heat alerts by project address</string>
+    <string name="weather_check_now">Check Forecast</string>
+    <string name="weather_refresh">Refresh</string>
+    <string name="weather_missing_address">Add a Job Address above (city, state, or ZIP) to check for rain or extreme temperature delays.</string>
+    <string name="weather_offline_notice">You are offline. Connect to fetch the live 7-day site weather forecast.</string>
+
+    <!-- Streamlined Estimate Workspace UX -->
+    <string name="ux_quickstart_title">Start Building Your Estimate</string>
+    <string name="ux_quickstart_subtitle">Pick a quick starting method below — you can mix and match anytime</string>
+
+    <!-- Google Sign-In & Cloud Sync -->
+    <string name="auth_headline">Field Estimating, Backed Up to the Cloud</string>
+    <string name="auth_subtitle">Sign in with your Google account to securely sync estimates, clients, Price Book, and templates across your devices.</string>
+    <string name="auth_google_button">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_checking_session">Checking your Google account…</string>
+    <string name="account_sheet_title">Company, Team &amp; Sync</string>
+    <string name="account_sync_now">Sync Now</string>
+    <string name="account_sign_out">Sign Out</string>
+    <string name="account_open_cd">Open account and cloud sync status</string>
+
+    <!-- Company Workspace Onboarding & Team Management -->
+    <string name="company_onboarding_title">Set Up Your Workspace</string>
+    <string name="company_onboarding_subtitle">Create a company workspace for your crew or join an existing team with a 6-character invite code.</string>
+    <string name="company_create_title">Create a Company</string>
+    <string name="company_create_subtitle">Start a shared workspace as company admin and get a 6-character invite code.</string>
+    <string name="company_name_label">Company Name</string>
+    <string name="company_create_button">Create Company Workspace</string>
+    <string name="company_join_title">Join a Company</string>
+    <string name="company_join_subtitle">Enter your company\'s 6-character invite code to link your account as a team member.</string>
+    <string name="company_invite_code_label">6-Character Invite Code</string>
+    <string name="company_join_button">Join Company Workspace</string>
+    <string name="company_team_title">Company &amp; Team</string>
+    <string name="company_invite_code_heading">Company Invite Code</string>
+    <string name="company_regenerate_code">Regenerate Invite Code</string>
+    <string name="role_admin">Admin</string>
+    <string name="role_crew_member">Crew Member</string>
+    <string name="company_promote_admin">Promote to Admin</string>
+    <string name="company_demote_member">Demote to Crew Member</string>
+    <string name="pnl_admin_overhead_title">Company Overhead &amp; Private Financials</string>
+
+    <!-- Job Receipts & Actual Expense Tracking -->
+    <string name="receipt_review_log_job_expense">Log as Job Expense</string>
+    <string name="job_receipts_title">Job Receipts &amp; Actual Spend</string>
+    <string name="job_receipts_internal_badge">Internal Only</string>
+    <string name="job_receipts_scan">Scan Receipt</string>
+    <string name="job_receipts_add_manual">Add Manual</string>
+    <string name="receipt_sync_done">Done</string>
+    <string name="receipt_sync_retry">Retry Cloud Upload</string>
+    <string name="receipt_sync_uploaded_title">Uploaded to Company Workspace</string>
+    <string name="receipt_sync_cost_basis_applied">Applied to Project Cost Basis</string>
+    <string name="receipt_sync_offline_title">Saved Offline &amp; Queued for Sync</string>
+
+    <!-- Field Scope Alignment & Read-Only Scope Summary -->
+    <string name="scope_status_label">Scope Status</string>
+    <string name="field_scope_summary_title">Field Scope Summary</string>
+    <string name="field_scope_summary_subtitle">Read-only approved material list, quantities &amp; site notes (no markup clutter)</string>
+    <string name="field_scope_copy_pull_list">Copy Pull List</string>
+    <string name="field_scope_material_list_title">Approved Material &amp; Task List</string>
+    <string name="field_scope_verification_title">Field Verification Checklist</string>
+    <string name="field_scope_site_notes_title">Site Notes &amp; Scope Instructions</string>
+    <string name="field_scope_empty_items">No line items in this scope yet. Add items on the Quote tab or run an AI Photo Takeoff in Field.</string>
+
+    <!-- Convert Quote to Active Job & Scope Locking -->
+    <string name="convert_quote_cta">Mark Quote Won \u2192 Start Job</string>
+    <string name="convert_quote_mark_sent">Mark Proposal Sent</string>
+    <string name="convert_quote_mark_completed">Mark Completed</string>
+    <string name="convert_quote_view_field_scope">Field Scope &amp; List</string>
+    <string name="convert_quote_dialog_title">Start Active Field Job?</string>
+    <string name="convert_quote_dialog_confirm">Lock Scope &amp; Start Job</string>
+    <string name="locked_scope_title">Locked Approved Scope Baseline</string>
+    <string name="material_shopping_list_title">Material Shopping List</string>
+    <string name="active_jobs_section_header">Won / In Progress — Active Field Jobs</string>
+
+    <!-- Mid-Job Change Orders -->
+    <string name="change_orders_title">Change Orders</string>
+    <string name="change_orders_subtitle">Track mid-job extras separately from the original approved scope</string>
+    <string name="change_orders_add_cta">+ Add Change Order</string>
+    <string name="change_orders_empty">No change orders yet. Tap "+ Add Change Order" to propose mid-job extras without altering the locked original bid.</string>
+    <string name="change_orders_original_bid">Original Bid</string>
+    <string name="change_orders_approved_label">Approved Change Orders</string>
+    <string name="change_orders_revised_total">Revised Contract Total</string>
+    <string name="change_orders_status_pending">Pending Approval</string>
+    <string name="change_orders_status_approved">Approved</string>
+    <string name="change_orders_pick_price_book">From Price Book</string>
+    <string name="change_orders_add_custom_item">Custom Item</string>
+    <string name="change_orders_pending_requests_header">Pending Change Order Requests</string>
+    <string name="change_orders_pending_requests_subtitle">Tap any request to open the job, review pricing &amp; Approve &amp; Execute</string>
+    <string name="change_orders_approve_and_execute">Approve &amp; Execute</string>
+    <string name="change_orders_review_cta">Review</string>
+
+    <!-- Job-Site Photo Attachments & Shared Crew Gallery -->
+    <string name="job_photos_add_cta">+ Add Photo</string>
+    <string name="job_photos_card_title">Job-Site Photos &amp; Field Notes</string>
+    <string name="job_photos_crew_gallery_title">Shared Crew Photo Gallery</string>
+    <string name="job_photos_crew_gallery_subtitle">Visual context synced across estimators &amp; field crew • Tap any photo to zoom</string>
+    <string name="job_photos_dialog_title">Add Job-Site Photo</string>
+    <string name="job_photos_take_camera">Take Photo</string>
+    <string name="job_photos_pick_gallery">Pick from Gallery</string>
+    <string name="job_photos_caption_label">Caption / Field Note</string>
+    <string name="job_photos_caption_placeholder">e.g., Existing ledger rot behind deck or Panel location in basement</string>
+    <string name="job_photos_compression_hint">Auto-compressed to max 1200px width (JPEG 75%) for fast field upload</string>
+    <string name="job_photos_save_upload">Save &amp; Upload</string>
+    <string name="job_photos_empty">No job-site photos yet. Tap "+ Add Photo" to snap existing conditions or attach photos to line items.</string>
+    <string name="job_photos_zoom_hint">Pinch or double-tap to zoom</string>
+
+    <!-- Job Milestones & Inspection Checklist -->
+    <string name="job_checklist_card_title">Job Milestones &amp; Inspection Checklist</string>
+    <string name="job_checklist_section_label">Job Checklist</string>
+    <string name="job_checklist_subtitle">Track permits, inspections &amp; closeout steps with team sign-off history</string>
+    <string name="job_checklist_add_custom">+ Add Step</string>
+    <string name="job_checklist_add_dialog_title">Add Custom Milestone</string>
+    <string name="job_checklist_title_label">Milestone / Inspection Step</string>
+    <string name="job_checklist_title_placeholder">e.g., Framing Inspection Passed or Dumpster Delivered</string>
+    <string name="job_checklist_note_label">Optional Permit / Inspector Note</string>
+    <string name="job_checklist_note_placeholder">e.g., Permit #2026-418 or Inspector: City Bldg Dept</string>
+    <string name="job_checklist_mark_na">N/A</string>
+
+    <!-- Hub Dashboard -->
+    <string name="hub_weather_title">Local Jobsite Weather</string>
+    <string name="hub_weather_location_prompt">Enable location for live temperature, rain chance &amp; wind at your current site, or enter a city/ZIP.</string>
+    <string name="hub_weather_denied_prompt">Location permission is off. Enable location or enter a city/ZIP to check local weather.</string>
+    <string name="hub_weather_enable_location">Enable Location</string>
+    <string name="hub_weather_enter_city_zip">City / ZIP</string>
+    <string name="hub_weather_set_location_cd">Change weather location</string>
+    <string name="hub_weather_offline_title">Weather Unavailable Offline</string>
+    <string name="hub_weather_offline_body">Connect to check current temperature, precip chance, and wind.</string>
+    <string name="hub_weather_manual_dialog_title">Set Weather Location</string>
+    <string name="hub_weather_manual_dialog_body">Enter a city, state, or ZIP code to load current temperature, high/low, precip chance, and wind.</string>
+    <string name="hub_accepted_jobs_title">Accepted &amp; Active Jobs</string>
+    <string name="hub_accepted_jobs_subtitle">Won / In Progress jobs ordered by scheduled date • Tap to open</string>
+    <string name="hub_accepted_jobs_empty">No active jobs yet. Mark an approved quote Won in Estimate or Proposal to start tracking it here.</string>
+    <string name="hub_go_to_estimate">Open Estimate Workspace</string>
+    <string name="hub_set_date">Set Date</string>
+    <string name="hub_set_scheduled_date_cd">Set or update scheduled job date</string>
+    <string name="hub_schedule_picker_title">Schedule Target Job Date</string>
+    <string name="hub_schedule_clear">Clear Date</string>
+    <string name="hub_quick_note_title">Quick Field Note &amp; Estimate Prompt</string>
+    <string name="hub_quick_note_subtitle">Dictate or jot shorthand, save to a job, or send straight to Scope</string>
+    <string name="hub_target_job_label">Target Job</string>
+    <string name="hub_new_walkthrough_option">+ New Walkthrough Note</string>
+    <string name="hub_quick_note_input_label">Shorthand field note</string>
+    <string name="hub_quick_note_placeholder">e.g., 14x18 composite deck, 6x6 posts, LED stair lights, demo old steps…</string>
+    <string name="hub_quick_note_dictate_cd">Dictate quick field note</string>
+    <string name="hub_save_note_to_job">Save Note</string>
+    <string name="hub_send_to_estimate_scope">Send to Scope</string>
+    <string name="hub_quick_photo_title">Quick Job Photo</string>
+    <string name="hub_quick_photo_subtitle">Capture or import Before, During &amp; After photos directly to a job gallery</string>
+    <string name="hub_photo_job_label">Attach Photo to Job</string>
+
+    <!-- Business Info & Settings -->
+    <string name="business_settings_title">Business Info &amp; Settings</string>
+    <string name="business_settings_open_cd">Open Business Info and Settings</string>
+    <string name="business_settings_back_cd">Return to previous screen</string>
+    <string name="business_settings_logo_title">Company Logo</string>
+    <string name="business_settings_logo_subtitle">Displayed on Proposals &amp; exported PDFs • Auto-compressed to 600px max</string>
+    <string name="business_settings_logo_gallery">Gallery</string>
+    <string name="business_settings_logo_camera">Camera</string>
+    <string name="business_settings_logo_remove_cd">Remove company logo</string>
+    <string name="business_settings_profile_title">Business Profile</string>
+    <string name="business_settings_profile_subtitle">Synced to your company workspace &amp; auto-filled on Proposals and PDFs</string>
+    <string name="business_settings_name_label">Business Name</string>
+    <string name="business_settings_name_placeholder">PPM Construction LLC</string>
+    <string name="business_settings_phone_label">Phone Number</string>
+    <string name="business_settings_phone_placeholder">+1 (240) 284-2465</string>
+    <string name="business_settings_email_label">Business Email</string>
+    <string name="business_settings_email_placeholder">office@ppmconstruction.com</string>
+    <string name="business_settings_address_label">Business Address</string>
+    <string name="business_settings_address_placeholder">1240 Builders Way, Suite B</string>
+    <string name="business_settings_city_label">City</string>
+    <string name="business_settings_state_label">State</string>
+    <string name="business_settings_zip_label">Zip Code</string>
+    <string name="business_settings_zip_helper">Zip Code is used to localize estimate pricing and Hub weather</string>
+    <string name="business_settings_licenses_label">Business License Numbers</string>
+    <string name="business_settings_licenses_placeholder">MHIC 137356, MD 118502, PA PA161294, WV WV060862</string>
+    <string name="business_settings_licenses_helper">Supports multi-state licenses on one line, separated by commas</string>
+    <string name="business_settings_website_label">Business Website (Optional)</string>
+    <string name="business_settings_website_placeholder">https://ppmconstruction.com</string>
+    <string name="business_settings_save_button">Save Business Info</string>
+    <string name="business_settings_crew_card_title">Company Contact &amp; Credentials</string>
+    <string name="business_settings_crew_readonly_badge">Read-Only</string>
+
+    <!-- Admin Overhead Info Popup & Overhead vs. Profit Tracking Graph -->
+    <string name="pnl_overhead_info_cd">Learn how Monthly Overhead, Net After Overhead, and Break-Even work</string>
+    <string name="pnl_overhead_info_eyebrow">CONTRACTOR FINANCIALS GUIDE</string>
+    <string name="pnl_overhead_info_title">Understanding Overhead &amp; Break-Even</string>
+    <string name="pnl_overhead_info_what_title">What Is Monthly Overhead?</string>
+    <string name="pnl_overhead_info_what_body">Monthly Overhead is your fixed, recurring cost to keep the business running — bills you owe every month even if you don\'t swing a hammer. These costs aren\'t billed to a single job.</string>
+    <string name="pnl_overhead_info_net_title">How \"Net After Overhead\" Works</string>
+    <string name="pnl_overhead_info_net_formula">Total Quoted Gross Profit − Monthly Overhead = True Business Net Profit</string>
+    <string name="pnl_overhead_info_net_body">Gross job profit is what\'s left after job materials and crew labor. Subtracting Monthly Overhead reveals what your business actually keeps after fixed bills are paid.</string>
+    <string name="pnl_overhead_info_breakeven_title">How the Break-Even Tracker Works</string>
+    <string name="pnl_overhead_info_breakeven_body">Your jobs must generate enough gross profit to cover 100% of your Monthly Overhead before you keep true net profit. Once coverage crosses 100%, every additional gross profit dollar is real profit.</string>
+    <string name="pnl_overhead_info_examples_title">Typical Construction Overhead Examples</string>
+    <string name="pnl_overhead_chart_title">Overhead vs. Profit Tracker</string>
+    <string name="pnl_overhead_chart_mode_breakeven">Break-Even</string>
+    <string name="pnl_overhead_chart_mode_trend">Monthly Trend</string>
+    <string name="pnl_overhead_snapshot_saved_badge">Cloud Snapshot</string>
+
+    <!-- Company Price Book Info Guide -->
+    <string name="pricebook_info_cd">Learn how the Company Price Book works</string>
+    <string name="pricebook_info_eyebrow">PRICE BOOK FIELD GUIDE</string>
+    <string name="pricebook_info_title">How Company Price Book Works</string>
+    <string name="pricebook_info_offline_title">Shared Offline Catalog &amp; Live Sync</string>
+    <string name="pricebook_info_offline_body">Every saved material is stored in your shared company cloud catalog and cached right on your phone. Building quotes from saved Price Book items works completely offline with zero signal and uses zero AI tokens.</string>
+    <string name="pricebook_info_refresh_title">Stale Prices &amp; Batch Refresh (15/Day)</string>
+    <string name="pricebook_info_refresh_body">Items older than 30 days or missing a unit price are flagged automatically so your bids stay accurate. Tap \"Batch Refresh Missing/Stale Prices\" to update up to 15 items together in one efficient request.</string>
+    <string name="pricebook_info_refresh_tip">Batching updates into one click conserves your company\'s shared 15/day refresh quota instead of burning lookups one item at a time.</string>
+    <string name="pricebook_info_adding_title">Adding &amp; Updating Items</string>
+    <string name="pricebook_info_adding_body">Keep your catalog stocked right from the supply aisle, jobsite, or office using four quick tools:</string>
+    <string name="pricebook_info_backups_title">Backups (CSV Export &amp; JSON)</string>
+    <string name="pricebook_info_backups_body">Export your catalog as a CSV spreadsheet to review or share in Excel/Sheets, or export a full JSON backup to safely save and restore your entire Company Price Book anytime.</string>
+</resources>

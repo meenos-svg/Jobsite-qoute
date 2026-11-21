@@ -1,0 +1,1975 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.BarcodeScanDestination
+import com.example.data.ConfidenceLevel
+import com.example.data.ConstructionCategories
+import com.example.data.EstimateLineItemEntity
+import com.example.data.EstimateStatus
+import com.example.data.EstimateTemplateEntity
+import com.example.data.PriceBookIdNormalizer
+import com.example.data.ProjectPhotoEntity
+import com.example.data.ScopeStatus
+import com.example.domain.CalculatedLineItem
+import com.example.domain.EstimateCalculator
+import com.example.domain.EstimateTemplateSummary
+import com.example.domain.ProjectPhotoGalleryOrganizer
+import com.example.domain.TemplateApplyMode
+import com.example.domain.WeatherDelaySeverity
+import com.example.ui.theme.MonoNumberLarge
+import com.example.ui.theme.MonoNumberMedium
+import com.example.ui.theme.MonoNumberSmall
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EstimateTabScreen(
+    state: JobSiteUiState,
+    viewModel: JobSiteViewModel,
+    onJumpToPriceBook: () -> Unit,
+    onJumpToProposal: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeEstimate = state.activeEstimate
+    val photos = remember(activeEstimate?.photoPathsSerialized) {
+        activeEstimate?.photoPaths().orEmpty()
+    }
+
+    // Local draft header state synced when switching estimates
+    var clientName by remember(activeEstimate?.id) { mutableStateOf(activeEstimate?.clientName.orEmpty()) }
+    var jobAddress by remember(activeEstimate?.id) { mutableStateOf(activeEstimate?.jobAddress.orEmpty()) }
+    var projectTitle by remember(activeEstimate?.id) { mutableStateOf(activeEstimate?.projectTitle.orEmpty()) }
+    var scopeNotes by remember(activeEstimate?.id) { mutableStateOf(activeEstimate?.scopeNotes.orEmpty()) }
+
+    LaunchedEffect(activeEstimate?.id, activeEstimate?.clientId) {
+        activeEstimate?.let {
+            clientName = it.clientName
+            jobAddress = it.jobAddress
+            projectTitle = it.projectTitle
+            scopeNotes = it.scopeNotes
+        }
+    }
+
+    LaunchedEffect(activeEstimate?.projectTitle) {
+        val persistedTitle = activeEstimate?.projectTitle ?: return@LaunchedEffect
+        val localTrimmed = projectTitle.trim()
+        val isLocalGeneric = localTrimmed.isEmpty() ||
+            localTrimmed.equals("New Field Walkthrough", ignoreCase = true) ||
+            localTrimmed.equals("Untitled Estimate", ignoreCase = true)
+        if (persistedTitle != projectTitle && isLocalGeneric && persistedTitle.isNotBlank()) {
+            projectTitle = persistedTitle
+        }
+    }
+
+    LaunchedEffect(activeEstimate?.scopeNotes) {
+        val persistedNotes = activeEstimate?.scopeNotes ?: return@LaunchedEffect
+        if (persistedNotes != scopeNotes && persistedNotes.length > scopeNotes.length) {
+            scopeNotes = persistedNotes
+        }
+    }
+
+    // Automatically check live 7-day forecast when an exterior project has a valid address
+    LaunchedEffect(
+        activeEstimate?.id,
+        activeEstimate?.jobAddress,
+        state.exteriorScope.hasExteriorTasks,
+        state.priceBookSync.isOnline
+    ) {
+        val addr = activeEstimate?.jobAddress?.trim().orEmpty()
+        if (addr.length >= 5 &&
+            state.exteriorScope.hasExteriorTasks &&
+            state.priceBookSync.isOnline &&
+            state.weatherUiState is WeatherUiState.Idle
+        ) {
+            delay(900L)
+            viewModel.checkProjectWeather(forceRefresh = false)
+        }
+    }
+
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    val isAdmin = state.cloudSyncState.isAdmin
+    val defaultSection = if (isAdmin) EstimateWorkspaceSection.QUOTE else EstimateWorkspaceSection.SCOPE
+    var activeSection by remember { mutableStateOf(defaultSection) }
+    var editingLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
+    var pendingDeleteLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
+    var showAddLineDialog by remember { mutableStateOf(false) }
+    var showClientPickerMenu by remember { mutableStateOf(false) }
+    var showTemplatesLibrary by remember { mutableStateOf(false) }
+    var showSaveTemplateDialog by remember { mutableStateOf(false) }
+    var editingTemplate by remember { mutableStateOf<EstimateTemplateEntity?>(null) }
+    var pendingApplyTemplate by remember { mutableStateOf<EstimateTemplateSummary?>(null) }
+    var fabExpanded by remember { mutableStateOf(false) }
+    var addPhotoTarget by remember { mutableStateOf<PhotoAttachmentTarget?>(null) }
+    var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(isAdmin) {
+        if (!isAdmin && activeSection == EstimateWorkspaceSection.QUOTE) {
+            activeSection = EstimateWorkspaceSection.SCOPE
+        }
+    }
+
+    BackHandler(enabled = activeSection != defaultSection) {
+        activeSection = defaultSection
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.openScopeSectionEvents.collect {
+            activeSection = EstimateWorkspaceSection.SCOPE
+            listState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(viewModel, isAdmin) {
+        viewModel.openQuoteSectionEvents.collect {
+            if (isAdmin) {
+                activeSection = EstimateWorkspaceSection.QUOTE
+                listState.scrollToItem(0)
+            }
+        }
+    }
+
+    var pendingReceiptCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingReceiptCameraFile by remember { mutableStateOf<File?>(null) }
+
+    val takeReceiptPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedUri = pendingReceiptCameraUri
+        val capturedFile = pendingReceiptCameraFile
+        pendingReceiptCameraUri = null
+        pendingReceiptCameraFile = null
+        if (success && capturedUri != null) {
+            viewModel.scanReceiptImage(capturedUri, tempFileToDelete = capturedFile)
+        } else {
+            runCatching { capturedFile?.delete() }
+        }
+    }
+
+    fun launchCameraReceiptCapture() {
+        runCatching {
+            val captureDir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+            val tempFile = File(captureDir, "receipt_capture_${UUID.randomUUID()}.jpg")
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                tempFile
+            )
+            pendingReceiptCameraFile = tempFile
+            pendingReceiptCameraUri = contentUri
+            takeReceiptPhotoLauncher.launch(contentUri)
+        }.onFailure {
+            viewModel.notifyMessage("Camera unavailable on this device. Try scanning from Price Book > Photos.")
+        }
+    }
+
+    val cameraReceiptPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraReceiptCapture()
+        } else {
+            viewModel.notifyMessage("Camera permission denied. Enable camera access or scan receipts from Price Book.")
+        }
+    }
+
+    fun requestCameraForReceiptScan() {
+        if (!state.priceBookSync.isOnline) {
+            viewModel.notifyMessage("You're offline. Connect to the internet to scan receipts with AI.")
+            return
+        }
+        val hasCameraPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCameraPermission) {
+            launchCameraReceiptCapture()
+        } else {
+            cameraReceiptPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val legacyOnlyPhotoCount = remember(photos, state.projectPhotos) {
+        photos.count { legacyPath -> state.projectPhotos.none { it.filePath == legacyPath } }
+    }
+    val unifiedPhotoCount = state.projectPhotos.size + legacyOnlyPhotoCount
+    val fieldCaptureCount = unifiedPhotoCount + state.voiceMemos.size + state.quickNotes.size
+    val loadedWeather = state.weatherUiState as? WeatherUiState.Loaded
+    val hasWeatherAlert = loadedWeather != null &&
+        loadedWeather.assessment.overallRisk != WeatherDelaySeverity.CLEAR
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Compact Sticky Active Job Header + 4-Section Workspace Switcher (Quote | Scope | Field | Details)
+        EstimateWorkspaceHeaderBar(
+            projectTitle = projectTitle,
+            clientName = clientName,
+            jobAddress = jobAddress,
+            status = activeEstimate?.estimateStatus() ?: EstimateStatus.DRAFT,
+            scopeStatus = activeEstimate?.scopeStatusEnum() ?: ScopeStatus.DRAFT,
+            lastUpdatedByName = activeEstimate?.lastUpdatedByName.orEmpty(),
+            updatedAtMs = activeEstimate?.updatedAt ?: 0L,
+            activeSection = activeSection,
+            lineItemCount = state.calculation.lines.size,
+            fieldCaptureCount = fieldCaptureCount,
+            hasWeatherAlert = hasWeatherAlert,
+            onSelectSection = { nextSection ->
+                activeSection = nextSection
+                coroutineScope.launch { listState.scrollToItem(0) }
+            },
+            onUpdateStatus = { newStatus ->
+                activeEstimate?.let { viewModel.updateEstimateStatus(it.id, newStatus) }
+            },
+            onUpdateScopeStatus = { newScopeStatus ->
+                activeEstimate?.let { viewModel.updateEstimateScopeStatus(it.id, newScopeStatus) }
+            },
+            onTapEditDetails = {
+                activeSection = EstimateWorkspaceSection.DETAILS
+                coroutineScope.launch { listState.scrollToItem(0) }
+            },
+            isAdmin = isAdmin,
+            photoCount = state.projectPhotos.size,
+            onAddJobPhoto = { addPhotoTarget = PhotoAttachmentTarget() }
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (state.receiptScanAiState !is AiTaskState.Idle) {
+                    item(key = "home_receipt_scan_status") {
+                        HomeReceiptScanStatusBanner(
+                            receiptState = state.receiptScanAiState,
+                            onDismissError = { viewModel.dismissReceiptError() }
+                        )
+                    }
+                }
+
+                when (activeSection) {
+                    EstimateWorkspaceSection.QUOTE -> {
+                        // Prominent Quote-to-Job Lifecycle CTA ("Mark Quote Won -> Start Job")
+                        activeEstimate?.let { est ->
+                            item(key = "quote_convert_to_active_job_banner") {
+                                ConvertQuoteToJobBannerCard(
+                                    estimate = est,
+                                    calculation = state.calculation,
+                                    isAdmin = state.cloudSyncState.isAdmin,
+                                    isSyncedToCompanyJobs = est.id in state.cloudSyncState.syncedActiveJobEstimateIds,
+                                    testTagPrefix = "estimate",
+                                    onConvertQuoteToActiveJob = {
+                                        viewModel.convertQuoteToActiveJob(est.id)
+                                    },
+                                    onMarkProposalSent = {
+                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.PROPOSAL_SENT)
+                                    },
+                                    onMarkCompleted = {
+                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.COMPLETED)
+                                    },
+                                    onOpenFieldScope = {
+                                        activeSection = EstimateWorkspaceSection.SCOPE
+                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                    }
+                                )
+                            }
+                        }
+
+                        // Contextual Weather Alert Strip (only shown when rain/temp risk is detected)
+                        if (loadedWeather != null && loadedWeather.assessment.overallRisk != WeatherDelaySeverity.CLEAR) {
+                            item(key = "quote_weather_alert_strip") {
+                                WeatherRiskCompactStrip(
+                                    weatherState = loadedWeather,
+                                    onViewForecast = {
+                                        activeSection = EstimateWorkspaceSection.DETAILS
+                                        coroutineScope.launch { listState.scrollToItem(1) }
+                                    }
+                                )
+                            }
+                        }
+
+                        if (state.calculation.lines.isEmpty()) {
+                            // Guided 2x2 Quick-Start Grid for empty estimates
+                            item(key = "empty_quick_start") {
+                                EstimateQuickStartGrid(
+                                    templateCount = state.estimateTemplates.size,
+                                    onOpenTemplates = { showTemplatesLibrary = true },
+                                    onOpenAiTakeoff = {
+                                        coroutineScope.launch { listState.animateScrollToItem(3) }
+                                    },
+                                    onOpenBarcodeScanner = {
+                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
+                                    },
+                                    onAddManualItem = { showAddLineDialog = true }
+                                )
+                            }
+                        } else {
+                            // Compact 1-Tap Quick Action Strip above Line Items
+                            item(key = "quote_quick_actions") {
+                                QuoteQuickActionStrip(
+                                    canSaveTemplate = state.lineItems.isNotEmpty(),
+                                    onAddManualItem = { showAddLineDialog = true },
+                                    onOpenTemplates = { showTemplatesLibrary = true },
+                                    onScanLabel = {
+                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
+                                    },
+                                    onSaveAsTemplate = {
+                                        editingTemplate = null
+                                        showSaveTemplateDialog = true
+                                    },
+                                    onOpenFieldCapture = {
+                                        activeSection = EstimateWorkspaceSection.FIELD
+                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                    }
+                                )
+                            }
+                        }
+
+                        // Price Book Sync + Unpriced Alerts
+                        item(key = "quote_rates_and_sync") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PriceBookSyncCompactBanner(
+                                    sync = state.priceBookSync,
+                                    onClick = onJumpToPriceBook
+                                )
+
+                                if (state.calculation.unpricedCount > 0) {
+                                    Surface(
+                                        onClick = onJumpToPriceBook,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WarningAmber,
+                                                contentDescription = "Unpriced items",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "${state.calculation.unpricedCount} item(s) have $0 unit cost. Tap to refresh prices in Price Book.",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                contentDescription = "Open Price Book",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Unified Project Photo Gallery (Before / During / After / Issue + AI Scope Takeoff) above Scope Line Items
+                        item(key = "project_photo_gallery") {
+                            ProjectPhotoGalleryCard(
+                                estimateId = activeEstimate?.id,
+                                photos = state.projectPhotos,
+                                isAdmin = isAdmin,
+                                scopeAiState = state.scopeAiState,
+                                hasFieldNotes = activeEstimate?.scopeNotes?.isNotBlank() == true ||
+                                    state.pendingQuickNotes.isNotEmpty(),
+                                legacyPhotoCount = legacyOnlyPhotoCount,
+                                onGenerateScope = if (isAdmin) {
+                                    { viewModel.generateScopeFromPhotosAndNotes() }
+                                } else null,
+                                onDismissScopeError = { viewModel.dismissScopeError() },
+                                onAddPhotos = { uris, category, caption, tempFile, onSaved ->
+                                    viewModel.addProjectGalleryPhotos(
+                                        uris = uris,
+                                        category = category,
+                                        caption = caption,
+                                        tempFileToDelete = tempFile,
+                                        onSaved = onSaved
+                                    )
+                                },
+                                onUpdatePhoto = { photo, category, caption ->
+                                    viewModel.updateProjectPhoto(
+                                        photo = photo,
+                                        newCategory = category,
+                                        newCaption = caption
+                                    )
+                                },
+                                onDeletePhoto = { photo ->
+                                    viewModel.deleteProjectPhoto(photo)
+                                },
+                                onOpenZoomViewer = { photo -> zoomViewerPhotoId = photo.id },
+                                onNotify = { viewModel.notifyMessage(it) }
+                            )
+                        }
+
+                        if (state.calculation.lines.isNotEmpty()) {
+                            item(key = "line_items_section_title") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${stringResource(R.string.estimate_line_items_title)} (${state.calculation.lines.size})",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = "Tap any item to edit inline",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            items(state.calculation.lines, key = { it.item.id }) { calcLine ->
+                                val itemPhotos = remember(state.projectPhotos, calcLine.item.id) {
+                                    ProjectPhotoGalleryOrganizer.photosForLineItem(
+                                        state.projectPhotos,
+                                        calcLine.item.id
+                                    )
+                                }
+                                EditableLineItemCard(
+                                    calcLine = calcLine,
+                                    hourlyRate = state.calculation.effectiveHourlyRate.toDouble(),
+                                    isAdmin = isAdmin,
+                                    attachedPhotos = itemPhotos,
+                                    onAddPhoto = {
+                                        addPhotoTarget = PhotoAttachmentTarget(
+                                            lineItemId = calcLine.item.id,
+                                            lineItemName = calcLine.item.itemName
+                                        )
+                                    },
+                                    onOpenPhoto = { photo -> zoomViewerPhotoId = photo.id },
+                                    onUpdateNumbers = { qty, waste, unitCost, laborHrs ->
+                                        viewModel.updateLineItemNumbers(
+                                            item = calcLine.item,
+                                            qty = qty,
+                                            wastePct = waste,
+                                            unitCost = unitCost,
+                                            laborHours = laborHrs
+                                        )
+                                    },
+                                    onChangeUnit = { newUnit ->
+                                        viewModel.updateLineItemDetails(calcLine.item.copy(unit = newUnit))
+                                    },
+                                    onEditDetails = { editingLineItem = calcLine.item },
+                                    onDelete = { pendingDeleteLineItem = calcLine.item }
+                                )
+                            }
+                        }
+
+                        // Collapsible Rates, Markups & Tax Accordion (Admin-only, near quote totals/summary)
+                        if (isAdmin) {
+                            item(key = "quote_rates_markups_tax_accordion") {
+                                RatesMarkupsTaxAccordionCard(
+                                    settings = state.settings,
+                                    calculation = state.calculation,
+                                    onUpdateSettings = { updatedSettings ->
+                                        viewModel.updateSettings(updatedSettings)
+                                    }
+                                )
+                            }
+                        }
+
+                        // Internal Job Receipts & Actual Material Spend Tracker (never alters client Proposal)
+                        activeEstimate?.let { est ->
+                            item(key = "quote_job_receipts_card") {
+                                JobReceiptsCard(
+                                    estimateId = est.id,
+                                    receipts = state.activeJobReceipts,
+                                    estimatedMaterialBudget = state.calculation.materialSubtotal,
+                                    isAdmin = state.cloudSyncState.isAdmin,
+                                    isOnline = state.priceBookSync.isOnline,
+                                    cloudSyncState = state.cloudSyncState,
+                                    onScanReceipt = { requestCameraForReceiptScan() },
+                                    onAddManualReceipt = { vendor, date, total, notes ->
+                                        viewModel.logManualJobReceipt(
+                                            estimateId = est.id,
+                                            vendorName = vendor,
+                                            receiptDate = date,
+                                            totalAmount = total,
+                                            notes = notes
+                                        )
+                                    },
+                                    onDeleteReceipt = { receiptId ->
+                                        viewModel.deleteJobReceipt(receiptId)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    EstimateWorkspaceSection.SCOPE -> {
+                        item(key = "field_scope_summary") {
+                            FieldScopeSummaryView(
+                                estimate = activeEstimate,
+                                calculation = state.calculation,
+                                priceBook = state.priceBook,
+                                isAdmin = isAdmin,
+                                isSyncedToCompanyJobs = activeEstimate?.id in state.cloudSyncState.syncedActiveJobEstimateIds,
+                                changeOrdersSummary = state.changeOrdersSummary,
+                                onUpdateScopeStatus = { newScopeStatus ->
+                                    activeEstimate?.let {
+                                        viewModel.updateEstimateScopeStatus(it.id, newScopeStatus)
+                                    }
+                                },
+                                onCopyMessage = { msg -> viewModel.notifyMessage(msg) },
+                                photos = state.projectPhotos,
+                                onAddJobPhoto = { addPhotoTarget = PhotoAttachmentTarget() },
+                                onOpenPhoto = { photo -> zoomViewerPhotoId = photo.id },
+                                onToggleChecklistCompleted = { estId, itemId ->
+                                    viewModel.toggleChecklistItemCompleted(estId, itemId)
+                                },
+                                onToggleChecklistNotApplicable = { estId, itemId ->
+                                    viewModel.toggleChecklistItemNotApplicable(estId, itemId)
+                                },
+                                onAddCustomChecklistItem = { estId, title, note ->
+                                    viewModel.addCustomChecklistItem(estId, title, note)
+                                },
+                                onDeleteCustomChecklistItem = { estId, itemId ->
+                                    viewModel.deleteCustomChecklistItem(estId, itemId)
+                                },
+                                settings = state.settings,
+                                currentUserId = state.cloudSyncState.currentUserId,
+                                onCreateChangeOrder = { title, reason, items, status, photoIds ->
+                                    activeEstimate?.let { est ->
+                                        viewModel.createChangeOrder(est.id, title, reason, items, status, photoIds)
+                                    }
+                                },
+                                onUpdateChangeOrder = { co, title, reason, items, status, photoIds ->
+                                    viewModel.updateChangeOrder(co, title, reason, items, status, photoIds)
+                                },
+                                onToggleChangeOrderStatus = { co, newStatus ->
+                                    viewModel.toggleChangeOrderStatus(co, newStatus)
+                                },
+                                onDeleteChangeOrder = { co ->
+                                    viewModel.deleteChangeOrder(co)
+                                }
+                            )
+                        }
+                    }
+
+                    EstimateWorkspaceSection.FIELD -> {
+                        // Quick Jump Pills for Field Documentation tools
+                        item(key = "field_jump_bar") {
+                            FieldCaptureQuickJumpRow(
+                                galleryPhotoCount = unifiedPhotoCount,
+                                voiceMemoCount = state.voiceMemos.size,
+                                quickNoteCount = state.quickNotes.size,
+                                onJumpToIndex = { targetIdx ->
+                                    coroutineScope.launch { listState.animateScrollToItem(targetIdx) }
+                                },
+                                onOpenPhotos = if (isAdmin) {
+                                    {
+                                        activeSection = EstimateWorkspaceSection.QUOTE
+                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                    }
+                                } else {
+                                    {
+                                        activeSection = EstimateWorkspaceSection.SCOPE
+                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                    }
+                                }
+                            )
+                        }
+
+                        // Onsite Audio Voice Memos
+                        item(key = "project_voice_memos") {
+                            VoiceMemosCard(
+                                estimateId = activeEstimate?.id,
+                                memos = state.voiceMemos,
+                                isOnline = state.priceBookSync.isOnline,
+                                voiceMemoAiState = state.voiceMemoAiState,
+                                transcribingMemoId = state.transcribingMemoId,
+                                onCreateOutputFile = { viewModel.createVoiceMemoOutputFile() },
+                                onSaveRecording = { path, durationMs ->
+                                    viewModel.saveRecordedVoiceMemo(path, durationMs)
+                                },
+                                onRenameMemo = { id, newTitle -> viewModel.renameVoiceMemo(id, newTitle) },
+                                onDeleteMemo = { memo -> viewModel.deleteVoiceMemo(memo) },
+                                onTranscribeMemo = { id -> viewModel.transcribeVoiceMemo(id) },
+                                onTranscribeAllPending = { viewModel.transcribeAllPendingVoiceMemos() },
+                                onAddTranscriptToScope = { memo -> viewModel.addVoiceMemoTranscriptToScopeNotes(memo) },
+                                onDismissError = { viewModel.dismissVoiceMemoError() },
+                                onNotify = { viewModel.notifyMessage(it) }
+                            )
+                        }
+
+                        // Offline Quick Notes
+                        item(key = "offline_quick_notes") {
+                            OfflineQuickNotesCard(
+                                notes = state.quickNotes,
+                                isOnline = state.priceBookSync.isOnline,
+                                isConverting = state.scopeAiState is AiTaskState.Loading,
+                                onSaveNote = { viewModel.saveOfflineQuickNote(it) },
+                                onDeleteNote = { viewModel.deleteOfflineQuickNote(it) },
+                                onConvertSingle = { viewModel.convertQuickNotesToScope(singleNoteId = it) },
+                                onConvertAllPending = { viewModel.convertQuickNotesToScope() },
+                                onNotify = { viewModel.notifyMessage(it) }
+                            )
+                        }
+                    }
+
+                    EstimateWorkspaceSection.DETAILS -> {
+                        // 1. Full Project Details Card
+                        item(key = "project_header") {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.estimate_project_details),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val savedClients = state.clientsSummary.profiles
+                                        val hasMatchingSavedClient = savedClients.any {
+                                            it.client.id == activeEstimate?.clientId ||
+                                                (clientName.isNotBlank() && it.client.name.equals(clientName.trim(), ignoreCase = true))
+                                        }
+                                        if (isAdmin) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (clientName.isNotBlank() && !hasMatchingSavedClient) {
+                                                TextButton(
+                                                    onClick = { viewModel.saveActiveEstimateClientToDirectory() },
+                                                    modifier = Modifier.testTag("save_estimate_client_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PersonAdd,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Save Client")
+                                                }
+                                            }
+                                            if (savedClients.isNotEmpty()) {
+                                                Box {
+                                                    TextButton(
+                                                        onClick = { showClientPickerMenu = true },
+                                                        modifier = Modifier.testTag("pick_saved_client_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Groups,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(if (activeEstimate?.clientId != null) "Change Client" else "Pick Client")
+                                                    }
+                                                    DropdownMenu(
+                                                        expanded = showClientPickerMenu,
+                                                        onDismissRequest = { showClientPickerMenu = false }
+                                                    ) {
+                                                        savedClients.forEach { profile ->
+                                                            DropdownMenuItem(
+                                                                text = {
+                                                                    Column {
+                                                                        Text(
+                                                                            text = profile.client.name,
+                                                                            fontWeight = if (profile.client.id == activeEstimate?.clientId) {
+                                                                                FontWeight.Bold
+                                                                            } else {
+                                                                                FontWeight.Normal
+                                                                            }
+                                                                        )
+                                                                        if (profile.client.companyName.isNotBlank() || profile.client.address.isNotBlank()) {
+                                                                            Text(
+                                                                                text = listOf(
+                                                                                    profile.client.companyName,
+                                                                                    profile.client.address
+                                                                                ).filter { it.isNotBlank() }.joinToString(" • "),
+                                                                                style = MaterialTheme.typography.labelSmall,
+                                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onClick = {
+                                                                    showClientPickerMenu = false
+                                                                    clientName = profile.client.name
+                                                                    if (jobAddress.isBlank() && profile.client.address.isNotBlank()) {
+                                                                        jobAddress = profile.client.address
+                                                                    }
+                                                                    viewModel.linkActiveEstimateToClient(profile.client)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        }
+                                    }
+                                    if (activeEstimate != null && isAdmin) {
+                                        val currentStatus = activeEstimate.estimateStatus()
+                                        SingleChoiceSegmentedButtonRow(
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            val primaryStatuses = EstimateStatus.LIFECYCLE_PRIMARY
+                                            primaryStatuses.forEachIndexed { idx, statusOption ->
+                                                SegmentedButton(
+                                                    selected = currentStatus == statusOption,
+                                                    onClick = {
+                                                        if (currentStatus != statusOption) {
+                                                            viewModel.updateEstimateStatus(activeEstimate.id, statusOption)
+                                                        }
+                                                    },
+                                                    shape = SegmentedButtonDefaults.itemShape(
+                                                        index = idx,
+                                                        count = primaryStatuses.size
+                                                    ),
+                                                    modifier = Modifier.testTag("estimate_status_${statusOption.wireValue}")
+                                                ) {
+                                                    Text(
+                                                        text = statusOption.shortLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val daysLeft = activeEstimate.daysUntilPendingExpiry()
+                                        if (daysLeft != null) {
+                                            Text(
+                                                text = if (daysLeft <= 1) {
+                                                    "Pending quote expires within 24 hrs and will auto-archive as Denied."
+                                                } else {
+                                                    "Pending quotes auto-archive as Denied after 30 days ($daysLeft days left)."
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (daysLeft <= 7) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = projectTitle,
+                                        onValueChange = {
+                                            if (isAdmin) {
+                                                projectTitle = it
+                                                viewModel.updateEstimateHeader(clientName, jobAddress, it, scopeNotes)
+                                            }
+                                        },
+                                        readOnly = !isAdmin,
+                                        label = { Text(stringResource(R.string.estimate_project_title)) },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("project_title_input")
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = clientName,
+                                            onValueChange = {
+                                                if (isAdmin) {
+                                                    clientName = it
+                                                    viewModel.updateEstimateHeader(it, jobAddress, projectTitle, scopeNotes)
+                                                }
+                                            },
+                                            readOnly = !isAdmin,
+                                            label = { Text(stringResource(R.string.estimate_client_name)) },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("client_name_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = jobAddress,
+                                            onValueChange = {
+                                                if (isAdmin) {
+                                                    jobAddress = it
+                                                    viewModel.updateEstimateHeader(clientName, it, projectTitle, scopeNotes)
+                                                }
+                                            },
+                                            readOnly = !isAdmin,
+                                            label = { Text(stringResource(R.string.estimate_job_address)) },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("job_address_input")
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = scopeNotes,
+                                        onValueChange = {
+                                            scopeNotes = it
+                                            viewModel.updateEstimateHeader(clientName, jobAddress, projectTitle, it)
+                                        },
+                                        label = { Text(stringResource(R.string.estimate_scope_notes)) },
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.estimate_scope_notes_placeholder),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        },
+                                        minLines = 3,
+                                        maxLines = 6,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("scope_notes_input")
+                                    )
+                                }
+                            }
+                        }
+
+                        // Exterior Weather Delay Risk Check (right below Job Address)
+                        item(key = "exterior_weather_warning") {
+                            ExteriorWeatherWarningCard(
+                                jobAddress = jobAddress.trim(),
+                                exteriorScope = state.exteriorScope,
+                                weatherState = state.weatherUiState,
+                                isOnline = state.priceBookSync.isOnline,
+                                onCheckWeather = { forceRefresh ->
+                                    viewModel.checkProjectWeather(forceRefresh = forceRefresh)
+                                }
+                            )
+                        }
+
+                        // Estimate Templates Quick-Start Card (Admin-only)
+                        if (isAdmin) {
+                            item(key = "estimate_templates") {
+                                EstimateTemplatesStripCard(
+                                    templates = state.estimateTemplates,
+                                    canSaveCurrentEstimate = state.lineItems.isNotEmpty(),
+                                    onQuickApplyTemplate = { summary ->
+                                        if (state.lineItems.isEmpty()) {
+                                            viewModel.applyEstimateTemplate(
+                                                templateId = summary.template.id,
+                                                mode = TemplateApplyMode.APPEND_TO_CURRENT
+                                            )
+                                            activeSection = EstimateWorkspaceSection.QUOTE
+                                        } else {
+                                            pendingApplyTemplate = summary
+                                        }
+                                    },
+                                    onOpenLibrary = { showTemplatesLibrary = true },
+                                    onSaveCurrentAsTemplate = {
+                                        editingTemplate = null
+                                        showSaveTemplateDialog = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item { Spacer(Modifier.height(12.dp)) }
+            }
+
+            if (isAdmin) {
+                HomeQuickActionFabOverlay(
+                    expanded = fabExpanded,
+                    isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading,
+                    onExpandedChange = { fabExpanded = it },
+                    onNewEstimate = {
+                        viewModel.createNewEstimate()
+                        activeSection = EstimateWorkspaceSection.QUOTE
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(0)
+                        }
+                    },
+                    onScanReceiptCamera = { requestCameraForReceiptScan() },
+                    onScanBarcodeQr = {
+                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
+                    }
+                )
+            }
+        }
+
+        // Sticky Deterministic Running Summary Bar (Admin-only to keep pricing/margins hidden from crew)
+        if (isAdmin) {
+        Surface(
+            color = MaterialTheme.colorScheme.secondary,
+            tonalElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val coSummary = state.changeOrdersSummary
+                    val hasApprovedCos = coSummary.hasApprovedChangeOrders
+                    val displayedTotal = if (hasApprovedCos) {
+                        coSummary.revisedContractTotal
+                    } else {
+                        state.calculation.grandTotal
+                    }
+                    Text(
+                        text = if (hasApprovedCos) {
+                            "REVISED TOTAL • ORIG ${EstimateCalculator.formatCurrency(coSummary.originalBidTotal)} + ${coSummary.approvedCount} CO"
+                        } else {
+                            "${state.calculation.lines.size} ITEM(S) • ESTIMATED TOTAL"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = EstimateCalculator.formatCurrency(displayedTotal),
+                            style = MonoNumberLarge,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        )
+                        val totalPreTaxWithCos = state.calculation.subtotalBeforeTax + coSummary.approvedPreTaxDelta
+                        val totalDirectCostWithCos = state.calculation.materialSubtotal + state.calculation.laborSubtotal +
+                            coSummary.approvedMaterialCostDelta + coSummary.approvedLaborCostDelta
+                        val totalProfitWithCos = totalPreTaxWithCos - totalDirectCostWithCos
+                        if (state.cloudSyncState.isAdmin && totalPreTaxWithCos > java.math.BigDecimal.ZERO) {
+                            val marginPct = (totalProfitWithCos.toDouble() / totalPreTaxWithCos.toDouble()) * 100.0
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.testTag("admin_estimate_margin_badge")
+                            ) {
+                                Text(
+                                    text = "Profit ${EstimateCalculator.formatCurrency(totalProfitWithCos)} (${String.format(java.util.Locale.US, "%.1f%%", marginPct)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = onJumpToProposal,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("view_proposal_quick_button")
+                ) {
+                    Text("Proposal")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open Client Proposal",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        }
+    }
+
+    if (showAddLineDialog) {
+        LineItemDetailDialog(
+            initial = null,
+            onDismiss = { showAddLineDialog = false },
+            onSave = { category, name, qty, unit, waste, unitCost, laborHrs, needsVerify, note ->
+                viewModel.addManualLineItem(
+                    category = category,
+                    itemName = name,
+                    qty = qty,
+                    unit = unit,
+                    wastePct = waste,
+                    unitCost = unitCost,
+                    laborHours = laborHrs,
+                    needsVerification = needsVerify,
+                    verificationNote = note
+                )
+                showAddLineDialog = false
+            }
+        )
+    }
+
+    editingLineItem?.let { item ->
+        LineItemDetailDialog(
+            initial = item,
+            onDismiss = { editingLineItem = null },
+            onSave = { category, name, qty, unit, waste, unitCost, laborHrs, needsVerify, note ->
+                viewModel.updateLineItemDetails(
+                    item.copy(
+                        category = category,
+                        itemName = name,
+                        qty = qty,
+                        unit = unit,
+                        wastePct = waste,
+                        unitMaterialCost = unitCost,
+                        laborHours = laborHrs,
+                        needsVerification = needsVerify,
+                        verificationNote = note
+                    )
+                )
+                editingLineItem = null
+            }
+        )
+    }
+
+    if (showTemplatesLibrary) {
+        EstimateTemplatesLibrarySheet(
+            templates = state.estimateTemplates,
+            canSaveCurrentEstimate = state.lineItems.isNotEmpty(),
+            isAdmin = isAdmin,
+            onApplyTemplate = { summary, explicitMode ->
+                showTemplatesLibrary = false
+                when {
+                    explicitMode != null -> {
+                        viewModel.applyEstimateTemplate(
+                            templateId = summary.template.id,
+                            mode = explicitMode
+                        )
+                        activeSection = EstimateWorkspaceSection.QUOTE
+                    }
+                    state.lineItems.isEmpty() -> {
+                        viewModel.applyEstimateTemplate(
+                            templateId = summary.template.id,
+                            mode = TemplateApplyMode.APPEND_TO_CURRENT
+                        )
+                        activeSection = EstimateWorkspaceSection.QUOTE
+                    }
+                    else -> pendingApplyTemplate = summary
+                }
+            },
+            onSaveCurrentAsTemplate = {
+                editingTemplate = null
+                showSaveTemplateDialog = true
+            },
+            onEditTemplate = { tpl ->
+                showTemplatesLibrary = false
+                editingTemplate = tpl
+                showSaveTemplateDialog = true
+            },
+            onDeleteTemplate = { tpl ->
+                viewModel.deleteEstimateTemplate(tpl.id, tpl.name)
+            },
+            onDismiss = { showTemplatesLibrary = false }
+        )
+    }
+
+    if (showSaveTemplateDialog || editingTemplate != null) {
+        val targetEdit = editingTemplate
+        val suggestedName = projectTitle.trim().takeUnless {
+            it.equals("New Field Walkthrough", ignoreCase = true) ||
+                it.equals("Untitled Estimate", ignoreCase = true)
+        }.orEmpty()
+        SaveOrEditTemplateDialog(
+            editingTemplate = targetEdit,
+            defaultName = suggestedName,
+            defaultDescription = scopeNotes.trim(),
+            itemCountPreview = state.lineItems.size,
+            onSave = { name, category, description ->
+                if (targetEdit != null) {
+                    viewModel.updateEstimateTemplateMetadata(
+                        template = targetEdit,
+                        newName = name,
+                        newCategory = category,
+                        newDescription = description
+                    )
+                } else {
+                    viewModel.saveActiveEstimateAsTemplate(
+                        name = name,
+                        category = category,
+                        description = description
+                    )
+                }
+                showSaveTemplateDialog = false
+                editingTemplate = null
+            },
+            onDismiss = {
+                showSaveTemplateDialog = false
+                editingTemplate = null
+            }
+        )
+    }
+
+    pendingApplyTemplate?.let { summary ->
+        ApplyTemplateModeDialog(
+            summary = summary,
+            existingItemCount = state.lineItems.size,
+            onSelectMode = { mode ->
+                viewModel.applyEstimateTemplate(
+                    templateId = summary.template.id,
+                    mode = mode
+                )
+                activeSection = EstimateWorkspaceSection.QUOTE
+                pendingApplyTemplate = null
+            },
+            onDismiss = { pendingApplyTemplate = null }
+        )
+    }
+
+    addPhotoTarget?.let { target ->
+        AddJobPhotoDialog(
+            target = target,
+            onConfirmPhoto = { uri, category, caption, confirmedTarget, tempCameraFile ->
+                viewModel.addProjectGalleryPhotos(
+                    uris = listOf(uri),
+                    category = category,
+                    caption = caption,
+                    lineItemId = confirmedTarget.lineItemId,
+                    lineItemName = confirmedTarget.lineItemName,
+                    tempFileToDelete = tempCameraFile
+                )
+                addPhotoTarget = null
+            },
+            onNotify = { viewModel.notifyMessage(it) },
+            onDismiss = { addPhotoTarget = null }
+        )
+    }
+
+    zoomViewerPhotoId?.let { activePhotoId ->
+        FullScreenZoomablePhotoDialog(
+            photos = state.projectPhotos,
+            initialPhotoId = activePhotoId,
+            onUpdatePhoto = { photo, category, caption ->
+                viewModel.updateProjectPhoto(
+                    photo = photo,
+                    newCategory = category,
+                    newCaption = caption
+                )
+            },
+            onDeletePhoto = if (isAdmin) {
+                { photo ->
+                    viewModel.deleteProjectPhoto(photo)
+                    if (state.projectPhotos.size <= 1) {
+                        zoomViewerPhotoId = null
+                    }
+                }
+            } else {
+                null
+            },
+            onRetryUpload = { photo ->
+                viewModel.retryProjectPhotoUpload(photo)
+            },
+            onDismiss = { zoomViewerPhotoId = null }
+        )
+    }
+
+    pendingDeleteLineItem?.let { item ->
+        DeleteConfirmationDialog(
+            entityLabel = "Line Item",
+            itemName = item.itemName.ifBlank { "Scope Line Item" },
+            consequenceDetail = "This line item will be removed from the estimate and job totals.",
+            testTagPrefix = "line_item",
+            onConfirm = {
+                val targetId = item.id
+                pendingDeleteLineItem = null
+                viewModel.deleteLineItem(targetId)
+            },
+            onDismiss = { pendingDeleteLineItem = null }
+        )
+    }
+}
+
+@Composable
+private fun EditableLineItemCard(
+    calcLine: CalculatedLineItem,
+    hourlyRate: Double,
+    isAdmin: Boolean = true,
+    attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
+    onAddPhoto: () -> Unit = {},
+    onOpenPhoto: (ProjectPhotoEntity) -> Unit = {},
+    onUpdateNumbers: (qty: Double, wastePct: Double, unitCost: Double, laborHrs: Double) -> Unit,
+    onChangeUnit: (String) -> Unit,
+    onEditDetails: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val item = calcLine.item
+    var expanded by remember(item.id) { mutableStateOf(false) }
+    var unitMenuExpanded by remember(item.id) { mutableStateOf(false) }
+    var qtyText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.qty)) }
+    var wasteText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.wastePct)) }
+    var costText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.unitMaterialCost)) }
+    var laborText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.laborHours)) }
+
+    // Keep text fields synchronized when external updates happen (e.g., Price Book refresh or detail dialog)
+    LaunchedEffect(item.unitMaterialCost) {
+        val parsed = costText.toDoubleOrNull()
+        if (parsed == null || kotlin.math.abs(parsed - item.unitMaterialCost) > 0.0001) {
+            costText = EstimateCalculator.formatDecimal(item.unitMaterialCost)
+        }
+    }
+    LaunchedEffect(item.qty) {
+        val parsed = qtyText.toDoubleOrNull()
+        if (parsed == null || kotlin.math.abs(parsed - item.qty) > 0.0001) {
+            qtyText = EstimateCalculator.formatDecimal(item.qty)
+        }
+    }
+    LaunchedEffect(item.wastePct) {
+        val parsed = wasteText.toDoubleOrNull()
+        if (parsed == null || kotlin.math.abs(parsed - item.wastePct) > 0.0001) {
+            wasteText = EstimateCalculator.formatDecimal(item.wastePct)
+        }
+    }
+    LaunchedEffect(item.laborHours) {
+        val parsed = laborText.toDoubleOrNull()
+        if (parsed == null || kotlin.math.abs(parsed - item.laborHours) > 0.0001) {
+            laborText = EstimateCalculator.formatDecimal(item.laborHours)
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = if (item.needsVerification || expanded) 1.5.dp else 1.dp,
+            color = when {
+                expanded -> MaterialTheme.colorScheme.primary
+                item.needsVerification -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable { expanded = !expanded }
+            .testTag("line_item_card_${item.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Compact Scannable Summary Header (Always Visible)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusChip(
+                            text = item.category,
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            content = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        if (item.unitMaterialCost <= 0.0) {
+                            StatusChip(
+                                text = "Unpriced",
+                                container = MaterialTheme.colorScheme.errorContainer,
+                                content = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else if (!item.matchedSkuCode.isNullOrBlank()) {
+                            StatusChip(
+                                text = PriceBookIdNormalizer.displayBadge(item.matchedSkuCode),
+                                container = MaterialTheme.colorScheme.tertiaryContainer,
+                                content = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                        if (item.needsVerification) {
+                            StatusChip(
+                                text = "Verify",
+                                container = MaterialTheme.colorScheme.primaryContainer,
+                                content = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.itemName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (expanded) 3 else 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${calcLine.billedQty} ${item.unit} • Mat ${EstimateCalculator.formatCurrency(calcLine.lineMaterialCost)} • Lab ${EstimateCalculator.formatCurrency(calcLine.lineLaborCost)}",
+                        style = MonoNumberSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = EstimateCalculator.formatCurrency(calcLine.lineTotal),
+                        style = MonoNumberMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (expanded) "Done" else "Edit",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Collapse editor" else "Expand inline editor",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            // Inline Photo Attachments Strip + "+ Add Photo" CTA (Always Visible)
+            LineItemPhotoAttachmentRow(
+                lineItemId = item.id,
+                photos = attachedPhotos,
+                onOpenPhoto = onOpenPhoto,
+                onAddPhoto = onAddPhoto
+            )
+
+            // Expandable Inline Editor (Progressive Disclosure)
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Unit Selector + Full Edit + Delete Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            Surface(
+                                onClick = { unitMenuExpanded = true },
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("unit_selector_${item.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Unit: ${item.unit}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Change unit increment",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = unitMenuExpanded,
+                                onDismissRequest = { unitMenuExpanded = false }
+                            ) {
+                                ConstructionCategories.UNITS.forEach { unitOption ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = unitOption,
+                                                fontWeight = if (unitOption.equals(item.unit, ignoreCase = true)) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.Normal
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            unitMenuExpanded = false
+                                            onChangeUnit(unitOption)
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Custom unit…") },
+                                    onClick = {
+                                        unitMenuExpanded = false
+                                        onEditDetails()
+                                    }
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = onEditDetails) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Details")
+                            }
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = onDelete,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("delete_line_item_button_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete line item",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4-Column Inline Numeric Editor
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CompactNumericField(
+                            label = "Qty (${item.unit})",
+                            value = qtyText,
+                            onValueChange = { next ->
+                                qtyText = next
+                                next.toDoubleOrNull()?.let { q ->
+                                    onUpdateNumbers(q, item.wastePct, item.unitMaterialCost, item.laborHours)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactNumericField(
+                            label = "Waste %",
+                            value = wasteText,
+                            onValueChange = { next ->
+                                wasteText = next
+                                next.toDoubleOrNull()?.let { w ->
+                                    onUpdateNumbers(item.qty, w, item.unitMaterialCost, item.laborHours)
+                                }
+                            },
+                            modifier = Modifier.weight(0.9f)
+                        )
+                        CompactNumericField(
+                            label = "Unit $",
+                            value = costText,
+                            onValueChange = { next ->
+                                costText = next
+                                next.toDoubleOrNull()?.let { c ->
+                                    onUpdateNumbers(item.qty, item.wastePct, c, item.laborHours)
+                                }
+                            },
+                            modifier = Modifier.weight(1.05f)
+                        )
+                        CompactNumericField(
+                            label = "Labor Hr",
+                            value = laborText,
+                            onValueChange = { next ->
+                                laborText = next
+                                next.toDoubleOrNull()?.let { h ->
+                                    onUpdateNumbers(item.qty, item.wastePct, item.unitMaterialCost, h)
+                                }
+                            },
+                            modifier = Modifier.weight(0.95f)
+                        )
+                    }
+
+                    // Verification Note Banner if flagged
+                    if (item.needsVerification) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = "Site verification required",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = item.verificationNote.ifBlank { "Needs on-site verification (listed in Proposal Exclusions)." },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Billed qty includes waste rounded up • Labor calculated @ $${EstimateCalculator.formatDecimal(hourlyRate, 0)}/hr",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactNumericField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { raw ->
+            val filtered = raw.filter { it.isDigit() || it == '.' }
+            if (filtered.count { it == '.' } <= 1) {
+                onValueChange(filtered)
+            }
+        },
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        textStyle = MonoNumberMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier
+    )
+}
+
+@Composable
+fun StatusChip(
+    text: String,
+    container: androidx.compose.ui.graphics.Color,
+    content: androidx.compose.ui.graphics.Color
+) {
+    Surface(
+        color = container,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LineItemDetailDialog(
+    initial: EstimateLineItemEntity?,
+    onDismiss: () -> Unit,
+    onSave: (
+        category: String,
+        name: String,
+        qty: Double,
+        unit: String,
+        wastePct: Double,
+        unitCost: Double,
+        laborHrs: Double,
+        needsVerification: Boolean,
+        verificationNote: String
+    ) -> Unit
+) {
+    var category by remember { mutableStateOf(initial?.category ?: "Framing") }
+    var categoryExpanded by remember { mutableStateOf(false) }
+    var itemName by remember { mutableStateOf(initial?.itemName.orEmpty()) }
+    var unit by remember { mutableStateOf(initial?.unit ?: "board") }
+    var unitExpanded by remember { mutableStateOf(false) }
+    var qty by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.qty ?: 1.0)) }
+    var waste by remember {
+        mutableStateOf(
+            EstimateCalculator.formatDecimal(
+                initial?.wastePct ?: ConstructionCategories.defaultWastePct(category, unit, itemName)
+            )
+        )
+    }
+    var unitCost by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.unitMaterialCost ?: 0.0)) }
+    var laborHrs by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.laborHours ?: 1.0)) }
+    var needsVerification by remember { mutableStateOf(initial?.needsVerification ?: false) }
+    var verificationNote by remember { mutableStateOf(initial?.verificationNote.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Scope Line Item" else "Edit Line Item") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExposedDropdownMenuBox(
+                    expanded = categoryExpanded,
+                    onExpandedChange = { categoryExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = category,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Category") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = categoryExpanded,
+                        onDismissRequest = { categoryExpanded = false }
+                    ) {
+                        ConstructionCategories.ALL.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat) },
+                                onClick = {
+                                    category = cat
+                                    if (initial == null) {
+                                        waste = EstimateCalculator.formatDecimal(
+                                            ConstructionCategories.defaultWastePct(cat, unit, itemName)
+                                        )
+                                    }
+                                    categoryExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = itemName,
+                    onValueChange = { itemName = it },
+                    label = { Text("Item Description") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = qty,
+                        onValueChange = { qty = it },
+                        label = { Text("Qty") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.9f)
+                    )
+                    ExposedDropdownMenuBox(
+                        expanded = unitExpanded,
+                        onExpandedChange = { unitExpanded = it },
+                        modifier = Modifier.weight(1.1f)
+                    ) {
+                        OutlinedTextField(
+                            value = unit,
+                            onValueChange = { unit = it },
+                            label = { Text("Unit") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = unitExpanded) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryEditable)
+                        )
+                        ExposedDropdownMenu(
+                            expanded = unitExpanded,
+                            onDismissRequest = { unitExpanded = false }
+                        ) {
+                            ConstructionCategories.UNITS.forEach { u ->
+                                DropdownMenuItem(
+                                    text = { Text(u) },
+                                    onClick = {
+                                        unit = u
+                                        unitExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = waste,
+                        onValueChange = { waste = it },
+                        label = { Text("Waste %") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = unitCost,
+                        onValueChange = { unitCost = it },
+                        label = { Text("Unit $") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = laborHrs,
+                        onValueChange = { laborHrs = it },
+                        label = { Text("Labor Hr") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = needsVerification,
+                        onCheckedChange = { needsVerification = it }
+                    )
+                    Text(
+                        text = "Flag for Site Verification & Exclusions",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (needsVerification) {
+                    OutlinedTextField(
+                        value = verificationNote,
+                        onValueChange = { verificationNote = it },
+                        label = { Text("Verification / Exclusion Note") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        category,
+                        itemName.trim().ifBlank { "Custom Scope Item" },
+                        qty.toDoubleOrNull() ?: 1.0,
+                        unit.trim().ifBlank { "each" },
+                        waste.toDoubleOrNull() ?: 0.0,
+                        unitCost.toDoubleOrNull() ?: 0.0,
+                        laborHrs.toDoubleOrNull() ?: 0.0,
+                        needsVerification,
+                        verificationNote.trim()
+                    )
+                }
+            ) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun PriceBookSyncCompactBanner(
+    sync: PriceBookSyncSummary,
+    onClick: () -> Unit
+) {
+    val (bg, fg, icon) = when (sync.state) {
+        PriceBookSyncState.SYNCED -> Triple(
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            if (sync.isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff
+        )
+        PriceBookSyncState.PENDING -> Triple(
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+            MaterialTheme.colorScheme.onPrimaryContainer,
+            if (sync.isOnline) Icons.Default.Sync else Icons.Default.CloudOff
+        )
+        PriceBookSyncState.NEEDS_REFRESH -> Triple(
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+            MaterialTheme.colorScheme.onErrorContainer,
+            Icons.Default.SyncProblem
+        )
+    }
+
+    Surface(
+        onClick = onClick,
+        color = bg,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("estimate_pricebook_sync_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (sync.isActivelySyncing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = fg
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = "Price Book sync status: ${sync.label}",
+                    tint = fg,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Price Book: ${sync.label} (${sync.totalSkus} SKUs offline)",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = sync.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = fg.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = "Open Price Book",
+                tint = fg,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
