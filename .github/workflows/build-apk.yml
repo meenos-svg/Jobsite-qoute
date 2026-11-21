@@ -24,8 +24,30 @@ jobs:
         with:
           gradle-version: wrapper
 
+      - name: Prepare debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Prepare Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ ! -f app/google-services.json ]; then
+            mkdir -p app/src/main/res/values
+            cat << 'EOF' > app/src/main/res/values/ci_firebase_fallback.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="default_web_client_id" translatable="false">000000000000-placeholder.apps.googleusercontent.com</string>
+          </resources>
+          EOF
+          fi
+
       - name: Build Debug APK
-        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --stacktrace
+        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --rerun-tasks --stacktrace
 
       - name: Upload app-debug APK artifact
         uses: actions/upload-artifact@v4
