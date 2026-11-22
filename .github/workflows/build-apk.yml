@@ -24,11 +24,19 @@ jobs:
         with:
           gradle-version: wrapper
 
-      - name: Prepare debug keystore
+      - name: Restore or create persistent debug keystore
+        uses: actions/cache@v4
+        id: keystore-cache
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Prepare debug keystore and print SHA-1
         run: |
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:"
 
       - name: Prepare Firebase config
         env:
@@ -47,7 +55,7 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --rerun-tasks --stacktrace
+        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --stacktrace
 
       - name: Upload app-debug APK artifact
         uses: actions/upload-artifact@v4
