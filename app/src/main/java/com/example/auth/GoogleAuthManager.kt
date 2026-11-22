@@ -213,11 +213,16 @@ fun attemptAutoSignIn(
 }
 
 /**
- * Interactive Google Sign-In using exclusively GetSignInWithGoogleOption in its own
- * single-option GetCredentialRequest (keeps API 36 bottom sheet responsive), using the
- * Web OAuth client ID (`default_web_client_id`, `client_type: 3`), exchanging the ID token
- * via `FirebaseAuth.getInstance().signInWithCredential(...)`, and surfacing every failure
- * or cancellation with exact error code and message instead of failing silently.
+ * Interactive Google Sign-In using the Web OAuth client ID (`default_web_client_id`, `client_type: 3`):
+ * 1. First attempts a single-option `GetGoogleIdOption` request with
+ *    `setFilterByAuthorizedAccounts(false)` and `setAutoSelectEnabled(false)`.
+ * 2. If that throws any `GetCredentialException` (including `TYPE_USER_CANCELED` / `[16]`)
+ *    or `NoCredentialException`, silently falls back to a separate single-option
+ *    `GetSignInWithGoogleOption` request using the same Web OAuth client ID
+ *    (keeping one option per request for API 36 bottom sheet responsiveness).
+ * 3. Exchanges the returned Google ID token via `FirebaseAuth.getInstance().signInWithCredential(...)`
+ *    and awaits completion before calling [onAuthSuccess].
+ * 4. Only surfaces an error to the UI if the fallback `GetSignInWithGoogleOption` or `FirebaseAuth` fails.
  */
 fun onGoogleSignInClicked(
     context: Context,
@@ -241,31 +246,69 @@ fun onGoogleSignInClicked(
     val clientPrefix = clientId.take(22)
     Log.d(AUTH_TAG, "Starting interactive Google Sign-In with Web OAuth client prefix=$clientPrefix...")
 
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
+    val primaryGoogleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(false)
+        .setServerClientId(clientId)
+        .setAutoSelectEnabled(false)
+        .build()
+    val primaryRequest = GetCredentialRequest.Builder()
+        .addCredentialOption(primaryGoogleIdOption)
+        .build()
+
+    val fallbackSignInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val fallbackRequest = GetCredentialRequest.Builder()
+        .addCredentialOption(fallbackSignInOption)
         .build()
 
     scope.launch {
-        val response = try {
-            credentialManager.getCredential(activity, request)
+        // Attempt 1: GetGoogleIdOption (non-filtered, manual account choice).
+        // Do NOT show the error banner if this fails; fall back cleanly to GetSignInWithGoogleOption.
+        val primaryResponse = try {
+            credentialManager.getCredential(activity, primaryRequest)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: NoCredentialException) {
+            Log.w(AUTH_TAG, "Primary GetGoogleIdOption returned NoCredentialException; falling back to GetSignInWithGoogleOption", e)
+            null
+        } catch (e: GetCredentialCancellationException) {
+            Log.w(AUTH_TAG, "Primary GetGoogleIdOption cancelled (${e.message}); falling back to GetSignInWithGoogleOption", e)
+            null
+        } catch (e: GetCredentialException) {
+            Log.w(AUTH_TAG, "Primary GetGoogleIdOption failed (${e.type}: ${e.message}); falling back to GetSignInWithGoogleOption", e)
+            null
+        } catch (e: Exception) {
+            Log.w(AUTH_TAG, "Primary GetGoogleIdOption threw ${e.javaClass.simpleName}; falling back to GetSignInWithGoogleOption", e)
+            null
+        }
+
+        // Attempt 2 (Fallback): GetSignInWithGoogleOption using the same Web OAuth client ID.
+        // Only surface the red error box if this fallback fails.
+        val response = primaryResponse ?: try {
+            credentialManager.getCredential(activity, fallbackRequest)
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            val diagnostic = formatAuthDiagnosticError(
-                stage = "Credential Manager",
-                throwable = e,
-                extraHint = "If you selected an account and this appeared immediately, verify the APK signing SHA-1 is registered in Firebase / Google Cloud OAuth for package com.aistudio.jobsitequote.krmvqp."
+            val msgLower = (e.errorMessage?.toString() ?: e.message).orEmpty().lowercase()
+            val shaHint = if (msgLower.contains("[16]") || msgLower.contains("reauth") || msgLower.contains("28444")) {
+                "Verify the APK signing SHA-1 fingerprint is registered in Firebase Console for com.aistudio.jobsitequote.krmvqp and google-services.json is refreshed."
+            } else {
+                null
+            }
+            onAuthCancelled(
+                formatAuthDiagnosticError(
+                    stage = "Credential Manager",
+                    throwable = e,
+                    extraHint = shaHint
+                )
             )
-            onAuthCancelled(diagnostic)
             return@launch
         } catch (e: GetCredentialException) {
-            Log.e(AUTH_TAG, "Credential Manager getCredential failed (${e.type})", e)
+            Log.e(AUTH_TAG, "Fallback GetSignInWithGoogleOption failed (${e.type})", e)
             onAuthError(formatAuthDiagnosticError("Credential Manager", e))
             return@launch
         } catch (e: Exception) {
-            Log.e(AUTH_TAG, "Unexpected error during Credential Manager sign-in", e)
+            Log.e(AUTH_TAG, "Unexpected error during fallback GetSignInWithGoogleOption", e)
             onAuthError(formatAuthDiagnosticError("Credential Manager", e))
             return@launch
         }
