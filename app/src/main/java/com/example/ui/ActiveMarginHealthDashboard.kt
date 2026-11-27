@@ -27,13 +27,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Card
@@ -750,7 +750,7 @@ private fun SelectedEstimateMarginTooltip(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = if (needsAdd) Icons.Default.TrendingUp else Icons.Default.CheckCircleOutline,
+                            imageVector = if (needsAdd) Icons.AutoMirrored.Filled.TrendingUp else Icons.Default.CheckCircleOutline,
                             contentDescription = null,
                             tint = actionBannerFg,
                             modifier = Modifier.size(18.dp)

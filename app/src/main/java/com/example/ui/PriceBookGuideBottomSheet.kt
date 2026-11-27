@@ -21,11 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material.icons.filled.UploadFile
@@ -212,7 +212,7 @@ fun PriceBookGuideBottomSheet(
                             description = "Snap in-store shelf tags & Lowe's labels to add or update fast."
                         )
                         PriceBookToolRow(
-                            icon = Icons.Default.ReceiptLong,
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             tint = SafetyAmberBright,
                             name = "Scan Receipt",
                             description = "Capture supply receipts to update saved costs from real purchases."

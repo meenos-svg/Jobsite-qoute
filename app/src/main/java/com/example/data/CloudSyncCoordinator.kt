@@ -349,8 +349,8 @@ class CloudSyncCoordinator(
         }
 
         if (firstFailure != null) {
-            reportPushFailure(firstFailure!!)
-            return Result.failure(firstFailure!!)
+            reportPushFailure(firstFailure)
+            return Result.failure(firstFailure)
         }
 
         _syncState.update {
@@ -412,8 +412,8 @@ class CloudSyncCoordinator(
             return Result.failure(err)
         }
         if (lineFailure != null) {
-            reportPushFailure(lineFailure!!)
-            return Result.failure(lineFailure!!)
+            reportPushFailure(lineFailure)
+            return Result.failure(lineFailure)
         }
 
         _syncState.update { state ->
@@ -853,7 +853,7 @@ class CloudSyncCoordinator(
             cloudRepository.upsertPrivateAiConfig(
                 userId = currentUserId,
                 companyId = companyId,
-                customApiKey = savedKey!!,
+                customApiKey = savedKey,
                 lastTestStatus = status,
                 lastTestMessage = cleanMsg,
                 lastTestedAtMs = nowMs

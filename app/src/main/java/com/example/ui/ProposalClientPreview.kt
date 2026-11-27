@@ -440,10 +440,10 @@ fun ClientProposalDocumentCard(
                             text = "Job Address: ${estimate?.jobAddress?.ifBlank { "On File" } ?: "On File"}",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        if (!estimate?.scopeNotes.isNullOrBlank() && estimate?.proposalScopeNarrative.isNullOrBlank()) {
+                        if (!estimate?.scopeNotes.isNullOrBlank() && estimate.proposalScopeNarrative.isNullOrBlank()) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = estimate!!.scopeNotes,
+                                text = estimate.scopeNotes,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

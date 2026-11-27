@@ -146,7 +146,7 @@ object ProposalExporter {
         val projectLabel = estimate.projectTitle.ifBlank { "Construction Proposal" }
         val companyLabel = settings.contractorCompany.ifBlank { "JobSite Quote" }
         val hasApprovedCos = changeOrdersSummary?.hasApprovedChangeOrders == true
-        val activeTotal = if (hasApprovedCos && changeOrdersSummary != null) {
+        val activeTotal = if (hasApprovedCos) {
             changeOrdersSummary.revisedContractTotal
         } else {
             calculation.grandTotal
@@ -270,7 +270,7 @@ object ProposalExporter {
         }
 
         val hasApprovedCos = changeOrdersSummary?.hasApprovedChangeOrders == true
-        if (hasApprovedCos && changeOrdersSummary != null) {
+        if (hasApprovedCos) {
             sb.appendLine()
             sb.appendLine("Approved Change Orders")
             if (showSummaryTotal) {
@@ -304,7 +304,7 @@ object ProposalExporter {
             }
         }
 
-        val activeGrandTotal = if (hasApprovedCos && changeOrdersSummary != null) {
+        val activeGrandTotal = if (hasApprovedCos) {
             changeOrdersSummary.revisedContractTotal
         } else {
             calculation.grandTotal
@@ -315,7 +315,7 @@ object ProposalExporter {
         sb.appendLine("Project Subtotal,,${calculation.subtotalBeforeTax.toPlainString()}")
         val taxLabel = if (settings.taxMaterialsOnly) "Sales Tax (Materials)" else "Estimated Tax"
         sb.appendLine("$taxLabel,${EstimateCalculator.formatDecimal(settings.taxRatePct)}%,${calculation.taxAmount.toPlainString()}")
-        if (hasApprovedCos && changeOrdersSummary != null) {
+        if (hasApprovedCos) {
             sb.appendLine("Original Bid,,${calculation.grandTotal.toPlainString()}")
             sb.appendLine("Approved Change Orders (${changeOrdersSummary.approvedCount}),,${changeOrdersSummary.approvedGrandTotalDelta.toPlainString()}")
             sb.appendLine("REVISED CONTRACT TOTAL,,${changeOrdersSummary.revisedContractTotal.toPlainString()}")
@@ -540,7 +540,7 @@ object ProposalExporter {
         )
 
         val hasApprovedCos = changeOrdersSummary?.hasApprovedChangeOrders == true
-        val bannerTotal = if (hasApprovedCos && changeOrdersSummary != null) {
+        val bannerTotal = if (hasApprovedCos) {
             changeOrdersSummary.revisedContractTotal
         } else {
             calculation.grandTotal
@@ -740,7 +740,7 @@ object ProposalExporter {
         }
 
         // Approved Change Orders Section (only Approved COs; zero labor hours or internal rates)
-        if (hasApprovedCos && changeOrdersSummary != null) {
+        if (hasApprovedCos) {
             y += 14f
             ensureSpace(46f)
             canvas.drawText("APPROVED CHANGE ORDERS", MARGIN, y, sectionTitle)
@@ -807,7 +807,7 @@ object ProposalExporter {
             "Estimated Tax (${EstimateCalculator.formatDecimal(settings.taxRatePct)}%)"
         }
         drawTotalRow(pdfTaxLabel, EstimateCalculator.formatCurrency(calculation.taxAmount))
-        if (hasApprovedCos && changeOrdersSummary != null) {
+        if (hasApprovedCos) {
             drawTotalRow("Original Bid", EstimateCalculator.formatCurrency(calculation.grandTotal), bold = true)
             drawTotalRow(
                 "Approved Change Orders (${changeOrdersSummary.approvedCount})",

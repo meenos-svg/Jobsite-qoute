@@ -1176,7 +1176,7 @@ fun FullScreenZoomablePhotoDialog(
                     val canRetry = onRetryUpload != null &&
                         (syncStatus == PhotoSyncStatus.ERROR || syncStatus == PhotoSyncStatus.LOCAL_ONLY || syncStatus == PhotoSyncStatus.STORAGE_PENDING)
                     Surface(
-                        onClick = { if (canRetry) onRetryUpload?.invoke(photo) },
+                        onClick = { if (canRetry) onRetryUpload(photo) },
                         enabled = canRetry,
                         color = when (syncStatus) {
                             PhotoSyncStatus.SYNCED -> Color(0xFF1B5E20).copy(alpha = 0.85f)
