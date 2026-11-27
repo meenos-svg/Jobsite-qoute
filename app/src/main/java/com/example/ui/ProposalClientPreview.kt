@@ -535,7 +535,7 @@ fun ClientProposalDocumentCard(
                             }
                         }
                     } else {
-                        // ITEMIZED SCOPE MODE: Name, Category, Qty, Unit — strictly hiding labor hours, hourly rates & markups
+                        // ITEMIZED SCOPE MODE: name, qty, labor hours & labor $ (marked up), line total — never cost, hourly rate or markup %
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -551,7 +551,7 @@ fun ClientProposalDocumentCard(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "QTY / UNIT",
+                                text = "LINE TOTAL",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.End
@@ -582,10 +582,23 @@ fun ClientProposalDocumentCard(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            Text(
+                                                text = "${line.billedQty} ${i.unit} • Materials " +
+                                                    EstimateCalculator.formatCurrency(line.clientMaterialTotal),
+                                                style = MonoNumberSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "Labor ${EstimateCalculator.formatDecimal(i.laborHours)} hrs • " +
+                                                    EstimateCalculator.formatCurrency(line.clientLaborTotal),
+                                                style = MonoNumberSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.testTag("proposal_line_labor_${i.id}")
+                                            )
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Text(
-                                            text = "${line.billedQty} ${i.unit}",
+                                            text = EstimateCalculator.formatCurrency(line.clientLineTotal),
                                             style = MonoNumberMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             textAlign = TextAlign.End
@@ -616,10 +629,16 @@ fun ClientProposalDocumentCard(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                Text(
+                                                    text = "Labor ${EstimateCalculator.formatDecimal(group.totalLaborHours)} hrs • " +
+                                                        EstimateCalculator.formatCurrency(group.clientLaborTotal),
+                                                    style = MonoNumberSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                             Spacer(Modifier.width(8.dp))
                                             Text(
-                                                text = "1 package",
+                                                text = EstimateCalculator.formatCurrency(group.clientGroupTotal),
                                                 style = MonoNumberMedium,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
@@ -628,6 +647,29 @@ fun ClientProposalDocumentCard(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
                             }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
+                                .testTag("proposal_labor_total_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Labor total",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs • included above",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = EstimateCalculator.formatCurrency(calculation.clientLaborTotal),
+                                style = MonoNumberMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
                         }
                     }
                 }

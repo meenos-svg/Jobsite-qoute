@@ -178,7 +178,7 @@ class ProposalViewModeTest {
     }
 
     @Test
-    fun itemizedScopeModeCsv_showsItemsQuantitiesAndApprovedCOs_hidesLaborHoursRatesAndMarkups() {
+    fun itemizedScopeModeCsv_showsItemsQuantitiesLaborAndApprovedCOs_hidesRatesAndMarkups() {
         val calc = EstimateCalculator.calculate(multiCategoryItems, settingsWithMargins)
 
         val approvedCoItems = listOf(
@@ -253,10 +253,20 @@ class ProposalViewModeTest {
         assertFalse(csv.contains("Optional Privacy Trellis"))
         assertFalse(csv.contains("Cedar Privacy Trellis"))
 
-        // Internal unit material costs, labor hours, hourly labor rates, and markup/profit percentages must be hidden
+        // Each itemized line shows client-facing materials $, labor hours, labor $ (marked up) and line total
+        assertTrue(csv.contains("Materials (USD),Labor Hours,Labor (USD),Line Total (USD)"))
+        val beam = calc.lines.first { it.item.id == 1L }
+        assertTrue(
+            csv.contains(
+                "Cedar 2x6 Joist Beam,16,each,${beam.clientMaterialTotal.toPlainString()},6.5," +
+                    "${beam.clientLaborTotal.toPlainString()},${beam.clientLineTotal.toPlainString()}"
+            )
+        )
+        assertTrue(csv.contains("Labor Total,,,,,${EstimateCalculator.formatDecimal(calc.totalLaborHours)},${calc.clientLaborTotal.toPlainString()}"))
+
+        // Internal unit material costs, hourly labor rates, and markup/profit percentages must stay hidden
         assertFalse(csv.contains("33.33"))
         assertFalse(csv.contains("89.95"))
-        assertFalse(csv.contains("Labor Hours"))
         assertFalse(csv.contains("Hourly Rate"))
         assertFalse(csv.contains("Material Markup"))
         assertFalse(csv.contains("Labor Markup"))

@@ -157,6 +157,11 @@ object HelpTopics {
         "For outdoor work, checks the 7-day forecast at the job address and warns about rain, freezing or extreme heat that could delay the job."
     )
 
+    val SentLocked = HelpTopic(
+        "sent_locked", "Locked after sending",
+        "Once a quote is marked Sent, its line items and rates are locked so they match the client's copy. Start a new estimate for the next job, or tap Unlock to edit if you need to revise this one and re-send it."
+    )
+
     // --- Scope / field ---
     val FieldScopeSummary = HelpTopic(
         "field_scope_summary", "Field scope summary",

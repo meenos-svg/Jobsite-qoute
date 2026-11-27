@@ -87,6 +87,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -216,6 +218,11 @@ fun EstimateTabScreen(
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
     var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
+    // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
+    var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
+    val isSentLocked = isSentStatus && unlockedSentEstimateId != activeEstimate?.id
+    val isEditingSentEstimate = isSentStatus && !isSentLocked
     // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
     val jobExtrasExpanded = showJobExtras ||
         state.scopeAiState !is AiTaskState.Idle ||
@@ -229,10 +236,20 @@ fun EstimateTabScreen(
         if (state.receiptScanAiState !is AiTaskState.Idle) index++
         val weather = state.weatherUiState as? WeatherUiState.Loaded
         if (weather != null && weather.assessment.overallRisk != WeatherDelaySeverity.CLEAR) index++
-        index++ // price book sync / unpriced alerts
+        if (isSentLocked) {
+            index += 2 // sent-lock banner + read-only totals
+        } else {
+            if (isEditingSentEstimate) index++ // "editing a sent estimate" notice
+            index++ // price book sync / unpriced alerts
+        }
         index++ // line items header
-        index += if (state.calculation.lines.isEmpty()) 1 else state.calculation.lines.size + 1
-        if (isAdmin) index++ // rates, markups & tax
+        index += when {
+            state.calculation.lines.isNotEmpty() && !isSentLocked -> state.calculation.lines.size + 1 // + quick actions
+            state.calculation.lines.isNotEmpty() -> state.calculation.lines.size
+            !isSentLocked -> 1 // empty quick-start grid
+            else -> 0
+        }
+        if (isAdmin && !isSentLocked) index++ // rates, markups & tax
         if (activeEstimate != null) index++ // quote-to-job banner
         return index
     }
@@ -400,8 +417,25 @@ fun EstimateTabScreen(
                             }
                         }
 
+                        if (isSentLocked && activeEstimate != null) {
+                            item(key = "sent_estimate_locked_banner") {
+                                SentEstimateLockedBanner(
+                                    onStartNewEstimate = { viewModel.createNewEstimate() },
+                                    onUnlock = { unlockedSentEstimateId = activeEstimate.id }
+                                )
+                            }
+                            item(key = "sent_estimate_totals") {
+                                SentEstimateTotalsCard(calculation = state.calculation)
+                            }
+                        }
+                        if (isEditingSentEstimate) {
+                            item(key = "sent_estimate_editing_notice") {
+                                SentEstimateEditingNotice(onLockAgain = { unlockedSentEstimateId = null })
+                            }
+                        }
+
                         // Price Book Sync + Unpriced Alerts
-                        item(key = "quote_rates_and_sync") {
+                        if (!isSentLocked) item(key = "quote_rates_and_sync") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PriceBookSyncCompactBanner(
                                     sync = state.priceBookSync,
@@ -470,7 +504,7 @@ fun EstimateTabScreen(
                                             InfoTip(HelpTopics.LineItems)
                                         }
                                         Text(
-                                            text = "Tap any item to edit inline",
+                                            text = if (isSentLocked) "Locked while sent • unlock above to edit" else "Tap any item to edit inline",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -494,7 +528,7 @@ fun EstimateTabScreen(
                                         }
                                     }
                                     Spacer(Modifier.width(8.dp))
-                                    Button(
+                                    if (!isSentLocked) Button(
                                         onClick = { showAddLineDialog = true },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.primary,
@@ -524,7 +558,7 @@ fun EstimateTabScreen(
                                     LineItemFieldGuide()
                                 }
 
-                                if (isAdmin) {
+                                if (isAdmin && !isSentLocked) {
                                     val isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -588,7 +622,7 @@ fun EstimateTabScreen(
                             }
                         }
 
-                        if (state.calculation.lines.isEmpty()) {
+                        if (state.calculation.lines.isEmpty() && !isSentLocked) {
                             // Guided 2x2 Quick-Start Grid for empty estimates
                             item(key = "empty_quick_start") {
                                 EstimateQuickStartGrid(
@@ -614,7 +648,9 @@ fun EstimateTabScreen(
                                         calcLine.item.id
                                     )
                                 }
-                                EditableLineItemCard(
+                                if (isSentLocked) {
+                                    ReadOnlyLineItemCard(calcLine = calcLine)
+                                } else EditableLineItemCard(
                                     calcLine = calcLine,
                                     hourlyRate = state.calculation.effectiveHourlyRate.toDouble(),
                                     isAdmin = isAdmin,
@@ -645,7 +681,7 @@ fun EstimateTabScreen(
                         }
 
                         // Compact 1-Tap Quick Action Strip below Line Items
-                        if (state.calculation.lines.isNotEmpty()) {
+                        if (state.calculation.lines.isNotEmpty() && !isSentLocked) {
                             item(key = "quote_quick_actions") {
                                 QuoteQuickActionStrip(
                                     canSaveTemplate = state.lineItems.isNotEmpty(),
@@ -667,7 +703,7 @@ fun EstimateTabScreen(
                         }
 
                         // Collapsible Rates, Markups & Tax Accordion (Admin-only, near quote totals/summary)
-                        if (isAdmin) {
+                        if (isAdmin && !isSentLocked) {
                             item(key = "quote_rates_markups_tax_accordion") {
                                 RatesMarkupsTaxAccordionCard(
                                     settings = state.settings,
@@ -726,7 +762,7 @@ fun EstimateTabScreen(
                                     hasFieldNotes = activeEstimate?.scopeNotes?.isNotBlank() == true ||
                                         state.pendingQuickNotes.isNotEmpty(),
                                     legacyPhotoCount = legacyOnlyPhotoCount,
-                                    onGenerateScope = if (isAdmin) {
+                                    onGenerateScope = if (isAdmin && !isSentLocked) {
                                         { viewModel.generateScopeFromPhotosAndNotes() }
                                     } else null,
                                     onDismissScopeError = { viewModel.dismissScopeError() },
@@ -755,7 +791,7 @@ fun EstimateTabScreen(
                             }
 
                             // Compact AI Scope Modifier directly below "Generate Scope from Photos & Notes" (Admin-only)
-                            if (isAdmin) {
+                            if (isAdmin && !isSentLocked) {
                                 item(key = "ai_scope_modifier_card") {
                                     AiScopeModifierCard(
                                         estimateId = activeEstimate?.id,
@@ -1491,6 +1527,190 @@ fun EstimateTabScreen(
             },
             onDismiss = { zoomViewerPhotoId = null }
         )
+    }
+}
+
+@Composable
+private fun SentEstimateLockedBanner(
+    onStartNewEstimate: () -> Unit,
+    onUnlock: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sent_estimate_locked_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "Sent to client — locked",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                InfoTip(HelpTopics.SentLocked)
+            }
+            Text(
+                text = "This quote matches what the client received, so it can't be changed by accident.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Button(
+                onClick = onStartNewEstimate,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("sent_estimate_start_new_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Start New Estimate", fontWeight = FontWeight.Bold)
+            }
+            TextButton(
+                onClick = onUnlock,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("sent_estimate_unlock_button")
+            ) {
+                Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Unlock to edit")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SentEstimateEditingNotice(onLockAgain: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sent_estimate_editing_notice")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.LockOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Editing a sent quote. The client still has the old version, so re-send when you're done.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onLockAgain) { Text("Lock") }
+        }
+    }
+}
+
+/** Read-only totals for a sent estimate: item count, labor hours, labor/material cost, markup, tax and total. */
+@Composable
+private fun SentEstimateTotalsCard(calculation: com.example.domain.EstimateCalculation) {
+    val rows = listOf(
+        "Line items" to calculation.lines.size.toString(),
+        "Labor hours" to "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs",
+        "Labor" to EstimateCalculator.formatCurrency(calculation.laborSubtotal),
+        "Materials" to EstimateCalculator.formatCurrency(calculation.materialSubtotal),
+        "Markup" to EstimateCalculator.formatCurrency(calculation.totalMarkup),
+        "Tax" to EstimateCalculator.formatCurrency(calculation.taxAmount)
+    )
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sent_estimate_totals")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            rows.forEach { (label, value) ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(text = value, style = MonoNumberMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Quoted total",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = EstimateCalculator.formatCurrency(calculation.grandTotal),
+                    style = MonoNumberLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+/** Non-editable line item row shown while a sent estimate is locked. */
+@Composable
+private fun ReadOnlyLineItemCard(calcLine: com.example.domain.CalculatedLineItem) {
+    val item = calcLine.item
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("readonly_line_item_${item.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.itemName.ifBlank { "Line item" },
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = EstimateCalculator.formatCurrency(calcLine.lineTotal),
+                    style = MonoNumberMedium
+                )
+            }
+            Text(
+                text = "${item.category.ifBlank { "General" }} • ${calcLine.billedQty} ${item.unit} × " +
+                    EstimateCalculator.formatCurrency(item.unitMaterialCost) +
+                    " • ${EstimateCalculator.formatDecimal(item.laborHours)} labor hrs (" +
+                    EstimateCalculator.formatCurrency(calcLine.lineLaborCost) + ")",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
