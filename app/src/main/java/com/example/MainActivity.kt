@@ -1,5 +1,9 @@
 package com.example
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.ui.theme.OutdoorModeState
+import com.example.ui.theme.LocalOutdoorMode
+import com.example.ui.theme.DisplayPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -83,8 +87,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            JobSiteQuoteTheme {
-                JobSiteRoot()
+            var outdoorMode by remember { mutableStateOf(DisplayPreferences.isOutdoorMode(this@MainActivity)) }
+            val outdoorModeState = remember(outdoorMode) {
+                OutdoorModeState(enabled = outdoorMode) { enabled ->
+                    outdoorMode = enabled
+                    DisplayPreferences.setOutdoorMode(this@MainActivity, enabled)
+                }
+            }
+            JobSiteQuoteTheme(highContrast = outdoorMode) {
+                CompositionLocalProvider(LocalOutdoorMode provides outdoorModeState) {
+                    JobSiteRoot()
+                }
             }
         }
     }

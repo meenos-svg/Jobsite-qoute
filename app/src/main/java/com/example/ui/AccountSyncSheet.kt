@@ -1,5 +1,11 @@
 package com.example.ui
 
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import com.example.ui.theme.LocalOutdoorMode
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -332,6 +338,43 @@ fun AccountSyncSheet(
                         color = statusFg.copy(alpha = 0.88f)
                     )
                 }
+            }
+
+            HorizontalDivider()
+
+            // Device display setting: high-contrast colors for reading in direct sunlight
+            val outdoorMode = LocalOutdoorMode.current
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = outdoorMode.enabled,
+                        role = Role.Switch,
+                        onValueChange = { outdoorMode.setEnabled(it) }
+                    )
+                    .heightIn(min = 56.dp)
+                    .testTag("outdoor_mode_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.WbSunny,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Outdoor mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "High-contrast colors for bright sunlight. Saved on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = outdoorMode.enabled, onCheckedChange = null)
             }
 
             HorizontalDivider()

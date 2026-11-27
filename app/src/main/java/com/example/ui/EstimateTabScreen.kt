@@ -80,12 +80,20 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,7 +206,6 @@ fun EstimateTabScreen(
     val defaultSection = if (isAdmin) EstimateWorkspaceSection.QUOTE else EstimateWorkspaceSection.SCOPE
     var activeSection by remember { mutableStateOf(defaultSection) }
     var editingLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
-    var pendingDeleteLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
     var showAddLineDialog by remember { mutableStateOf(false) }
     var showClientPickerMenu by remember { mutableStateOf(false) }
     var showTemplatesLibrary by remember { mutableStateOf(false) }
@@ -207,6 +214,28 @@ fun EstimateTabScreen(
     var pendingApplyTemplate by remember { mutableStateOf<EstimateTemplateSummary?>(null) }
     var addPhotoTarget by remember { mutableStateOf<PhotoAttachmentTarget?>(null) }
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
+    var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
+    var showFieldGuide by rememberSaveable { mutableStateOf(false) }
+    // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
+    val jobExtrasExpanded = showJobExtras ||
+        state.scopeAiState !is AiTaskState.Idle ||
+        state.scopeModifyAiState !is AiTaskState.Idle ||
+        state.pendingScopeModification != null ||
+        state.receiptScanAiState !is AiTaskState.Idle
+
+    // Mirrors the item order of the QUOTE section below; keep in sync if items are added/reordered there.
+    fun quoteExtrasHeaderIndex(): Int {
+        var index = 0
+        if (state.receiptScanAiState !is AiTaskState.Idle) index++
+        val weather = state.weatherUiState as? WeatherUiState.Loaded
+        if (weather != null && weather.assessment.overallRisk != WeatherDelaySeverity.CLEAR) index++
+        index++ // price book sync / unpriced alerts
+        index++ // line items header
+        index += if (state.calculation.lines.isEmpty()) 1 else state.calculation.lines.size + 1
+        if (isAdmin) index++ // rates, markups & tax
+        if (activeEstimate != null) index++ // quote-to-job banner
+        return index
+    }
 
     LaunchedEffect(isAdmin) {
         if (!isAdmin && activeSection == EstimateWorkspaceSection.QUOTE) {
@@ -358,32 +387,6 @@ fun EstimateTabScreen(
 
                 when (activeSection) {
                     EstimateWorkspaceSection.QUOTE -> {
-                        // Prominent Quote-to-Job Lifecycle CTA ("Mark Quote Won -> Start Job")
-                        activeEstimate?.let { est ->
-                            item(key = "quote_convert_to_active_job_banner") {
-                                ConvertQuoteToJobBannerCard(
-                                    estimate = est,
-                                    calculation = state.calculation,
-                                    isAdmin = state.cloudSyncState.isAdmin,
-                                    isSyncedToCompanyJobs = est.id in state.cloudSyncState.syncedActiveJobEstimateIds,
-                                    testTagPrefix = "estimate",
-                                    onConvertQuoteToActiveJob = {
-                                        viewModel.convertQuoteToActiveJob(est.id)
-                                    },
-                                    onMarkProposalSent = {
-                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.PROPOSAL_SENT)
-                                    },
-                                    onMarkCompleted = {
-                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.COMPLETED)
-                                    },
-                                    onOpenFieldScope = {
-                                        activeSection = EstimateWorkspaceSection.SCOPE
-                                        coroutineScope.launch { listState.scrollToItem(0) }
-                                    }
-                                )
-                            }
-                        }
-
                         // Contextual Weather Alert Strip (only shown when rain/temp risk is detected)
                         if (loadedWeather != null && loadedWeather.assessment.overallRisk != WeatherDelaySeverity.CLEAR) {
                             item(key = "quote_weather_alert_strip") {
@@ -392,43 +395,6 @@ fun EstimateTabScreen(
                                     onViewForecast = {
                                         activeSection = EstimateWorkspaceSection.DETAILS
                                         coroutineScope.launch { listState.scrollToItem(1) }
-                                    }
-                                )
-                            }
-                        }
-
-                        if (state.calculation.lines.isEmpty()) {
-                            // Guided 2x2 Quick-Start Grid for empty estimates
-                            item(key = "empty_quick_start") {
-                                EstimateQuickStartGrid(
-                                    templateCount = state.estimateTemplates.size,
-                                    onOpenTemplates = { showTemplatesLibrary = true },
-                                    onOpenAiTakeoff = {
-                                        coroutineScope.launch { listState.animateScrollToItem(3) }
-                                    },
-                                    onOpenBarcodeScanner = {
-                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
-                                    },
-                                    onAddManualItem = { showAddLineDialog = true }
-                                )
-                            }
-                        } else {
-                            // Compact 1-Tap Quick Action Strip above Line Items
-                            item(key = "quote_quick_actions") {
-                                QuoteQuickActionStrip(
-                                    canSaveTemplate = state.lineItems.isNotEmpty(),
-                                    onAddManualItem = { showAddLineDialog = true },
-                                    onOpenTemplates = { showTemplatesLibrary = true },
-                                    onScanLabel = {
-                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
-                                    },
-                                    onSaveAsTemplate = {
-                                        editingTemplate = null
-                                        showSaveTemplateDialog = true
-                                    },
-                                    onOpenFieldCapture = {
-                                        activeSection = EstimateWorkspaceSection.FIELD
-                                        coroutineScope.launch { listState.scrollToItem(0) }
                                     }
                                 )
                             }
@@ -478,68 +444,6 @@ fun EstimateTabScreen(
                             }
                         }
 
-                        // Unified Project Photo Gallery (Before / During / After / Issue + AI Scope Takeoff) above Scope Line Items
-                        item(key = "project_photo_gallery") {
-                            ProjectPhotoGalleryCard(
-                                estimateId = activeEstimate?.id,
-                                photos = state.projectPhotos,
-                                isAdmin = isAdmin,
-                                scopeAiState = state.scopeAiState,
-                                hasFieldNotes = activeEstimate?.scopeNotes?.isNotBlank() == true ||
-                                    state.pendingQuickNotes.isNotEmpty(),
-                                legacyPhotoCount = legacyOnlyPhotoCount,
-                                onGenerateScope = if (isAdmin) {
-                                    { viewModel.generateScopeFromPhotosAndNotes() }
-                                } else null,
-                                onDismissScopeError = { viewModel.dismissScopeError() },
-                                onAddPhotos = { uris, category, caption, tempFile, onSaved ->
-                                    viewModel.addProjectGalleryPhotos(
-                                        uris = uris,
-                                        category = category,
-                                        caption = caption,
-                                        tempFileToDelete = tempFile,
-                                        onSaved = onSaved
-                                    )
-                                },
-                                onUpdatePhoto = { photo, category, caption ->
-                                    viewModel.updateProjectPhoto(
-                                        photo = photo,
-                                        newCategory = category,
-                                        newCaption = caption
-                                    )
-                                },
-                                onDeletePhoto = { photo ->
-                                    viewModel.deleteProjectPhoto(photo)
-                                },
-                                onOpenZoomViewer = { photo -> zoomViewerPhotoId = photo.id },
-                                onNotify = { viewModel.notifyMessage(it) }
-                            )
-                        }
-
-                        // Compact AI Scope Modifier directly below "Generate Scope from Photos & Notes" (Admin-only)
-                        if (isAdmin) {
-                            item(key = "ai_scope_modifier_card") {
-                                AiScopeModifierCard(
-                                    estimateId = activeEstimate?.id,
-                                    scopeModifyAiState = state.scopeModifyAiState,
-                                    pendingModification = state.pendingScopeModification,
-                                    onRequestModification = { instruction ->
-                                        viewModel.requestScopeModification(instruction)
-                                    },
-                                    onApplyModification = {
-                                        viewModel.applyPendingScopeModification()
-                                    },
-                                    onCancelModification = {
-                                        viewModel.dismissPendingScopeModification()
-                                    },
-                                    onDismissError = {
-                                        viewModel.dismissScopeModifyError()
-                                    },
-                                    onNotify = { viewModel.notifyMessage(it) }
-                                )
-                            }
-                        }
-
                         // Explicit Scope Line Items Header with "+ Add Item" & Inline Scan Controls (replaces floating FAB)
                         item(key = "line_items_section_title") {
                             Column(
@@ -564,6 +468,24 @@ fun EstimateTabScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        TextButton(
+                                            onClick = { showFieldGuide = !showFieldGuide },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("line_item_field_guide_toggle")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (showFieldGuide) "Hide field guide" else "What do these fields mean?",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Button(
@@ -590,6 +512,10 @@ fun EstimateTabScreen(
                                             maxLines = 1
                                         )
                                     }
+                                }
+
+                                if (showFieldGuide) {
+                                    LineItemFieldGuide()
                                 }
 
                                 if (isAdmin) {
@@ -656,6 +582,24 @@ fun EstimateTabScreen(
                             }
                         }
 
+                        if (state.calculation.lines.isEmpty()) {
+                            // Guided 2x2 Quick-Start Grid for empty estimates
+                            item(key = "empty_quick_start") {
+                                EstimateQuickStartGrid(
+                                    templateCount = state.estimateTemplates.size,
+                                    onOpenTemplates = { showTemplatesLibrary = true },
+                                    onOpenAiTakeoff = {
+                                        showJobExtras = true
+                                        coroutineScope.launch { listState.animateScrollToItem(quoteExtrasHeaderIndex() + 1) }
+                                    },
+                                    onOpenBarcodeScanner = {
+                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
+                                    },
+                                    onAddManualItem = { showAddLineDialog = true }
+                                )
+                            }
+                        }
+
                         if (state.calculation.lines.isNotEmpty()) {
                             items(state.calculation.lines, key = { it.item.id }) { calcLine ->
                                 val itemPhotos = remember(state.projectPhotos, calcLine.item.id) {
@@ -689,7 +633,29 @@ fun EstimateTabScreen(
                                         viewModel.updateLineItemDetails(calcLine.item.copy(unit = newUnit))
                                     },
                                     onEditDetails = { editingLineItem = calcLine.item },
-                                    onDelete = { pendingDeleteLineItem = calcLine.item }
+                                    onDelete = { viewModel.deleteLineItem(calcLine.item.id) }
+                                )
+                            }
+                        }
+
+                        // Compact 1-Tap Quick Action Strip below Line Items
+                        if (state.calculation.lines.isNotEmpty()) {
+                            item(key = "quote_quick_actions") {
+                                QuoteQuickActionStrip(
+                                    canSaveTemplate = state.lineItems.isNotEmpty(),
+                                    onAddManualItem = { showAddLineDialog = true },
+                                    onOpenTemplates = { showTemplatesLibrary = true },
+                                    onScanLabel = {
+                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
+                                    },
+                                    onSaveAsTemplate = {
+                                        editingTemplate = null
+                                        showSaveTemplateDialog = true
+                                    },
+                                    onOpenFieldCapture = {
+                                        activeSection = EstimateWorkspaceSection.FIELD
+                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                    }
                                 )
                             }
                         }
@@ -707,30 +673,130 @@ fun EstimateTabScreen(
                             }
                         }
 
-                        // Internal Job Receipts & Actual Material Spend Tracker (never alters client Proposal)
+                        // Prominent Quote-to-Job Lifecycle CTA ("Mark Quote Won -> Start Job")
                         activeEstimate?.let { est ->
-                            item(key = "quote_job_receipts_card") {
-                                JobReceiptsCard(
-                                    estimateId = est.id,
-                                    receipts = state.activeJobReceipts,
-                                    estimatedMaterialBudget = state.calculation.materialSubtotal,
+                            item(key = "quote_convert_to_active_job_banner") {
+                                ConvertQuoteToJobBannerCard(
+                                    estimate = est,
+                                    calculation = state.calculation,
                                     isAdmin = state.cloudSyncState.isAdmin,
-                                    isOnline = state.priceBookSync.isOnline,
-                                    cloudSyncState = state.cloudSyncState,
-                                    onScanReceipt = { requestCameraForReceiptScan() },
-                                    onAddManualReceipt = { vendor, date, total, notes ->
-                                        viewModel.logManualJobReceipt(
-                                            estimateId = est.id,
-                                            vendorName = vendor,
-                                            receiptDate = date,
-                                            totalAmount = total,
-                                            notes = notes
-                                        )
+                                    isSyncedToCompanyJobs = est.id in state.cloudSyncState.syncedActiveJobEstimateIds,
+                                    testTagPrefix = "estimate",
+                                    onConvertQuoteToActiveJob = {
+                                        viewModel.convertQuoteToActiveJob(est.id)
                                     },
-                                    onDeleteReceipt = { receiptId ->
-                                        viewModel.deleteJobReceipt(receiptId)
+                                    onMarkProposalSent = {
+                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.PROPOSAL_SENT)
+                                    },
+                                    onMarkCompleted = {
+                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.COMPLETED)
+                                    },
+                                    onOpenFieldScope = {
+                                        activeSection = EstimateWorkspaceSection.SCOPE
+                                        coroutineScope.launch { listState.scrollToItem(0) }
                                     }
                                 )
+                            }
+                        }
+
+                        // Collapsible "Photos, AI scope & receipts" section keeps line items + totals up top
+                        item(key = "quote_job_extras_header") {
+                            JobExtrasToggleHeader(
+                                expanded = jobExtrasExpanded,
+                                photoCount = state.projectPhotos.size,
+                                receiptCount = state.activeJobReceipts.size,
+                                onToggle = { showJobExtras = !showJobExtras }
+                            )
+                        }
+
+                        if (jobExtrasExpanded) {
+                            // Unified Project Photo Gallery (Before / During / After / Issue + AI Scope Takeoff) above Scope Line Items
+                            item(key = "project_photo_gallery") {
+                                ProjectPhotoGalleryCard(
+                                    estimateId = activeEstimate?.id,
+                                    photos = state.projectPhotos,
+                                    isAdmin = isAdmin,
+                                    scopeAiState = state.scopeAiState,
+                                    hasFieldNotes = activeEstimate?.scopeNotes?.isNotBlank() == true ||
+                                        state.pendingQuickNotes.isNotEmpty(),
+                                    legacyPhotoCount = legacyOnlyPhotoCount,
+                                    onGenerateScope = if (isAdmin) {
+                                        { viewModel.generateScopeFromPhotosAndNotes() }
+                                    } else null,
+                                    onDismissScopeError = { viewModel.dismissScopeError() },
+                                    onAddPhotos = { uris, category, caption, tempFile, onSaved ->
+                                        viewModel.addProjectGalleryPhotos(
+                                            uris = uris,
+                                            category = category,
+                                            caption = caption,
+                                            tempFileToDelete = tempFile,
+                                            onSaved = onSaved
+                                        )
+                                    },
+                                    onUpdatePhoto = { photo, category, caption ->
+                                        viewModel.updateProjectPhoto(
+                                            photo = photo,
+                                            newCategory = category,
+                                            newCaption = caption
+                                        )
+                                    },
+                                    onDeletePhoto = { photo ->
+                                        viewModel.deleteProjectPhoto(photo)
+                                    },
+                                    onOpenZoomViewer = { photo -> zoomViewerPhotoId = photo.id },
+                                    onNotify = { viewModel.notifyMessage(it) }
+                                )
+                            }
+
+                            // Compact AI Scope Modifier directly below "Generate Scope from Photos & Notes" (Admin-only)
+                            if (isAdmin) {
+                                item(key = "ai_scope_modifier_card") {
+                                    AiScopeModifierCard(
+                                        estimateId = activeEstimate?.id,
+                                        scopeModifyAiState = state.scopeModifyAiState,
+                                        pendingModification = state.pendingScopeModification,
+                                        onRequestModification = { instruction ->
+                                            viewModel.requestScopeModification(instruction)
+                                        },
+                                        onApplyModification = {
+                                            viewModel.applyPendingScopeModification()
+                                        },
+                                        onCancelModification = {
+                                            viewModel.dismissPendingScopeModification()
+                                        },
+                                        onDismissError = {
+                                            viewModel.dismissScopeModifyError()
+                                        },
+                                        onNotify = { viewModel.notifyMessage(it) }
+                                    )
+                                }
+                            }
+
+                            // Internal Job Receipts & Actual Material Spend Tracker (never alters client Proposal)
+                            activeEstimate?.let { est ->
+                                item(key = "quote_job_receipts_card") {
+                                    JobReceiptsCard(
+                                        estimateId = est.id,
+                                        receipts = state.activeJobReceipts,
+                                        estimatedMaterialBudget = state.calculation.materialSubtotal,
+                                        isAdmin = state.cloudSyncState.isAdmin,
+                                        isOnline = state.priceBookSync.isOnline,
+                                        cloudSyncState = state.cloudSyncState,
+                                        onScanReceipt = { requestCameraForReceiptScan() },
+                                        onAddManualReceipt = { vendor, date, total, notes ->
+                                            viewModel.logManualJobReceipt(
+                                                estimateId = est.id,
+                                                vendorName = vendor,
+                                                receiptDate = date,
+                                                totalAmount = total,
+                                                notes = notes
+                                            )
+                                        },
+                                        onDeleteReceipt = { receiptId ->
+                                            viewModel.deleteJobReceipt(receiptId)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -798,7 +864,8 @@ fun EstimateTabScreen(
                                 onOpenPhotos = if (isAdmin) {
                                     {
                                         activeSection = EstimateWorkspaceSection.QUOTE
-                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                        showJobExtras = true
+                                        coroutineScope.launch { listState.scrollToItem(quoteExtrasHeaderIndex() + 1) }
                                     }
                                 } else {
                                     {
@@ -1192,16 +1259,39 @@ fun EstimateTabScreen(
                         .height(48.dp)
                         .testTag("view_proposal_quick_button")
                 ) {
-                    Text("Proposal")
+                    Text("Preview & Send", maxLines = 1)
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open Client Proposal",
+                        contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
+        } else if (activeEstimate != null) {
+            // Crew members don't see pricing, but can still open the client proposal
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onJumpToProposal,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("crew_view_proposal_button")
+                ) {
+                    Text("View proposal")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 
@@ -1390,20 +1480,85 @@ fun EstimateTabScreen(
             onDismiss = { zoomViewerPhotoId = null }
         )
     }
+}
 
-    pendingDeleteLineItem?.let { item ->
-        DeleteConfirmationDialog(
-            entityLabel = "Line Item",
-            itemName = item.itemName.ifBlank { "Scope Line Item" },
-            consequenceDetail = "This line item will be removed from the estimate and job totals.",
-            testTagPrefix = "line_item",
-            onConfirm = {
-                val targetId = item.id
-                pendingDeleteLineItem = null
-                viewModel.deleteLineItem(targetId)
-            },
-            onDismiss = { pendingDeleteLineItem = null }
-        )
+@Composable
+private fun LineItemFieldGuide() {
+    val entries = listOf(
+        "Qty" to "How much the job needs, in the item's unit (boards, sq ft, boxes…).",
+        "Waste %" to "Extra material for cuts and mistakes. 10% is typical for lumber and tile. Billed qty rounds up to whole units.",
+        "Unit $" to "Your cost per unit, before markup. Markup and tax are added from Rates & Tax.",
+        "Labor Hr" to "Total hours of work for this line (not per unit), billed at your hourly rate."
+    )
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("line_item_field_guide")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            entries.forEach { (term, meaning) ->
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(term) }
+                        append(" — ")
+                        append(meaning)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun JobExtrasToggleHeader(
+    expanded: Boolean,
+    photoCount: Int,
+    receiptCount: Int,
+    onToggle: () -> Unit
+) {
+    val summary = buildList {
+        add(if (photoCount == 1) "1 photo" else "$photoCount photos")
+        add("AI scope")
+        add(if (receiptCount == 1) "1 receipt" else "$receiptCount receipts")
+    }.joinToString(" • ")
+    Surface(
+        onClick = onToggle,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .testTag("quote_job_extras_toggle")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Photos, AI scope & receipts",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null
+            )
+        }
     }
 }
 
@@ -1947,6 +2102,12 @@ private fun LineItemDetailDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Text(
+                    text = "Waste % adds extra material for cuts and mistakes (billed qty rounds up to whole units). " +
+                        "Unit $ is your cost per unit before markup. Labor Hr is total hours for this line, not per unit.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -1965,6 +2126,7 @@ private fun LineItemDetailDialog(
                         value = verificationNote,
                         onValueChange = { verificationNote = it },
                         label = { Text("Verification / Exclusion Note") },
+                        supportingText = { Text("Printed on the client proposal, e.g. \"Subfloor condition unknown until demo.\"") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )

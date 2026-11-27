@@ -1,5 +1,10 @@
 package com.example.ui
 
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -111,6 +116,20 @@ fun JobSiteApp(
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        // collectLatest: a newer undo replaces an older one instead of queueing behind it
+        viewModel.undoSnackbarEvents.collectLatest { event ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = event.message,
+                actionLabel = event.actionLabel,
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) event.onUndo()
         }
     }
 
@@ -346,7 +365,12 @@ fun JobSiteApp(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.AccountCircle,
-                                        contentDescription = stringResource(R.string.account_open_cd),
+                                        contentDescription = stringResource(R.string.account_open_cd) + ". " + when (state.cloudSyncState.status) {
+                                            CloudSyncStatus.SYNCED -> "All changes synced"
+                                            CloudSyncStatus.SYNCING, CloudSyncStatus.INITIALIZING -> "Syncing"
+                                            CloudSyncStatus.OFFLINE -> "Offline, changes saved on this device"
+                                            CloudSyncStatus.ERROR -> "Sync problem, tap for details"
+                                        },
                                         tint = MaterialTheme.colorScheme.onSecondary,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -367,10 +391,9 @@ fun JobSiteApp(
             bottomBar = {
                 if (!useNavRail) {
                     val visibleTabs = remember(state.cloudSyncState.isAdmin) {
-                        if (state.cloudSyncState.isAdmin) {
-                            AppTab.entries
-                        } else {
-                            AppTab.entries.filter { it != AppTab.PROFIT_LOSS }
+                        AppTab.entries.filter { tab ->
+                            tab.showInNavigation &&
+                                (state.cloudSyncState.isAdmin || tab != AppTab.PROFIT_LOSS)
                         }
                     }
                     NavigationBar(
@@ -378,7 +401,7 @@ fun JobSiteApp(
                         windowInsets = WindowInsets.navigationBars
                     ) {
                         visibleTabs.forEach { tab ->
-                            val selected = state.selectedTab == tab
+                            val selected = state.selectedTab.navigationTab == tab
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
@@ -419,10 +442,9 @@ fun JobSiteApp(
             ) {
                 if (useNavRail) {
                     val visibleTabs = remember(state.cloudSyncState.isAdmin) {
-                        if (state.cloudSyncState.isAdmin) {
-                            AppTab.entries
-                        } else {
-                            AppTab.entries.filter { it != AppTab.PROFIT_LOSS }
+                        AppTab.entries.filter { tab ->
+                            tab.showInNavigation &&
+                                (state.cloudSyncState.isAdmin || tab != AppTab.PROFIT_LOSS)
                         }
                     }
                     NavigationRail(
@@ -431,7 +453,7 @@ fun JobSiteApp(
                     ) {
                         Spacer(Modifier.size(12.dp))
                         visibleTabs.forEach { tab ->
-                            val selected = state.selectedTab == tab
+                            val selected = state.selectedTab.navigationTab == tab
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
@@ -538,10 +560,15 @@ fun JobSiteApp(
                                     state = state,
                                     viewModel = viewModel
                                 )
-                                AppTab.PROPOSAL -> ProposalTabScreen(
-                                    state = state,
-                                    viewModel = viewModel
-                                )
+                                AppTab.PROPOSAL -> Column(modifier = Modifier.fillMaxSize()) {
+                                    BackHandler { viewModel.selectTab(AppTab.ESTIMATE) }
+                                    ProposalBackBar(onBack = { viewModel.selectTab(AppTab.ESTIMATE) })
+                                    ProposalTabScreen(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                                 AppTab.PROFIT_LOSS -> if (state.cloudSyncState.isAdmin) {
                                     ProfitLossTabScreen(
                                         state = state,
@@ -701,4 +728,34 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.PRICE_BOOK -> if (selected) Icons.Filled.Inventory2 else Icons.Outlined.Inventory2
     AppTab.PROPOSAL -> if (selected) Icons.Filled.Description else Icons.Outlined.Description
     AppTab.PROFIT_LOSS -> if (selected) Icons.Filled.BarChart else Icons.Outlined.BarChart
+}
+
+@Composable
+private fun ProposalBackBar(onBack: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("proposal_back_to_estimate")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to estimate"
+                )
+            }
+            Text(
+                text = "Proposal preview",
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+    }
 }
