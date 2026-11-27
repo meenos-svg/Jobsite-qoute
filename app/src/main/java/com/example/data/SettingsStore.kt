@@ -17,6 +17,13 @@ private val Context.jobSiteDataStore: DataStore<Preferences> by preferencesDataS
     name = "jobsite_quote_settings"
 )
 
+data class CachedCustomGeminiConfig(
+    val apiKey: String,
+    val testStatus: String,
+    val testMessage: String,
+    val testedAtMs: Long?
+)
+
 class SettingsStore(private val context: Context) {
 
     private object Keys {
@@ -40,6 +47,12 @@ class SettingsStore(private val context: Context) {
         val ACTIVE_ESTIMATE_ID = longPreferencesKey("active_estimate_id")
         val LAST_SIGNED_IN_UID = stringPreferencesKey("last_signed_in_uid")
         val LAST_ACTIVE_COMPANY_ID = stringPreferencesKey("last_active_company_id")
+        val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("admin_custom_gemini_api_key")
+        val CUSTOM_GEMINI_KEY_UID = stringPreferencesKey("admin_custom_gemini_key_uid")
+        val CUSTOM_GEMINI_KEY_COMPANY_ID = stringPreferencesKey("admin_custom_gemini_key_company_id")
+        val CUSTOM_GEMINI_TEST_STATUS = stringPreferencesKey("admin_custom_gemini_test_status")
+        val CUSTOM_GEMINI_TEST_MESSAGE = stringPreferencesKey("admin_custom_gemini_test_message")
+        val CUSTOM_GEMINI_TESTED_AT_MS = longPreferencesKey("admin_custom_gemini_tested_at_ms")
     }
 
     val settingsFlow: Flow<GlobalSettings> = context.jobSiteDataStore.data.map { prefs ->
@@ -124,6 +137,57 @@ class SettingsStore(private val context: Context) {
     suspend fun setLastActiveCompanyId(companyId: String) {
         context.jobSiteDataStore.edit { prefs ->
             prefs[Keys.LAST_ACTIVE_COMPANY_ID] = companyId
+        }
+    }
+
+    suspend fun getCachedAdminGeminiConfig(uid: String, companyId: String): CachedCustomGeminiConfig? {
+        if (uid.isBlank() || companyId.isBlank()) return null
+        val prefs = context.jobSiteDataStore.data.first()
+        val cachedUid = prefs[Keys.CUSTOM_GEMINI_KEY_UID].orEmpty()
+        val cachedCompanyId = prefs[Keys.CUSTOM_GEMINI_KEY_COMPANY_ID].orEmpty()
+        val cachedKey = prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        if (cachedUid != uid || cachedCompanyId != companyId || cachedKey.isBlank()) {
+            return null
+        }
+        return CachedCustomGeminiConfig(
+            apiKey = cachedKey,
+            testStatus = prefs[Keys.CUSTOM_GEMINI_TEST_STATUS] ?: CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+            testMessage = prefs[Keys.CUSTOM_GEMINI_TEST_MESSAGE].orEmpty(),
+            testedAtMs = prefs[Keys.CUSTOM_GEMINI_TESTED_AT_MS]
+        )
+    }
+
+    suspend fun saveCachedAdminGeminiConfig(
+        uid: String,
+        companyId: String,
+        apiKey: String,
+        testStatus: String,
+        testMessage: String,
+        testedAtMs: Long?
+    ) {
+        if (uid.isBlank() || companyId.isBlank() || apiKey.isBlank()) return
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_GEMINI_KEY_UID] = uid
+            prefs[Keys.CUSTOM_GEMINI_KEY_COMPANY_ID] = companyId
+            prefs[Keys.CUSTOM_GEMINI_API_KEY] = apiKey.trim()
+            prefs[Keys.CUSTOM_GEMINI_TEST_STATUS] = CloudCompanyPrivateAiConfig.normalizeTestStatus(testStatus)
+            prefs[Keys.CUSTOM_GEMINI_TEST_MESSAGE] = testMessage.trim()
+            if (testedAtMs != null && testedAtMs >= 0L) {
+                prefs[Keys.CUSTOM_GEMINI_TESTED_AT_MS] = testedAtMs
+            } else {
+                prefs.remove(Keys.CUSTOM_GEMINI_TESTED_AT_MS)
+            }
+        }
+    }
+
+    suspend fun clearCachedAdminGeminiConfig() {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs.remove(Keys.CUSTOM_GEMINI_API_KEY)
+            prefs.remove(Keys.CUSTOM_GEMINI_KEY_UID)
+            prefs.remove(Keys.CUSTOM_GEMINI_KEY_COMPANY_ID)
+            prefs.remove(Keys.CUSTOM_GEMINI_TEST_STATUS)
+            prefs.remove(Keys.CUSTOM_GEMINI_TEST_MESSAGE)
+            prefs.remove(Keys.CUSTOM_GEMINI_TESTED_AT_MS)
         }
     }
 

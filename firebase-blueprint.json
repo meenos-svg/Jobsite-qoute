@@ -1055,6 +1055,62 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CompanyPrivateAiConfig": {
+      "title": "CompanyPrivateAiConfig",
+      "description": "Admin-only custom Gemini API key (BYOK) configuration stored strictly under companies/{companyId}/private/ai_config.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "description": "Parent company workspace ID."
+        },
+        "customApiKey": {
+          "type": "string",
+          "description": "Admin-provided Gemini API key (AQ. or AIza format)."
+        },
+        "keyHintLast4": {
+          "type": "string",
+          "description": "Last 4 characters of the configured custom key."
+        },
+        "lastTestStatus": {
+          "type": "string",
+          "enum": ["untested", "connected", "error"],
+          "description": "Most recent connection test status."
+        },
+        "lastTestMessage": {
+          "type": "string",
+          "description": "Most recent test result summary or exact API error."
+        },
+        "lastTestedAtMs": {
+          "type": "integer",
+          "description": "Optional epoch milliseconds timestamp of the last test."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Admin UID who last saved or tested the key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on each update."
+        }
+      },
+      "required": [
+        "companyId",
+        "customApiKey",
+        "keyHintLast4",
+        "lastTestStatus",
+        "lastTestMessage",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1117,6 +1173,10 @@
     "/companies/{companyId}/receipts/{receiptId}": {
       "schema": { "$ref": "#/entities/CloudJobReceipt" },
       "description": "Company-scoped internal job receipts and actual material spend linked to estimates."
+    },
+    "/companies/{companyId}/private/{configId}": {
+      "schema": { "$ref": "#/entities/CompanyPrivateAiConfig" },
+      "description": "Admin-only private configuration documents (specifically ai_config for Custom Gemini API Key BYOK)."
     }
   }
 }

@@ -1,7 +1,10 @@
 package com.example.data
 
 import android.util.Log
+import com.example.domain.RawScopeModificationResult
+import com.example.domain.RawScopeModificationUpdate
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -16,11 +19,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
@@ -30,8 +36,290 @@ private const val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS = 25_000L
 private const val PRIMARY_STREAM_TIMEOUT_MS = 45_000L
 private const val FALLBACK_STREAM_TIMEOUT_MS = 20_000L
 private const val AI_TIMEOUT_MS = 45_000L
+internal const val BATCH_ITEM_TIMEOUT_MS = 15_000L
+internal const val BATCH_ITEM_PACE_DELAY_MS = 650L
+internal const val BATCH_ITEM_FAILURE_PAUSE_MS = 500L
+internal const val RATE_LIMIT_RETRY_DELAY_MS = 1_500L
+
+/**
+ * Read-only diagnostic summary of the active Firebase AI Logic configuration
+ * shown to Company Admins in Business Info & Settings.
+ */
+data class ActiveGeminiDiagnostic(
+    val maskedKey: String,
+    val isMissing: Boolean,
+    val projectId: String,
+    val authMode: String = "Firebase AI Logic (App Check)"
+)
+
+internal fun formatMaskedApiKey(rawKey: String?): String {
+    val trimmed = rawKey?.trim().orEmpty()
+    if (trimmed.isBlank()) return "MISSING"
+    return "••••${trimmed.takeLast(4)}"
+}
+
+fun resolveActiveGeminiDiagnostic(): ActiveGeminiDiagnostic {
+    val options = runCatching { FirebaseApp.getInstance().options }.getOrNull()
+    val rawKey = options?.apiKey?.trim().orEmpty()
+    val projectId = options?.projectId?.trim().orEmpty().ifBlank { "Unconfigured" }
+    return ActiveGeminiDiagnostic(
+        maskedKey = formatMaskedApiKey(rawKey),
+        isMissing = rawKey.isBlank(),
+        projectId = projectId
+    )
+}
+
+internal fun isRateLimitError(error: Throwable): Boolean {
+    var cursor: Throwable? = error
+    var depth = 0
+    while (cursor != null && depth < 4) {
+        val msg = cursor.message.orEmpty()
+        if (
+            msg.contains("429", ignoreCase = true) ||
+            msg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+            msg.contains("rate limit", ignoreCase = true) ||
+            msg.contains("too many requests", ignoreCase = true)
+        ) {
+            return true
+        }
+        cursor = cursor.cause
+        depth++
+    }
+    return false
+}
+
+internal data class BatchItemFailure<T>(
+    val item: T,
+    val reason: String,
+    val error: Throwable
+)
+
+internal data class FaultTolerantBatchResult<T, R>(
+    val results: List<R>,
+    val failures: List<BatchItemFailure<T>>,
+    val canceled: Boolean
+)
+
+internal suspend fun <T, R> executeFaultTolerantBatch(
+    items: List<T>,
+    perItemTimeoutMs: Long = BATCH_ITEM_TIMEOUT_MS,
+    paceDelayMs: Long = BATCH_ITEM_PACE_DELAY_MS,
+    failurePauseMs: Long = BATCH_ITEM_FAILURE_PAUSE_MS,
+    rateLimitRetryDelayMs: Long = RATE_LIMIT_RETRY_DELAY_MS,
+    onProgress: (completedIndexOneBased: Int, total: Int, item: T) -> Unit = { _, _, _ -> },
+    onItemSucceeded: suspend (item: T, result: R) -> Unit = { _, _ -> },
+    onItemFailed: (item: T, reason: String) -> Unit = { _, _ -> },
+    block: suspend (T) -> R
+): FaultTolerantBatchResult<T, R> {
+    val results = mutableListOf<R>()
+    val failures = mutableListOf<BatchItemFailure<T>>()
+    var canceled = false
+
+    for (index in items.indices) {
+        if (!currentCoroutineContext().isActive) {
+            canceled = true
+            break
+        }
+        val item = items[index]
+        onProgress(index + 1, items.size, item)
+
+        var itemSucceeded = false
+        try {
+            val result = withTimeout(perItemTimeoutMs) {
+                block(item)
+            }
+            results.add(result)
+            onItemSucceeded(item, result)
+            itemSucceeded = true
+        } catch (timeout: TimeoutCancellationException) {
+            if (!currentCoroutineContext().isActive) {
+                canceled = true
+                break
+            }
+            val secs = (perItemTimeoutMs / 1000L).coerceAtLeast(1L)
+            val reason = "Timed out after ${secs}s"
+            failures.add(BatchItemFailure(item, reason, timeout))
+            onItemFailed(item, reason)
+        } catch (ce: CancellationException) {
+            canceled = true
+            break
+        } catch (firstErr: Exception) {
+            if (isRateLimitError(firstErr) && rateLimitRetryDelayMs >= 0L && currentCoroutineContext().isActive) {
+                try {
+                    if (rateLimitRetryDelayMs > 0L) {
+                        delay(rateLimitRetryDelayMs)
+                    }
+                    val retryResult = withTimeout(perItemTimeoutMs) {
+                        block(item)
+                    }
+                    results.add(retryResult)
+                    onItemSucceeded(item, retryResult)
+                    itemSucceeded = true
+                } catch (retryTimeout: TimeoutCancellationException) {
+                    if (!currentCoroutineContext().isActive) {
+                        canceled = true
+                        break
+                    }
+                    val secs = (perItemTimeoutMs / 1000L).coerceAtLeast(1L)
+                    val reason = "Timed out after ${secs}s"
+                    failures.add(BatchItemFailure(item, reason, retryTimeout))
+                    onItemFailed(item, reason)
+                } catch (retryCe: CancellationException) {
+                    canceled = true
+                    break
+                } catch (retryErr: Exception) {
+                    val reason = retryErr.message?.trim().orEmpty().ifBlank { "Lookup failed" }
+                    failures.add(BatchItemFailure(item, reason, retryErr))
+                    onItemFailed(item, reason)
+                }
+            } else {
+                val reason = firstErr.message?.trim().orEmpty().ifBlank { "Lookup failed" }
+                failures.add(BatchItemFailure(item, reason, firstErr))
+                onItemFailed(item, reason)
+            }
+        }
+
+        if (canceled) break
+
+        if (index < items.lastIndex) {
+            val pauseMs = if (itemSucceeded) paceDelayMs else failurePauseMs
+            if (pauseMs > 0L) {
+                try {
+                    delay(pauseMs)
+                } catch (ce: CancellationException) {
+                    canceled = true
+                    break
+                }
+            }
+        }
+    }
+
+    return FaultTolerantBatchResult(
+        results = results,
+        failures = failures,
+        canceled = canceled
+    )
+}
+
+internal suspend fun <T, R> executeSequentiallyWithPacing(
+    items: List<T>,
+    paceDelayMs: Long = BATCH_ITEM_PACE_DELAY_MS,
+    rateLimitRetryDelayMs: Long = RATE_LIMIT_RETRY_DELAY_MS,
+    onProgress: (completedIndexOneBased: Int, total: Int, item: T) -> Unit = { _, _, _ -> },
+    block: suspend (T) -> R
+): Pair<List<R>, Throwable?> {
+    val results = mutableListOf<R>()
+    var lastError: Throwable? = null
+    items.forEachIndexed { index, item ->
+        if (index > 0 && paceDelayMs > 0L) {
+            delay(paceDelayMs)
+        }
+        onProgress(index + 1, items.size, item)
+        try {
+            results.add(block(item))
+        } catch (timeout: TimeoutCancellationException) {
+            if (!currentCoroutineContext().isActive) throw timeout
+            lastError = timeout
+        } catch (e: CancellationException) {
+            throw e
+        } catch (firstErr: Exception) {
+            if (isRateLimitError(firstErr) && rateLimitRetryDelayMs >= 0L) {
+                if (rateLimitRetryDelayMs > 0L) {
+                    delay(rateLimitRetryDelayMs)
+                }
+                try {
+                    results.add(block(item))
+                } catch (retryTimeout: TimeoutCancellationException) {
+                    if (!currentCoroutineContext().isActive) throw retryTimeout
+                    lastError = retryTimeout
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (retryErr: Exception) {
+                    lastError = retryErr
+                }
+            } else {
+                lastError = firstErr
+            }
+        }
+    }
+    return results to lastError
+}
 
 class GeminiAiService {
+
+    private val activeCustomApiKeyRef = AtomicReference<String?>(null)
+
+    fun setActiveCustomApiKey(apiKey: String?) {
+        activeCustomApiKeyRef.set(apiKey?.trim()?.takeIf { it.isNotBlank() })
+    }
+
+    fun getActiveCustomApiKey(): String? =
+        activeCustomApiKeyRef.get()?.takeIf { it.isNotBlank() }
+
+    fun hasActiveCustomApiKey(): Boolean = getActiveCustomApiKey() != null
+
+    /**
+     * Tests either a candidate BYOK key (when supplied), the currently active Admin custom key,
+     * or the built-in Firebase AI Logic default backend against `gemini-3.8-flash` (with
+     * `gemini-3.5-flash-lite` fallback).
+     */
+    suspend fun testApiKey(candidateKey: String? = null): GeminiKeyTestResult = withContext(Dispatchers.IO) {
+        val targetKey = candidateKey?.trim()?.takeIf { it.isNotBlank() } ?: getActiveCustomApiKey()
+        if (targetKey != null) {
+            return@withContext GeminiByokRestClient.testConnection(
+                apiKey = targetKey,
+                primaryModel = PRIMARY_MODEL_NAME,
+                fallbackModel = FAST_FALLBACK_MODEL_NAME
+            )
+        }
+
+        // Built-in default Firebase AI Logic + App Check connectivity test
+        try {
+            val primaryProbe = Firebase.ai.generativeModel(
+                modelName = PRIMARY_MODEL_NAME,
+                generationConfig = generationConfig { maxOutputTokens = 16 }
+            )
+            withTimeout(15_000L) {
+                primaryProbe.generateContent("Reply with OK.")
+            }
+            GeminiKeyTestResult(
+                success = true,
+                httpCode = 200,
+                modelUsed = PRIMARY_MODEL_NAME,
+                message = "Connected (200 OK) • Built-in Default ($PRIMARY_MODEL_NAME)"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (primaryErr: Exception) {
+            try {
+                val fallbackProbe = Firebase.ai.generativeModel(
+                    modelName = FAST_FALLBACK_MODEL_NAME,
+                    generationConfig = generationConfig { maxOutputTokens = 16 }
+                )
+                withTimeout(15_000L) {
+                    fallbackProbe.generateContent("Reply with OK.")
+                }
+                GeminiKeyTestResult(
+                    success = true,
+                    httpCode = 200,
+                    modelUsed = FAST_FALLBACK_MODEL_NAME,
+                    message = "Connected (200 OK) • Built-in Default ($FAST_FALLBACK_MODEL_NAME)"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (fallbackErr: Exception) {
+                GeminiKeyTestResult(
+                    success = false,
+                    httpCode = null,
+                    modelUsed = FAST_FALLBACK_MODEL_NAME,
+                    message = formatApiError(
+                        fallbackErr,
+                        formatApiError(primaryErr, "Built-in Firebase AI Logic connection test failed.")
+                    )
+                )
+            }
+        }
+    }
 
     private val scopeItemSchema = Schema.obj(
         properties = mapOf(
@@ -75,6 +363,38 @@ class GeminiAiService {
             "line_items" to Schema.array(
                 items = scopeItemSchema,
                 description = "Proposed construction estimate line items extracted from jobsite photos and notes"
+            )
+        )
+    )
+
+    private val scopeModificationResponseSchema = Schema.obj(
+        properties = mapOf(
+            "assistant_note" to Schema.string(
+                description = "Short 1-sentence summary of the additions and quantity updates proposed"
+            ),
+            "items_to_add" to Schema.array(
+                items = scopeItemSchema,
+                description = "ONLY brand-new missing line items to append to the quote (never repeat untouched existing items)"
+            ),
+            "items_to_update" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "line_item_id" to Schema.integer(
+                            description = "Exact numeric ID of the existing Scope Line Item to update"
+                        ),
+                        "new_qty" to Schema.double(
+                            description = "Updated net quantity for this existing line item (must be strictly > 0; never 0 to delete)"
+                        ),
+                        "new_labor_hours" to Schema.double(
+                            description = "Updated labor hours if proportionally scaled or explicitly requested; omit or pass negative to keep existing labor hours unchanged"
+                        ),
+                        "reason" to Schema.string(
+                            description = "Short reason such as 'Doubled per request' or 'Increased by 4'"
+                        )
+                    ),
+                    optionalProperties = listOf("new_labor_hours")
+                ),
+                description = "ONLY existing line items whose quantity or labor hours were explicitly requested to change"
             )
         )
     )
@@ -229,6 +549,31 @@ class GeminiAiService {
         )
     }
 
+    private val scopeModificationModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scopeModificationResponseSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val scopeModificationFallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FAST_FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scopeModificationResponseSchema
+                maxOutputTokens = 4096
+            }
+        )
+    }
+
     private val groundedPriceModel by lazy {
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL_NAME,
@@ -370,6 +715,7 @@ class GeminiAiService {
             text(promptText)
         }
 
+        val customApiKey = getActiveCustomApiKey()
         val totalKb = (photoJpegBytes.sumOf { it.size } / 1024).coerceAtLeast(if (photoJpegBytes.isEmpty()) 0 else 1)
         val startMs = System.currentTimeMillis()
         var chunksReceived = 0
@@ -378,54 +724,102 @@ class GeminiAiService {
 
         Log.d(
             TAG,
-            "Starting scope extraction with $PRIMARY_MODEL_NAME (photos=${photoJpegBytes.size}, payload=${totalKb}KB, priceBook=${priceBook.size})"
+            "Starting scope extraction with $PRIMARY_MODEL_NAME (photos=${photoJpegBytes.size}, payload=${totalKb}KB, priceBook=${priceBook.size}, byok=${customApiKey != null})"
         )
 
         try {
             val jsonString = withTimeout(SCOPE_EXTRACTION_TIMEOUT_MS) {
-                try {
-                    onProgress(
-                        if (photoJpegBytes.isNotEmpty()) {
-                            "Analyzing ${photoJpegBytes.size} photo(s) (${totalKb} KB) with Gemini Flash…"
-                        } else {
-                            "Analyzing field notes with Gemini Flash…"
+                if (customApiKey != null) {
+                    val restParts = buildList {
+                        photoJpegBytes.forEach { bytes ->
+                            add(GeminiRestPart(inlineDataBytes = bytes, mimeType = "image/jpeg"))
                         }
-                    )
-                    collectStreamText(
-                        model = scopeModel,
-                        request = requestContent,
-                        timeoutMs = SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS,
-                        extendTimeoutOnceStreaming = true,
-                        maxTotalTimeoutMs = SCOPE_EXTRACTION_TIMEOUT_MS - 1_000L
-                    ) { chunks, chars ->
-                        chunksReceived = chunks
-                        charsReceived = chars
-                        onProgress("Receiving scope items… ($chars chars)")
+                        add(GeminiRestPart(text = promptText))
                     }
-                } catch (primaryTimeout: TimeoutCancellationException) {
-                    val elapsedMs = System.currentTimeMillis() - startMs
-                    val remainingMs = (SCOPE_EXTRACTION_TIMEOUT_MS - elapsedMs - 500L)
-                    if (remainingMs < 5_000L) {
-                        throw primaryTimeout
+                    try {
+                        onProgress(
+                            if (photoJpegBytes.isNotEmpty()) {
+                                "Analyzing ${photoJpegBytes.size} photo(s) (${totalKb} KB) with Custom Gemini Key…"
+                            } else {
+                                "Analyzing field notes with Custom Gemini Key…"
+                            }
+                        )
+                        val res = GeminiByokRestClient.generateContent(
+                            apiKey = customApiKey,
+                            modelName = PRIMARY_MODEL_NAME,
+                            parts = restParts,
+                            responseSchema = GeminiByokRestClient.scopeResponseSchemaJson(),
+                            maxOutputTokens = 4096,
+                            useGoogleSearch = false,
+                            thinkingLevel = "LOW",
+                            timeoutMs = SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS
+                        )
+                        charsReceived = res.text.length
+                        res.text
+                    } catch (primaryTimeout: TimeoutCancellationException) {
+                        val elapsedMs = System.currentTimeMillis() - startMs
+                        val remainingMs = (SCOPE_EXTRACTION_TIMEOUT_MS - elapsedMs - 500L)
+                        if (remainingMs < 5_000L) throw primaryTimeout
+                        activeModelName = FAST_FALLBACK_MODEL_NAME
+                        onProgress("Switching to fast Gemini Flash-Lite…")
+                        val fallbackRes = GeminiByokRestClient.generateContent(
+                            apiKey = customApiKey,
+                            modelName = FAST_FALLBACK_MODEL_NAME,
+                            parts = restParts,
+                            responseSchema = GeminiByokRestClient.scopeResponseSchemaJson(),
+                            maxOutputTokens = 4096,
+                            useGoogleSearch = false,
+                            thinkingLevel = null,
+                            timeoutMs = remainingMs
+                        )
+                        charsReceived = fallbackRes.text.length
+                        fallbackRes.text
                     }
-                    Log.w(
-                        TAG,
-                        "Primary model ($PRIMARY_MODEL_NAME) produced no response after ${elapsedMs}ms " +
-                            "(photos=${photoJpegBytes.size}, ${totalKb}KB, chunks=$chunksReceived, chars=$charsReceived); " +
-                            "retrying with $FAST_FALLBACK_MODEL_NAME (${remainingMs}ms remaining)"
-                    )
-                    activeModelName = FAST_FALLBACK_MODEL_NAME
-                    chunksReceived = 0
-                    charsReceived = 0
-                    onProgress("Switching to fast Gemini Flash-Lite…")
-                    collectStreamText(
-                        model = scopeFallbackModel,
-                        request = requestContent,
-                        timeoutMs = remainingMs
-                    ) { chunks, chars ->
-                        chunksReceived = chunks
-                        charsReceived = chars
-                        onProgress("Receiving scope items… ($chars chars)")
+                } else {
+                    try {
+                        onProgress(
+                            if (photoJpegBytes.isNotEmpty()) {
+                                "Analyzing ${photoJpegBytes.size} photo(s) (${totalKb} KB) with Gemini Flash…"
+                            } else {
+                                "Analyzing field notes with Gemini Flash…"
+                            }
+                        )
+                        collectStreamText(
+                            model = scopeModel,
+                            request = requestContent,
+                            timeoutMs = SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS,
+                            extendTimeoutOnceStreaming = true,
+                            maxTotalTimeoutMs = SCOPE_EXTRACTION_TIMEOUT_MS - 1_000L
+                        ) { chunks, chars ->
+                            chunksReceived = chunks
+                            charsReceived = chars
+                            onProgress("Receiving scope items… ($chars chars)")
+                        }
+                    } catch (primaryTimeout: TimeoutCancellationException) {
+                        val elapsedMs = System.currentTimeMillis() - startMs
+                        val remainingMs = (SCOPE_EXTRACTION_TIMEOUT_MS - elapsedMs - 500L)
+                        if (remainingMs < 5_000L) {
+                            throw primaryTimeout
+                        }
+                        Log.w(
+                            TAG,
+                            "Primary model ($PRIMARY_MODEL_NAME) produced no response after ${elapsedMs}ms " +
+                                "(photos=${photoJpegBytes.size}, ${totalKb}KB, chunks=$chunksReceived, chars=$charsReceived); " +
+                                "retrying with $FAST_FALLBACK_MODEL_NAME (${remainingMs}ms remaining)"
+                        )
+                        activeModelName = FAST_FALLBACK_MODEL_NAME
+                        chunksReceived = 0
+                        charsReceived = 0
+                        onProgress("Switching to fast Gemini Flash-Lite…")
+                        collectStreamText(
+                            model = scopeFallbackModel,
+                            request = requestContent,
+                            timeoutMs = remainingMs
+                        ) { chunks, chars ->
+                            chunksReceived = chunks
+                            charsReceived = chars
+                            onProgress("Receiving scope items… ($chars chars)")
+                        }
                     }
                 }
             }
@@ -433,7 +827,7 @@ class GeminiAiService {
             Log.d(
                 TAG,
                 "Scope extraction completed via $activeModelName in ${System.currentTimeMillis() - startMs}ms " +
-                    "(photos=${photoJpegBytes.size}, ${totalKb}KB, chars=$charsReceived)"
+                    "(photos=${photoJpegBytes.size}, ${totalKb}KB, chars=$charsReceived, byok=${customApiKey != null})"
             )
             if (jsonString.isBlank()) {
                 throw IllegalStateException("Gemini ($activeModelName) returned an empty response.")
@@ -601,20 +995,28 @@ class GeminiAiService {
         return sb.toString()
     }
 
+    private data class SinglePriceLookupPage(
+        val results: List<PriceLookupResult>,
+        val queries: List<String>,
+        val sources: List<GroundingSource>
+    )
+
     suspend fun batchLookupPrices(
         requests: List<PriceLookupRequest>,
         localZipCode: String = "",
-        localRegionHint: String = ""
+        localRegionHint: String = "",
+        perItemTimeoutMs: Long = BATCH_ITEM_TIMEOUT_MS,
+        paceDelayMs: Long = BATCH_ITEM_PACE_DELAY_MS,
+        failurePauseMs: Long = BATCH_ITEM_FAILURE_PAUSE_MS,
+        onProgress: (completed: Int, total: Int, currentItemName: String) -> Unit = { _, _, _ -> },
+        onItemRefreshed: suspend (results: List<PriceLookupResult>, queries: List<String>, sources: List<GroundingSource>) -> Unit = { _, _, _ -> },
+        onItemSkipped: (skipped: BatchRefreshSkippedItem) -> Unit = {}
     ): BatchRefreshOutcome =
         withContext(Dispatchers.IO) {
             val batch = requests.take(15)
             if (batch.isEmpty()) {
                 return@withContext BatchRefreshOutcome(0, 0, emptyList(), emptyList(), emptyList())
             }
-
-            val itemLines = batch.mapIndexed { idx, req ->
-                "${idx + 1}. lowes_item_number=\"${req.lowesItemNumber}\", item_name=\"${req.itemName}\", category=\"${req.category}\", unit=\"${req.unit}\""
-            }.joinToString("\n")
 
             val cleanZip = localZipCode.trim()
             val cleanRegion = localRegionHint.trim()
@@ -628,88 +1030,160 @@ class GeminiAiService {
                 else -> ""
             }
 
-            val promptText = """
-                Look up current ballpark US retail building-supply prices (preferring Lowe's by lowes_item_number when numeric, otherwise Home Depot or Menards) and standard specs for ONLY the following ${batch.size} construction materials.
-                $locationClause
-                Return one JSON result per item preserving the exact input lowes_item_number (including any leading zeros or CUSTOM-XXXX prefix).
-                Provide unit_cost as a positive numeric USD price per requested unit, and if an input item uses a CUSTOM-XXXX ID and you find its exact Lowe's numeric Item #, put it in discovered_lowes_item_number (otherwise empty string).
-
-                Items to price:
-                $itemLines
-            """.trimIndent()
-
-            try {
-                val response = withTimeout(AI_TIMEOUT_MS) {
-                    groundedPriceModel.generateContent(promptText)
+            val batchResult = executeFaultTolerantBatch(
+                items = batch,
+                perItemTimeoutMs = perItemTimeoutMs,
+                paceDelayMs = paceDelayMs,
+                failurePauseMs = failurePauseMs,
+                rateLimitRetryDelayMs = RATE_LIMIT_RETRY_DELAY_MS,
+                onProgress = { completed, total, req ->
+                    onProgress(completed, total, req.itemName)
+                },
+                onItemSucceeded = { _, page ->
+                    onItemRefreshed(page.results, page.queries, page.sources)
+                },
+                onItemFailed = { req, reason ->
+                    Log.w(TAG, "Batch lookup skipped ${req.itemName}: $reason")
+                    onItemSkipped(
+                        BatchRefreshSkippedItem(
+                            lowesItemNumber = req.lowesItemNumber,
+                            itemName = req.itemName,
+                            reason = reason
+                        )
+                    )
                 }
-                val jsonString = response.text
-                    ?: throw IllegalStateException("Gemini returned an empty price lookup response.")
-                val root = JSONObject(jsonString)
-                val array = root.optJSONArray("items")
-                    ?: throw IllegalStateException("Missing items array in batch lookup response.")
-
-                val parsedResults = buildList {
-                    for (i in 0 until array.length()) {
-                        val obj = array.getJSONObject(i)
-                        val itemId = PriceBookIdNormalizer.normalize(
-                            obj.optString("lowes_item_number", "").trim()
-                                .ifBlank { obj.optString("sku_code", "").trim() }
-                        )
-                        val name = obj.optString("item_name", "").trim()
-                        val cost = obj.optDouble("unit_cost", 0.0)
-                        if (itemId.isBlank() || cost.isNaN() || cost <= 0.0) continue
-                        val spec = obj.optString("standard_spec", "").trim()
-                        val unit = obj.optString("unit", "").trim()
-                        val discoveredLowes = PriceBookIdNormalizer.normalize(
-                            obj.optString("discovered_lowes_item_number", "").trim()
-                        )
-                        val labor = if (obj.has("default_labor_hrs") && !obj.isNull("default_labor_hrs")) {
-                            obj.optDouble("default_labor_hrs", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
-                        } else null
-
-                        add(
-                            PriceLookupResult(
-                                lowesItemNumber = itemId,
-                                itemName = name,
-                                unitCost = cost,
-                                standardSpec = spec,
-                                unit = unit,
-                                defaultLaborHrs = labor,
-                                discoveredLowesItemNumber = discoveredLowes
-                            )
-                        )
-                    }
-                }
-
-                val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
-                val queries = groundingMetadata?.webSearchQueries.orEmpty()
-                val sources = groundingMetadata?.groundingChunks
-                    .orEmpty()
-                    .mapNotNull { chunk ->
-                        val web = chunk.web ?: return@mapNotNull null
-                        val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                        val title = web.title?.takeIf { it.isNotBlank() } ?: uri
-                        GroundingSource(title = title, uri = uri)
-                    }
-                    .distinctBy { it.uri }
-
-                BatchRefreshOutcome(
-                    updatedCount = parsedResults.size,
-                    requestedCount = batch.size,
-                    results = parsedResults,
-                    searchQueries = queries,
-                    sources = sources
+            ) { req ->
+                lookupSinglePriceItem(
+                    req = req,
+                    locationClause = locationClause,
+                    timeoutMs = perItemTimeoutMs
                 )
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Batch price lookup timed out", e)
-                throw IllegalStateException("Price lookup timed out after 60 seconds. Please retry.", e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Batch price lookup failed", e)
-                throw IllegalStateException(e.localizedMessage ?: "Failed to refresh material prices.", e)
+            }
+
+            val allResults = batchResult.results.flatMap { it.results }
+            val allQueries = batchResult.results.flatMap { it.queries }.distinct()
+            val allSources = batchResult.results.flatMap { it.sources }.distinctBy { it.uri }
+            val skippedItems = batchResult.failures.map { failure ->
+                BatchRefreshSkippedItem(
+                    lowesItemNumber = failure.item.lowesItemNumber,
+                    itemName = failure.item.itemName,
+                    reason = formatApiError(failure.error, failure.reason)
+                )
+            }
+
+            BatchRefreshOutcome(
+                updatedCount = allResults.size,
+                requestedCount = batch.size,
+                results = allResults,
+                searchQueries = allQueries,
+                sources = allSources,
+                skippedItems = skippedItems,
+                wasCanceled = batchResult.canceled
+            )
+        }
+
+    private suspend fun lookupSinglePriceItem(
+        req: PriceLookupRequest,
+        locationClause: String,
+        timeoutMs: Long = BATCH_ITEM_TIMEOUT_MS
+    ): SinglePriceLookupPage {
+        val promptText = """
+            Look up the current ballpark US retail building-supply price (preferring Lowe's by lowes_item_number when numeric, otherwise Home Depot or Menards) and standard spec for ONLY this construction material.
+            $locationClause
+            Return one JSON item in the `items` array preserving the exact input lowes_item_number (including any leading zeros or CUSTOM-XXXX prefix).
+            Provide unit_cost as a positive numeric USD price per requested unit, and if the input uses a CUSTOM-XXXX ID and you find its exact Lowe's numeric Item #, put it in discovered_lowes_item_number (otherwise empty string).
+
+            Item to price:
+            lowes_item_number="${req.lowesItemNumber}", item_name="${req.itemName}", category="${req.category}", unit="${req.unit}"
+        """.trimIndent()
+
+        val customApiKey = getActiveCustomApiKey()
+        val jsonString: String
+        val queries: List<String>
+        val sources: List<GroundingSource>
+
+        if (customApiKey != null) {
+            val restResponse = GeminiByokRestClient.generateContent(
+                apiKey = customApiKey,
+                modelName = PRIMARY_MODEL_NAME,
+                parts = listOf(GeminiRestPart(text = promptText)),
+                responseSchema = GeminiByokRestClient.batchPriceResponseSchemaJson(),
+                maxOutputTokens = 4096,
+                useGoogleSearch = true,
+                thinkingLevel = "LOW",
+                timeoutMs = timeoutMs
+            )
+            jsonString = restResponse.text.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Empty price lookup response for ${req.itemName}.")
+            queries = restResponse.searchQueries
+            sources = restResponse.sources
+        } else {
+            val response = withTimeout(timeoutMs) {
+                groundedPriceModel.generateContent(promptText)
+            }
+            jsonString = response.text
+                ?: throw IllegalStateException("Empty price lookup response for ${req.itemName}.")
+            val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
+            queries = groundingMetadata?.webSearchQueries.orEmpty()
+            sources = groundingMetadata?.groundingChunks
+                .orEmpty()
+                .mapNotNull { chunk ->
+                    val web = chunk.web ?: return@mapNotNull null
+                    val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val title = web.title?.takeIf { it.isNotBlank() } ?: uri
+                    GroundingSource(title = title, uri = uri)
+                }
+                .distinctBy { it.uri }
+        }
+
+        val root = JSONObject(jsonString)
+        val array = root.optJSONArray("items")
+            ?: throw IllegalStateException("Missing items array in price lookup response for ${req.itemName}.")
+
+        val parsedResults = buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val itemId = PriceBookIdNormalizer.normalize(
+                    obj.optString("lowes_item_number", "").trim()
+                        .ifBlank { obj.optString("sku_code", "").trim() }
+                        .ifBlank { req.lowesItemNumber }
+                )
+                val name = obj.optString("item_name", "").trim().ifBlank { req.itemName }
+                val cost = obj.optDouble("unit_cost", 0.0)
+                if (itemId.isBlank() || cost.isNaN() || cost <= 0.0) continue
+                val spec = obj.optString("standard_spec", "").trim()
+                val unit = obj.optString("unit", "").trim().ifBlank { req.unit }
+                val discoveredLowes = PriceBookIdNormalizer.normalize(
+                    obj.optString("discovered_lowes_item_number", "").trim()
+                )
+                val labor = if (obj.has("default_labor_hrs") && !obj.isNull("default_labor_hrs")) {
+                    obj.optDouble("default_labor_hrs", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
+                } else null
+
+                add(
+                    PriceLookupResult(
+                        lowesItemNumber = itemId,
+                        itemName = name,
+                        unitCost = cost,
+                        standardSpec = spec,
+                        unit = unit,
+                        defaultLaborHrs = labor,
+                        discoveredLowesItemNumber = discoveredLowes
+                    )
+                )
             }
         }
+
+        if (parsedResults.isEmpty()) {
+            throw IllegalStateException("No valid retail price returned for ${req.itemName}.")
+        }
+
+        return SinglePriceLookupPage(
+            results = parsedResults,
+            queries = queries,
+            sources = sources
+        )
+    }
 
     suspend fun scanReceiptOrQuote(receiptJpegBytes: ByteArray): ReceiptScanOutcome =
         withContext(Dispatchers.IO) {
@@ -725,15 +1199,32 @@ class GeminiAiService {
                 Ignore sales tax, subtotals, change due, and payment lines.
             """.trimIndent()
 
+            val customApiKey = getActiveCustomApiKey()
             try {
-                val jsonString = collectStreamText(
-                    model = receiptModel,
-                    request = content {
-                        inlineData(receiptJpegBytes, "image/jpeg")
-                        text(promptText)
-                    },
-                    timeoutMs = AI_TIMEOUT_MS
-                ) { _, _ -> }
+                val jsonString = if (customApiKey != null) {
+                    GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = PRIMARY_MODEL_NAME,
+                        parts = listOf(
+                            GeminiRestPart(inlineDataBytes = receiptJpegBytes, mimeType = "image/jpeg"),
+                            GeminiRestPart(text = promptText)
+                        ),
+                        responseSchema = GeminiByokRestClient.receiptResponseSchemaJson(),
+                        maxOutputTokens = 4096,
+                        useGoogleSearch = false,
+                        thinkingLevel = "LOW",
+                        timeoutMs = AI_TIMEOUT_MS
+                    ).text
+                } else {
+                    collectStreamText(
+                        model = receiptModel,
+                        request = content {
+                            inlineData(receiptJpegBytes, "image/jpeg")
+                            text(promptText)
+                        },
+                        timeoutMs = AI_TIMEOUT_MS
+                    ) { _, _ -> }
+                }
 
                 if (jsonString.isBlank()) {
                     throw IllegalStateException("Gemini returned an empty receipt scan response.")
@@ -835,31 +1326,61 @@ class GeminiAiService {
             }
         }
 
+        val customApiKey = getActiveCustomApiKey()
         val requestContent = content { text(promptText) }
         val startMs = System.currentTimeMillis()
         try {
-            val jsonString = try {
-                onProgress("Arranging professional scope with Gemini…")
-                collectStreamText(
-                    model = proposalScopeModel,
-                    request = requestContent,
-                    timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
-                ) { _, chars ->
-                    onProgress("Drafting proposal scope… ($chars chars)")
+            val jsonString = if (customApiKey != null) {
+                val restParts = listOf(GeminiRestPart(text = promptText))
+                try {
+                    onProgress("Arranging professional scope with Custom Gemini Key…")
+                    GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = PRIMARY_MODEL_NAME,
+                        parts = restParts,
+                        responseSchema = GeminiByokRestClient.proposalScopeResponseSchemaJson(),
+                        maxOutputTokens = 4096,
+                        useGoogleSearch = false,
+                        thinkingLevel = "LOW",
+                        timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
+                    ).text
+                } catch (primaryTimeout: TimeoutCancellationException) {
+                    onProgress("Retrying with fast Gemini Flash-Lite…")
+                    GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = FAST_FALLBACK_MODEL_NAME,
+                        parts = restParts,
+                        responseSchema = GeminiByokRestClient.proposalScopeResponseSchemaJson(),
+                        maxOutputTokens = 4096,
+                        useGoogleSearch = false,
+                        thinkingLevel = null,
+                        timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
+                    ).text
                 }
-            } catch (primaryTimeout: TimeoutCancellationException) {
-                Log.w(TAG, "Primary model timed out drafting proposal scope; retrying with $FAST_FALLBACK_MODEL_NAME")
-                onProgress("Retrying with fast Gemini Flash-Lite…")
-                collectStreamText(
-                    model = proposalScopeFallbackModel,
-                    request = requestContent,
-                    timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
-                ) { _, chars ->
-                    onProgress("Drafting proposal scope… ($chars chars)")
+            } else {
+                try {
+                    onProgress("Arranging professional scope with Gemini…")
+                    collectStreamText(
+                        model = proposalScopeModel,
+                        request = requestContent,
+                        timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
+                    ) { _, chars ->
+                        onProgress("Drafting proposal scope… ($chars chars)")
+                    }
+                } catch (primaryTimeout: TimeoutCancellationException) {
+                    Log.w(TAG, "Primary model timed out drafting proposal scope; retrying with $FAST_FALLBACK_MODEL_NAME")
+                    onProgress("Retrying with fast Gemini Flash-Lite…")
+                    collectStreamText(
+                        model = proposalScopeFallbackModel,
+                        request = requestContent,
+                        timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
+                    ) { _, chars ->
+                        onProgress("Drafting proposal scope… ($chars chars)")
+                    }
                 }
             }
 
-            Log.d(TAG, "Proposal scope drafted in ${System.currentTimeMillis() - startMs}ms")
+            Log.d(TAG, "Proposal scope drafted in ${System.currentTimeMillis() - startMs}ms (byok=${customApiKey != null})")
             if (jsonString.isBlank()) {
                 throw IllegalStateException("Gemini returned an empty proposal scope response.")
             }
@@ -938,30 +1459,65 @@ class GeminiAiService {
             appendLine("- Also generate a concise 3–6 word suggested_title summarizing the verbal note.")
         }.trimIndent()
 
+        val customApiKey = getActiveCustomApiKey()
         val requestContent = content {
             inlineData(audioBytes, "audio/mp4")
             text(promptText)
         }
 
         try {
-            onProgress("Transcribing voice memo with Gemini…")
-            val jsonString = try {
-                collectStreamText(
-                    model = voiceMemoModel,
-                    request = requestContent,
-                    timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
-                ) { _, chars ->
-                    onProgress("Transcribing audio… ($chars chars)")
+            onProgress(
+                if (customApiKey != null) "Transcribing voice memo with Custom Gemini Key…"
+                else "Transcribing voice memo with Gemini…"
+            )
+            val jsonString = if (customApiKey != null) {
+                val restParts = listOf(
+                    GeminiRestPart(inlineDataBytes = audioBytes, mimeType = "audio/mp4"),
+                    GeminiRestPart(text = promptText)
+                )
+                try {
+                    GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = PRIMARY_MODEL_NAME,
+                        parts = restParts,
+                        responseSchema = GeminiByokRestClient.voiceMemoTranscriptionSchemaJson(),
+                        maxOutputTokens = 2048,
+                        useGoogleSearch = false,
+                        thinkingLevel = "LOW",
+                        timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
+                    ).text
+                } catch (primaryTimeout: TimeoutCancellationException) {
+                    onProgress("Retrying transcription with fast Gemini Flash-Lite…")
+                    GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = FAST_FALLBACK_MODEL_NAME,
+                        parts = restParts,
+                        responseSchema = GeminiByokRestClient.voiceMemoTranscriptionSchemaJson(),
+                        maxOutputTokens = 2048,
+                        useGoogleSearch = false,
+                        thinkingLevel = null,
+                        timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
+                    ).text
                 }
-            } catch (primaryTimeout: TimeoutCancellationException) {
-                Log.w(TAG, "Primary voice memo transcription timed out; retrying with $FAST_FALLBACK_MODEL_NAME", primaryTimeout)
-                onProgress("Retrying transcription with fast Gemini Flash-Lite…")
-                collectStreamText(
-                    model = voiceMemoFallbackModel,
-                    request = requestContent,
-                    timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
-                ) { _, chars ->
-                    onProgress("Transcribing audio… ($chars chars)")
+            } else {
+                try {
+                    collectStreamText(
+                        model = voiceMemoModel,
+                        request = requestContent,
+                        timeoutMs = PRIMARY_STREAM_TIMEOUT_MS
+                    ) { _, chars ->
+                        onProgress("Transcribing audio… ($chars chars)")
+                    }
+                } catch (primaryTimeout: TimeoutCancellationException) {
+                    Log.w(TAG, "Primary voice memo transcription timed out; retrying with $FAST_FALLBACK_MODEL_NAME", primaryTimeout)
+                    onProgress("Retrying transcription with fast Gemini Flash-Lite…")
+                    collectStreamText(
+                        model = voiceMemoFallbackModel,
+                        request = requestContent,
+                        timeoutMs = FALLBACK_STREAM_TIMEOUT_MS
+                    ) { _, chars ->
+                        onProgress("Transcribing audio… ($chars chars)")
+                    }
                 }
             }
 
@@ -1013,12 +1569,43 @@ class GeminiAiService {
             appendLine("- standard_spec: brand/model/pack summary")
         }.trimIndent()
 
+        val customApiKey = getActiveCustomApiKey()
         try {
-            val response = withTimeout(AI_TIMEOUT_MS) {
-                groundedBarcodeModel.generateContent(promptText)
+            val jsonString: String
+            val sources: List<GroundingSource>
+
+            if (customApiKey != null) {
+                val restRes = GeminiByokRestClient.generateContent(
+                    apiKey = customApiKey,
+                    modelName = PRIMARY_MODEL_NAME,
+                    parts = listOf(GeminiRestPart(text = promptText)),
+                    responseSchema = GeminiByokRestClient.barcodeLookupResponseSchemaJson(),
+                    maxOutputTokens = 1024,
+                    useGoogleSearch = true,
+                    thinkingLevel = "LOW",
+                    timeoutMs = AI_TIMEOUT_MS
+                )
+                jsonString = restRes.text.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Gemini returned an empty product lookup response.")
+                sources = restRes.sources
+            } else {
+                val response = withTimeout(AI_TIMEOUT_MS) {
+                    groundedBarcodeModel.generateContent(promptText)
+                }
+                jsonString = response.text
+                    ?: throw IllegalStateException("Gemini returned an empty product lookup response.")
+                val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
+                sources = groundingMetadata?.groundingChunks
+                    .orEmpty()
+                    .mapNotNull { chunk ->
+                        val web = chunk.web ?: return@mapNotNull null
+                        val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val title = web.title?.takeIf { it.isNotBlank() } ?: uri
+                        GroundingSource(title = title, uri = uri)
+                    }
+                    .distinctBy { it.uri }
             }
-            val jsonString = response.text
-                ?: throw IllegalStateException("Gemini returned an empty product lookup response.")
+
             val root = JSONObject(jsonString)
             val found = root.optBoolean("found", true)
             val itemName = root.optString("item_name", "").trim()
@@ -1035,17 +1622,6 @@ class GeminiAiService {
             val unitCost = root.optDouble("unit_cost", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
             val laborHrs = root.optDouble("default_labor_hrs", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
             val spec = root.optString("standard_spec", "").trim()
-
-            val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
-            val sources = groundingMetadata?.groundingChunks
-                .orEmpty()
-                .mapNotNull { chunk ->
-                    val web = chunk.web ?: return@mapNotNull null
-                    val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val title = web.title?.takeIf { it.isNotBlank() } ?: uri
-                    GroundingSource(title = title, uri = uri)
-                }
-                .distinctBy { it.uri }
 
             BarcodeLookupResult(
                 lowesItemNumber = resolvedItemId,
@@ -1066,5 +1642,192 @@ class GeminiAiService {
             Log.e(TAG, "Barcode product lookup failed", e)
             throw IllegalStateException(e.localizedMessage ?: "Could not identify barcode online.", e)
         }
+    }
+
+    /**
+     * Non-destructive AI Scope Modifier:
+     * Sends the existing Scope Line Items + relevant Company Price Book catalog + user instruction
+     * to `gemini-3.8-flash` (with `gemini-3.5-flash-lite` fallback) and returns ONLY structured
+     * additions and quantity/labor updates—never deleting or overwriting untouched items.
+     */
+    suspend fun modifyScopeWithAi(
+        existingLines: List<EstimateLineItemEntity>,
+        priceBook: List<PriceBookItemEntity>,
+        instruction: String
+    ): RawScopeModificationResult = withContext(Dispatchers.IO) {
+        val cleanInstruction = instruction.trim()
+        require(cleanInstruction.isNotBlank()) { "Please enter an instruction to update the scope." }
+
+        val existingBlock = if (existingLines.isEmpty()) {
+            "(The quote currently has 0 existing line items.)"
+        } else {
+            existingLines.joinToString("\n") { line ->
+                val skuPart = line.matchedSkuCode?.takeIf { it.isNotBlank() }?.let { ", sku=$it" } ?: ""
+                "- [id=${line.id}] category=\"${line.category}\", item_name=\"${line.itemName}\", qty=${line.qty}, unit=\"${line.unit}\", waste_pct=${line.wastePct}, unit_cost=${line.unitMaterialCost}, labor_hours=${line.laborHours}$skuPart"
+            }
+        }
+
+        val priceBookBlock = if (priceBook.isEmpty()) {
+            "(No saved Company Price Book items yet.)"
+        } else {
+            priceBook.take(120).joinToString("\n") { pb ->
+                "- lowes_item_number=\"${pb.lowes_item_number}\" | name=\"${pb.itemName}\" | category=\"${pb.category}\" | unit=\"${pb.unit}\" | unit_cost=${pb.unitCost} | default_labor_hrs=${pb.defaultLaborHrs}"
+            }
+        }
+
+        val promptText = """
+            You are a senior construction estimator assisting with a surgical, NON-DESTRUCTIVE update to an active quote.
+
+            STRICT RULES:
+            1. NEVER delete, drop, or zero-out existing line items. If the user asks to remove an item, ignore the removal and mention in assistant_note that existing items are preserved and can be deleted manually.
+            2. Do NOT repeat untouched existing line items in `items_to_add` or `items_to_update`.
+            3. If the user asks to adjust the quantity of an existing line item (e.g., "Double the crown molding quantity", "Add 4 more studs", "Change drywall sheets to 30"), emit an entry in `items_to_update` using its EXACT numeric `line_item_id`, the computed `new_qty` (> 0), an optionally proportionally scaled `new_labor_hours` (or omit if labor should remain unchanged), and a short `reason`.
+            4. If the user asks to add materials or tasks that are NOT already in the existing line items (e.g., "Add 3 buckets of joint compound and 2 rolls of drywall tape"), emit ONLY those new items in `items_to_add`.
+            5. For every item in `items_to_add`, check the Company Price Book below and set `matched_lowes_item_number` to the EXACT `lowes_item_number` (preserving leading zeros) when a clear match exists; otherwise empty string "".
+            6. Keep `waste_pct` at 10 for lumber, decking, drywall, sheathing, and trim; 0 for buckets, rolls, boxes, fasteners, hardware, adhesives, and fixtures.
+
+            EXISTING SCOPE LINE ITEMS:
+            $existingBlock
+
+            COMPANY PRICE BOOK (for SKU matching on new additions):
+            $priceBookBlock
+
+            USER INSTRUCTION:
+            "$cleanInstruction"
+        """.trimIndent()
+
+        val customApiKey = getActiveCustomApiKey()
+        val jsonString: String = try {
+            if (customApiKey != null) {
+                try {
+                    val restRes = GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = PRIMARY_MODEL_NAME,
+                        parts = listOf(GeminiRestPart(text = promptText)),
+                        responseSchema = GeminiByokRestClient.scopeModificationResponseSchemaJson(),
+                        maxOutputTokens = 4096,
+                        useGoogleSearch = false,
+                        thinkingLevel = "LOW",
+                        timeoutMs = AI_TIMEOUT_MS
+                    )
+                    restRes.text.takeIf { it.isNotBlank() }
+                        ?: throw IllegalStateException("Gemini returned an empty scope update response.")
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    val fallbackRes = GeminiByokRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelName = FAST_FALLBACK_MODEL_NAME,
+                        parts = listOf(GeminiRestPart(text = promptText)),
+                        responseSchema = GeminiByokRestClient.scopeModificationResponseSchemaJson(),
+                        maxOutputTokens = 4096,
+                        useGoogleSearch = false,
+                        thinkingLevel = null,
+                        timeoutMs = AI_TIMEOUT_MS
+                    )
+                    fallbackRes.text.takeIf { it.isNotBlank() }
+                        ?: throw IllegalStateException("Gemini fallback returned an empty scope update response.")
+                }
+            } else {
+                try {
+                    val response = withTimeout(AI_TIMEOUT_MS) {
+                        scopeModificationModel.generateContent(promptText)
+                    }
+                    response.text?.takeIf { it.isNotBlank() }
+                        ?: throw IllegalStateException("Gemini returned an empty scope update response.")
+                } catch (primaryErr: Exception) {
+                    if (primaryErr is CancellationException && primaryErr !is TimeoutCancellationException) {
+                        throw primaryErr
+                    }
+                    Log.w(TAG, "Primary scope modification call failed (${primaryErr.message}); retrying with $FAST_FALLBACK_MODEL_NAME")
+                    val fallbackResponse = withTimeout(AI_TIMEOUT_MS) {
+                        scopeModificationFallbackModel.generateContent(promptText)
+                    }
+                    fallbackResponse.text?.takeIf { it.isNotBlank() }
+                        ?: throw IllegalStateException("Gemini fallback returned an empty scope update response.")
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Scope modification timed out", e)
+            throw IllegalStateException("AI scope update timed out. Please try again.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Scope modification failed", e)
+            throw IllegalStateException(formatApiError(e, "Could not process scope update with AI."), e)
+        }
+
+        val root = JSONObject(jsonString)
+        val assistantNote = root.optString("assistant_note", "").trim()
+
+        val additionsArray = root.optJSONArray("items_to_add")
+        val itemsToAdd = buildList {
+            if (additionsArray != null) {
+                for (i in 0 until additionsArray.length()) {
+                    val obj = additionsArray.optJSONObject(i) ?: continue
+                    val name = obj.optString("item_name", "").trim()
+                    if (name.isBlank()) continue
+                    val category = ConstructionCategories.normalizeCategory(
+                        obj.optString("category", "General")
+                    )
+                    val unit = obj.optString("unit", "each").trim().ifBlank { "each" }
+                    val qty = obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it }
+                    val wastePct = obj.optDouble(
+                        "waste_pct",
+                        ConstructionCategories.defaultWastePct(category, unit, name)
+                    ).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 100.0) }
+                    val laborHours = obj.optDouble("labor_hours", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+                    val confidence = ConfidenceLevel.fromWire(obj.optString("confidence", "medium"))
+                    val needsVerify = obj.optBoolean("needs_verification", false)
+                    val verifyNote = obj.optString("verification_note", "").trim()
+                    val skuHint = PriceBookIdNormalizer.normalize(
+                        obj.optString("matched_lowes_item_number", "").trim()
+                    ).ifBlank { null }
+                    add(
+                        ExtractedLineItem(
+                            category = category,
+                            itemName = name,
+                            qty = qty,
+                            unit = unit,
+                            wastePct = wastePct,
+                            laborHours = laborHours,
+                            confidence = confidence,
+                            needsVerification = needsVerify,
+                            verificationNote = verifyNote,
+                            matchedLowesItemNumber = skuHint
+                        )
+                    )
+                }
+            }
+        }
+
+        val updatesArray = root.optJSONArray("items_to_update")
+        val itemsToUpdate = buildList {
+            if (updatesArray != null) {
+                for (i in 0 until updatesArray.length()) {
+                    val obj = updatesArray.optJSONObject(i) ?: continue
+                    val lineItemId = obj.optLong("line_item_id", -1L)
+                    val newQty = obj.optDouble("new_qty", -1.0)
+                    if (lineItemId <= 0L || newQty.isNaN() || newQty <= 0.0) continue
+                    val newLabor = if (obj.has("new_labor_hours") && !obj.isNull("new_labor_hours")) {
+                        obj.optDouble("new_labor_hours", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
+                    } else null
+                    val reason = obj.optString("reason", "").trim()
+                    add(
+                        RawScopeModificationUpdate(
+                            lineItemId = lineItemId,
+                            newQty = newQty,
+                            newLaborHours = newLabor,
+                            reason = reason
+                        )
+                    )
+                }
+            }
+        }
+
+        RawScopeModificationResult(
+            itemsToAdd = itemsToAdd,
+            itemsToUpdate = itemsToUpdate,
+            assistantNote = assistantNote
+        )
     }
 }

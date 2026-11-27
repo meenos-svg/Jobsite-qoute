@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.TableView
@@ -352,10 +353,10 @@ fun PriceBookTabScreen(
                     val quotaRemaining = state.cloudSyncState.dailyBatchRefreshRemaining
                     val isQuotaExhausted = state.cloudSyncState.isDailyBatchRefreshLimitReached
 
-                    // Daily batch refresh quota indicator (15/day per companyId enforced in Firestore)
+                    // Daily batch refresh soft advisory indicator (never blocks paid-tier refreshes)
                     Surface(
                         color = if (isQuotaExhausted) {
-                            MaterialTheme.colorScheme.errorContainer
+                            MaterialTheme.colorScheme.tertiaryContainer
                         } else {
                             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
                         },
@@ -373,13 +374,13 @@ fun PriceBookTabScreen(
                         ) {
                             Text(
                                 text = if (isQuotaExhausted) {
-                                    "Company daily refresh limit reached ($quotaUsed/$quotaLimit) • Resets midnight UTC"
+                                    "Soft daily guideline reached ($quotaUsed/$quotaLimit) • Refreshes remain enabled"
                                 } else {
                                     "Company Price Book • $quotaRemaining of $quotaLimit daily refreshes left"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isQuotaExhausted) {
-                                    MaterialTheme.colorScheme.onErrorContainer
+                                    MaterialTheme.colorScheme.onTertiaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSecondaryContainer
                                 },
@@ -389,7 +390,7 @@ fun PriceBookTabScreen(
                                 text = "$quotaUsed/$quotaLimit",
                                 style = MonoNumberSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (isQuotaExhausted) {
-                                    MaterialTheme.colorScheme.onErrorContainer
+                                    MaterialTheme.colorScheme.onTertiaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSecondaryContainer
                                 }
@@ -397,41 +398,90 @@ fun PriceBookTabScreen(
                         }
                     }
 
-                    Button(
-                        onClick = { viewModel.batchRefreshMissingOrStalePrices() },
-                        enabled = !isRefreshing && !isScanning,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isQuotaExhausted) {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            contentColor = if (isQuotaExhausted) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onPrimary
+                    if (isRefreshing) {
+                        val loadingMessage = (state.priceLookupAiState as? AiTaskState.Loading)?.statusMessage.orEmpty()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("batch_refresh_progress_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = loadingMessage,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
-                        ),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("batch_refresh_prices_button")
-                    ) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text((state.priceLookupAiState as AiTaskState.Loading).statusMessage, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        } else {
+
+                            val stopCd = stringResource(R.string.pricebook_batch_stop_cd)
+                            Button(
+                                onClick = { viewModel.cancelBatchRefreshPrices() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                shape = MaterialTheme.shapes.medium,
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .semantics { contentDescription = stopCd }
+                                    .testTag("batch_refresh_stop_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.pricebook_batch_stop),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.batchRefreshMissingOrStalePrices() },
+                            enabled = !isScanning,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("batch_refresh_prices_button")
+                        ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = when {
-                                    isQuotaExhausted -> "Daily Refresh Limit Reached ($quotaUsed/$quotaLimit)"
                                     refreshCandidatesCount > 0 -> "Batch Refresh Missing/Stale ($refreshCandidatesCount of ≤15)"
                                     else -> stringResource(R.string.pricebook_batch_refresh)
                                 },
@@ -1019,16 +1069,35 @@ private fun BatchRefreshResultDialog(
     val uriHandler = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Grounded Price Lookup Complete") },
+        title = {
+            Text(
+                stringResource(
+                    if (outcome.wasCanceled) {
+                        R.string.pricebook_batch_dialog_title_stopped
+                    } else {
+                        R.string.pricebook_batch_dialog_title_complete
+                    }
+                )
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 400.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val summaryLine = buildString {
+                    append("Updated ${outcome.updatedCount} of ${outcome.requestedCount} items")
+                    if (outcome.skippedCount > 0) {
+                        append(" • ${outcome.skippedCount} skipped")
+                    }
+                    if (outcome.wasCanceled && outcome.updatedCount > 0) {
+                        append(". All refreshed prices were saved to your Price Book.")
+                    }
+                }
                 Text(
-                    text = "Updated ${outcome.updatedCount} of ${outcome.requestedCount} bundled items in a single Google Search-grounded call.",
+                    text = summaryLine,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1050,6 +1119,39 @@ private fun BatchRefreshResultDialog(
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                if (outcome.skippedItems.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${stringResource(R.string.pricebook_batch_skipped_header)} (${outcome.skippedItems.size})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            outcome.skippedItems.forEach { skipped ->
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = skipped.itemName,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        text = skipped.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (outcome.searchQueries.isNotEmpty()) {

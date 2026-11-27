@@ -356,6 +356,23 @@
     <string name="business_settings_save_button">Save Business Info</string>
     <string name="business_settings_crew_card_title">Company Contact &amp; Credentials</string>
     <string name="business_settings_crew_readonly_badge">Read-Only</string>
+    <string name="business_settings_gemini_key_label">Active Gemini Key:</string>
+    <string name="business_settings_gemini_key_cd">Active Gemini configuration status</string>
+
+    <!-- Admin-Only Custom Gemini API Key (BYOK) -->
+    <string name="gemini_byok_title">Gemini AI API Key</string>
+    <string name="gemini_byok_subtitle">Admin-only custom key (AQ. or AIza). Crew devices stay on built-in Firebase AI Logic.</string>
+    <string name="gemini_byok_status_custom">Custom Key (%1$s)</string>
+    <string name="gemini_byok_status_default">Built-in Default Key</string>
+    <string name="gemini_byok_input_label">Custom Gemini API Key</string>
+    <string name="gemini_byok_input_placeholder">Paste AQ. or AIza Gemini API key</string>
+    <string name="gemini_byok_input_placeholder_saved">Saved %1$s — paste a new key to update</string>
+    <string name="gemini_byok_toggle_show_cd">Show API key</string>
+    <string name="gemini_byok_toggle_hide_cd">Hide API key</string>
+    <string name="gemini_byok_save_button">Save Key</string>
+    <string name="gemini_byok_test_button">Test Key</string>
+    <string name="gemini_byok_clear_button">Clear / Use Default</string>
+    <string name="gemini_byok_last_test_label">Last Test Result</string>
 
     <!-- Admin Overhead Info Popup & Overhead vs. Profit Tracking Graph -->
     <string name="pnl_overhead_info_cd">Learn how Monthly Overhead, Net After Overhead, and Break-Even work</string>
@@ -380,11 +397,69 @@
     <string name="pricebook_info_title">How Company Price Book Works</string>
     <string name="pricebook_info_offline_title">Shared Offline Catalog &amp; Live Sync</string>
     <string name="pricebook_info_offline_body">Every saved material is stored in your shared company cloud catalog and cached right on your phone. Building quotes from saved Price Book items works completely offline with zero signal and uses zero AI tokens.</string>
-    <string name="pricebook_info_refresh_title">Stale Prices &amp; Batch Refresh (15/Day)</string>
-    <string name="pricebook_info_refresh_body">Items older than 30 days or missing a unit price are flagged automatically so your bids stay accurate. Tap \"Batch Refresh Missing/Stale Prices\" to update up to 15 items together in one efficient request.</string>
-    <string name="pricebook_info_refresh_tip">Batching updates into one click conserves your company\'s shared 15/day refresh quota instead of burning lookups one item at a time.</string>
+    <string name="pricebook_info_refresh_title">Stale Prices &amp; Paced Batch Refresh</string>
+    <string name="pricebook_info_refresh_body">Items older than 30 days or missing a unit price are flagged automatically so your bids stay accurate. Tap \"Batch Refresh Missing/Stale Prices\" to refresh up to 15 items sequentially with automatic pacing to avoid rate-limit spikes.</string>
+    <string name="pricebook_info_refresh_tip">The 15/day counter acts as a soft usage guideline and will not block refreshes on paid-tier projects.</string>
     <string name="pricebook_info_adding_title">Adding &amp; Updating Items</string>
     <string name="pricebook_info_adding_body">Keep your catalog stocked right from the supply aisle, jobsite, or office using four quick tools:</string>
     <string name="pricebook_info_backups_title">Backups (CSV Export &amp; JSON)</string>
     <string name="pricebook_info_backups_body">Export your catalog as a CSV spreadsheet to review or share in Excel/Sheets, or export a full JSON backup to safely save and restore your entire Company Price Book anytime.</string>
+
+    <!-- AI Scope Material Summary & Quick-Edit Review -->
+    <string name="scope_review_title">AI Scope Material Summary</string>
+    <string name="scope_review_close_cd">Discard AI scope review</string>
+    <string name="scope_review_total_material_label">Estimated Material Total</string>
+    <string name="scope_review_total_units_label">Billed Qty (incl. waste)</string>
+    <string name="scope_review_total_labor_label">Crew Labor</string>
+    <string name="scope_review_category_breakdown_title">Category Subtotals</string>
+    <string name="scope_review_filter_all">All</string>
+    <string name="scope_review_filter_unpriced">Unpriced</string>
+    <string name="scope_review_filter_verify">Verify</string>
+    <string name="scope_review_select_all">Select All</string>
+    <string name="scope_review_deselect_all">Clear All</string>
+    <string name="scope_review_unmatched_pill">Unmatched • Match Price Book</string>
+    <string name="scope_review_swap_match_cd">Swap Price Book match</string>
+    <string name="scope_review_qty_minus_cd">Decrease quantity</string>
+    <string name="scope_review_qty_plus_cd">Increase quantity</string>
+    <string name="scope_review_qty_label">Qty</string>
+    <string name="scope_review_unit_cost_label">Unit Cost ($)</string>
+    <string name="scope_review_waste_label">Waste %</string>
+    <string name="scope_review_labor_label">Labor (hrs)</string>
+    <string name="scope_review_more_edits_cd">Toggle waste presets and field notes</string>
+    <string name="scope_review_commit_append">Append</string>
+    <string name="scope_review_commit_replace">Replace Existing</string>
+    <string name="scope_review_compile_cta">Compile %1$d Items (%2$s)</string>
+    <string name="scope_review_compile_empty_cta">Select at least 1 item</string>
+    <string name="scope_review_pricebook_sheet_title">Match to Company Price Book</string>
+    <string name="scope_review_pricebook_search_hint">Search by material name, category, or Lowe\'s #</string>
+
+    <!-- Batch Price Refresh Controls & Summary -->
+    <string name="pricebook_batch_stop">Stop</string>
+    <string name="pricebook_batch_stop_cd">Stop batch price refresh</string>
+    <string name="pricebook_batch_dialog_title_complete">Price Refresh Complete</string>
+    <string name="pricebook_batch_dialog_title_stopped">Price Refresh Stopped</string>
+    <string name="pricebook_batch_skipped_header">Skipped / Failed Items</string>
+
+    <!-- Estimate Quote: Explicit + Add Item & Non-Destructive AI Scope Modifier -->
+    <string name="estimate_add_item_button">Add Item</string>
+    <string name="estimate_add_item_sheet_title">Add Line Item</string>
+    <string name="estimate_add_mode_price_book">From Price Book</string>
+    <string name="estimate_add_mode_custom">Custom One-Off</string>
+    <string name="estimate_add_pb_search_hint">Search Lowe\'s #, item name, or category</string>
+    <string name="estimate_add_pb_empty">No matching items in Company Price Book. Switch to Custom One-Off to add a new material.</string>
+    <string name="estimate_add_custom_save_to_pb">Also save to Company Price Book</string>
+    <string name="estimate_add_to_quote_cta">Add to Quote</string>
+    <string name="estimate_inline_scan_barcode">Scan Barcode</string>
+    <string name="estimate_inline_scan_receipt">Scan Receipt</string>
+    <string name="scope_modifier_title">Modify / Add to Scope with AI</string>
+    <string name="scope_modifier_subtitle">Adds missing items or adjusts quantities without overwriting existing edits</string>
+    <string name="scope_modifier_hint">e.g., Add 3 buckets of joint compound or double crown molding qty</string>
+    <string name="scope_modifier_mic_cd">Dictate scope adjustment</string>
+    <string name="scope_modifier_update_cta">Update Scope</string>
+    <string name="scope_modifier_updating">Updating…</string>
+    <string name="scope_modifier_preview_title">Preview Scope Changes</string>
+    <string name="scope_modifier_preview_additions">New Items to Add</string>
+    <string name="scope_modifier_preview_updates">Quantity Adjustments</string>
+    <string name="scope_modifier_preview_apply">Apply Changes</string>
+    <string name="scope_modifier_preview_cancel">Cancel</string>
 </resources>

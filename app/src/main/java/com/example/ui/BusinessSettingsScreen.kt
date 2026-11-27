@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
@@ -76,6 +77,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -119,6 +121,9 @@ fun BusinessSettingsScreen(
     onRegenerateInviteCode: () -> Unit,
     onUpdateMemberRole: (CloudCompanyMember, String) -> Unit,
     onRemoveMember: (CloudCompanyMember) -> Unit,
+    onSaveCustomGeminiKey: (String) -> Unit,
+    onTestCustomGeminiKey: (String) -> Unit,
+    onClearCustomGeminiKey: () -> Unit,
     onNotify: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -617,6 +622,14 @@ fun BusinessSettingsScreen(
                         onRegenerateInviteCode = onRegenerateInviteCode,
                         onUpdateMemberRole = onUpdateMemberRole,
                         onRemoveMember = onRemoveMember
+                    )
+
+                    // 4. Admin-only Custom Gemini AI API Key (BYOK) Card
+                    GeminiApiKeyCard(
+                        keyState = syncState.customGeminiKey,
+                        onSaveKey = onSaveCustomGeminiKey,
+                        onTestKey = onTestCustomGeminiKey,
+                        onClearKey = onClearCustomGeminiKey
                     )
                 } else {
                     // Crew Member Read-Only Company Contact & Credentials Card

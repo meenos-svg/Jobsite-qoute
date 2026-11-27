@@ -66,6 +66,9 @@ fun AccountSyncSheet(
     onRegenerateInviteCode: () -> Unit,
     onUpdateMemberRole: (CloudCompanyMember, String) -> Unit,
     onRemoveMember: (CloudCompanyMember) -> Unit,
+    onSaveCustomGeminiKey: (String) -> Unit,
+    onTestCustomGeminiKey: (String) -> Unit,
+    onClearCustomGeminiKey: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -146,7 +149,7 @@ fun AccountSyncSheet(
                 }
             }
 
-            // Admin-only Company & Team Management Card; Crew sees clean read-only workspace badge
+            // Admin-only Company & Team Management Card + Gemini AI API Key Card; Crew sees clean read-only workspace badge
             if (syncState.isAdmin) {
                 CompanyTeamCard(
                     syncState = syncState,
@@ -154,6 +157,12 @@ fun AccountSyncSheet(
                     onRegenerateInviteCode = onRegenerateInviteCode,
                     onUpdateMemberRole = onUpdateMemberRole,
                     onRemoveMember = onRemoveMember
+                )
+                GeminiApiKeyCard(
+                    keyState = syncState.customGeminiKey,
+                    onSaveKey = onSaveCustomGeminiKey,
+                    onTestKey = onTestCustomGeminiKey,
+                    onClearKey = onClearCustomGeminiKey
                 )
             } else {
                 Surface(

@@ -117,6 +117,11 @@ class FirestoreCloudSyncRepository(
     private fun jobPhotosCol(companyId: String) =
         companyDoc(companyId).collection("jobPhotos")
 
+    private fun privateAiConfigDoc(companyId: String) =
+        companyDoc(companyId)
+            .collection(CloudCompanyPrivateAiConfig.COLLECTION_NAME)
+            .document(CloudCompanyPrivateAiConfig.DOC_ID)
+
     // --- User Profile & Company Onboarding / Team Management ---
 
     fun observeUserProfile(userId: String): Flow<CloudUserProfile?> = flow {
@@ -616,6 +621,30 @@ class FirestoreCloudSyncRepository(
         )
     }
 
+    /**
+     * Admin-only real-time listener for `/companies/{companyId}/private/ai_config`.
+     * Callers MUST only attach this flow when the current user has `role == 'admin'`.
+     */
+    fun observePrivateAiConfig(userId: String, companyId: String): Flow<CloudCompanyPrivateAiConfig?> = flow {
+        val uid = requireUserId(userId)
+        val path = "companies/$companyId/${CloudCompanyPrivateAiConfig.COLLECTION_NAME}/${CloudCompanyPrivateAiConfig.DOC_ID}"
+        emitAll(
+            privateAiConfigDoc(companyId)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(
+                        CloudCompanyPrivateAiConfig::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
+
     fun observeReceipts(userId: String, companyId: String): Flow<List<CloudJobReceipt>> = flow {
         val uid = requireUserId(userId)
         val path = "companies/$companyId/receipts"
@@ -967,6 +996,61 @@ class FirestoreCloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertPrivateAiConfig(
+        userId: String,
+        companyId: String,
+        customApiKey: String,
+        lastTestStatus: String = CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+        lastTestMessage: String = "",
+        lastTestedAtMs: Long? = null
+    ): Result<Unit> {
+        val path = "companies/$companyId/${CloudCompanyPrivateAiConfig.COLLECTION_NAME}/${CloudCompanyPrivateAiConfig.DOC_ID}"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanKey = validateCustomGeminiApiKey(customApiKey).getOrElse { return Result.failure(it) }
+            upsertPreservingCreatedAt(
+                docRef = privateAiConfigDoc(companyId),
+                createPayload = CloudCompanyPrivateAiConfig.createMap(
+                    companyId = companyId,
+                    updatedByUid = uid,
+                    customApiKey = cleanKey,
+                    lastTestStatus = lastTestStatus,
+                    lastTestMessage = lastTestMessage,
+                    lastTestedAtMs = lastTestedAtMs
+                ),
+                updatePayload = CloudCompanyPrivateAiConfig.updateMap(
+                    updatedByUid = uid,
+                    customApiKey = cleanKey,
+                    lastTestStatus = lastTestStatus,
+                    lastTestMessage = lastTestMessage,
+                    lastTestedAtMs = lastTestedAtMs
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePrivateAiConfig(
+        userId: String,
+        companyId: String
+    ): Result<Unit> {
+        val path = "companies/$companyId/${CloudCompanyPrivateAiConfig.COLLECTION_NAME}/${CloudCompanyPrivateAiConfig.DOC_ID}"
+        return try {
+            requireUserId(userId)
+            privateAiConfigDoc(companyId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

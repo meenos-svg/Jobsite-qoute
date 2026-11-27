@@ -35,6 +35,20 @@ enum class CloudSyncStatus {
     ERROR
 }
 
+data class CustomGeminiKeyUiState(
+    val hasCustomKey: Boolean = false,
+    val maskedKey: String = "",
+    val lastTestStatus: String = CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+    val lastTestMessage: String = "",
+    val lastTestedAtMs: Long = 0L,
+    val isSaving: Boolean = false,
+    val isTesting: Boolean = false,
+    val isClearing: Boolean = false
+) {
+    val isBusy: Boolean
+        get() = isSaving || isTesting || isClearing
+}
+
 data class CloudSyncUiState(
     val status: CloudSyncStatus = CloudSyncStatus.INITIALIZING,
     val lastSyncedAtMs: Long? = null,
@@ -58,7 +72,8 @@ data class CloudSyncUiState(
     val activeCompanyJobsCount: Int = 0,
     val syncedActiveJobEstimateIds: Set<Long> = emptySet(),
     val dailyBatchRefreshUsed: Int = 0,
-    val dailyBatchRefreshLimit: Int = DAILY_BATCH_REFRESH_LIMIT
+    val dailyBatchRefreshLimit: Int = DAILY_BATCH_REFRESH_LIMIT,
+    val customGeminiKey: CustomGeminiKeyUiState = CustomGeminiKeyUiState()
 ) {
     val isAdmin: Boolean
         get() = currentUserRole == CompanyRoles.ADMIN
@@ -82,7 +97,8 @@ class CloudSyncCoordinator(
     private val currentUserId: String,
     private val companyId: String,
     private val initialUserRole: String,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onCustomApiKeyChanged: (String?) -> Unit = {}
 ) {
     private val _syncState = MutableStateFlow(
         CloudSyncUiState(
@@ -96,6 +112,10 @@ class CloudSyncCoordinator(
     private val syncMutex = Mutex()
     private val activeJobs = mutableListOf<Job>()
     private var financialsListenerJob: Job? = null
+    private var aiConfigListenerJob: Job? = null
+
+    @Volatile
+    private var activeCustomApiKeyRaw: String? = null
 
     @Volatile
     private var isStopped = false
@@ -173,6 +193,10 @@ class CloudSyncCoordinator(
         isStopped = true
         financialsListenerJob?.cancel()
         financialsListenerJob = null
+        aiConfigListenerJob?.cancel()
+        aiConfigListenerJob = null
+        activeCustomApiKeyRaw = null
+        onCustomApiKeyChanged(null)
         activeJobs.forEach { it.cancel() }
         activeJobs.clear()
     }
@@ -732,6 +756,244 @@ class CloudSyncCoordinator(
         }
     }
 
+    fun setCustomGeminiKeyBusy(
+        isSaving: Boolean = false,
+        isTesting: Boolean = false,
+        isClearing: Boolean = false
+    ) {
+        _syncState.update { state ->
+            state.copy(
+                customGeminiKey = state.customGeminiKey.copy(
+                    isSaving = isSaving,
+                    isTesting = isTesting,
+                    isClearing = isClearing
+                )
+            )
+        }
+    }
+
+    /**
+     * Validates and persists an Admin's custom Gemini API key (`AQ.` or `AIza`) to the strictly
+     * Admin-restricted Firestore document `companies/{companyId}/private/ai_config` and refreshes
+     * the local Admin device cache.
+     */
+    suspend fun saveCustomGeminiApiKey(rawKey: String): Result<String> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        if (!_syncState.value.isAdmin) {
+            return Result.failure(SecurityException("Only Company Admins can configure a custom Gemini API key."))
+        }
+        val cleanKey = validateCustomGeminiApiKey(rawKey).getOrElse { return Result.failure(it) }
+        val writeRes = cloudRepository.upsertPrivateAiConfig(
+            userId = currentUserId,
+            companyId = companyId,
+            customApiKey = cleanKey,
+            lastTestStatus = CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+            lastTestMessage = "",
+            lastTestedAtMs = null
+        )
+        if (writeRes.isFailure) {
+            return Result.failure(writeRes.exceptionOrNull() ?: IllegalStateException("Failed to save custom API key."))
+        }
+        activeCustomApiKeyRaw = cleanKey
+        onCustomApiKeyChanged(cleanKey)
+        settingsStore.saveCachedAdminGeminiConfig(
+            uid = currentUserId,
+            companyId = companyId,
+            apiKey = cleanKey,
+            testStatus = CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+            testMessage = "",
+            testedAtMs = null
+        )
+        val masked = formatMaskedApiKey(cleanKey)
+        _syncState.update { state ->
+            state.copy(
+                customGeminiKey = CustomGeminiKeyUiState(
+                    hasCustomKey = true,
+                    maskedKey = masked,
+                    lastTestStatus = CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+                    lastTestMessage = "",
+                    lastTestedAtMs = 0L
+                )
+            )
+        }
+        return Result.success(masked)
+    }
+
+    /**
+     * Records the latest connectivity test result in UI state and, when testing the currently
+     * saved custom key, persists the test status/message to `companies/{companyId}/private/ai_config`
+     * and local Admin cache.
+     */
+    suspend fun recordCustomGeminiKeyTestResult(
+        testedCandidateKey: String?,
+        result: GeminiKeyTestResult
+    ) {
+        val status = if (result.success) {
+            CloudCompanyPrivateAiConfig.TEST_STATUS_CONNECTED
+        } else {
+            CloudCompanyPrivateAiConfig.TEST_STATUS_ERROR
+        }
+        val cleanMsg = result.message.trim().take(500)
+        val nowMs = System.currentTimeMillis()
+        _syncState.update { state ->
+            state.copy(
+                customGeminiKey = state.customGeminiKey.copy(
+                    lastTestStatus = status,
+                    lastTestMessage = cleanMsg,
+                    lastTestedAtMs = nowMs,
+                    isTesting = false
+                )
+            )
+        }
+
+        val savedKey = activeCustomApiKeyRaw
+        val testedSavedKey = !savedKey.isNullOrBlank() &&
+            (testedCandidateKey.isNullOrBlank() || testedCandidateKey.trim() == savedKey)
+        if (testedSavedKey && !isStopped && _syncState.value.isAdmin) {
+            cloudRepository.upsertPrivateAiConfig(
+                userId = currentUserId,
+                companyId = companyId,
+                customApiKey = savedKey!!,
+                lastTestStatus = status,
+                lastTestMessage = cleanMsg,
+                lastTestedAtMs = nowMs
+            )
+            settingsStore.saveCachedAdminGeminiConfig(
+                uid = currentUserId,
+                companyId = companyId,
+                apiKey = savedKey,
+                testStatus = status,
+                testMessage = cleanMsg,
+                testedAtMs = nowMs
+            )
+        }
+    }
+
+    /**
+     * Deletes the Admin-only custom Gemini API key document from Firestore, clears the local
+     * Admin cache, and switches Gemini calls back to the built-in Firebase AI Logic default.
+     */
+    suspend fun clearCustomGeminiApiKey(): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        if (!_syncState.value.isAdmin) {
+            return Result.failure(SecurityException("Only Company Admins can clear the custom Gemini API key."))
+        }
+        val deleteRes = cloudRepository.deletePrivateAiConfig(currentUserId, companyId)
+        if (deleteRes.isFailure) {
+            return Result.failure(deleteRes.exceptionOrNull() ?: IllegalStateException("Failed to clear custom API key."))
+        }
+        activeCustomApiKeyRaw = null
+        onCustomApiKeyChanged(null)
+        settingsStore.clearCachedAdminGeminiConfig()
+        _syncState.update { state ->
+            state.copy(customGeminiKey = CustomGeminiKeyUiState())
+        }
+        return Result.success(Unit)
+    }
+
+    private fun updateAdminPrivateAiConfigListener(isAdmin: Boolean) {
+        if (isStopped) return
+        if (isAdmin) {
+            if (aiConfigListenerJob?.isActive == true) return
+            aiConfigListenerJob = scope.launch {
+                // 1. Hydrate immediately from local Admin device cache for offline resilience
+                val cached = runCatching {
+                    settingsStore.getCachedAdminGeminiConfig(currentUserId, companyId)
+                }.getOrNull()
+                if (!isStopped && _syncState.value.isAdmin && cached != null && cached.apiKey.isNotBlank()) {
+                    activeCustomApiKeyRaw = cached.apiKey
+                    onCustomApiKeyChanged(cached.apiKey)
+                    _syncState.update { state ->
+                        state.copy(
+                            customGeminiKey = state.customGeminiKey.copy(
+                                hasCustomKey = true,
+                                maskedKey = formatMaskedApiKey(cached.apiKey),
+                                lastTestStatus = cached.testStatus,
+                                lastTestMessage = cached.testMessage,
+                                lastTestedAtMs = cached.testedAtMs ?: 0L
+                            )
+                        )
+                    }
+                }
+
+                // 2. Observe Admin-only Firestore config document in real time
+                cloudRepository.observePrivateAiConfig(currentUserId, companyId)
+                    .catch { error ->
+                        if (isFirestorePermissionDenied(error)) {
+                            activeCustomApiKeyRaw = null
+                            onCustomApiKeyChanged(null)
+                            runCatching { settingsStore.clearCachedAdminGeminiConfig() }
+                            _syncState.update { it.copy(customGeminiKey = CustomGeminiKeyUiState()) }
+                        } else {
+                            Log.w(SYNC_TAG, "Private AI config listener error (falling back to local cache if present)", error)
+                        }
+                    }
+                    .collectLatest { remoteConfig ->
+                        if (isStopped || !_syncState.value.isAdmin) return@collectLatest
+                        val remoteKey = remoteConfig?.customApiKey?.trim().orEmpty()
+                        if (remoteKey.isNotBlank()) {
+                            activeCustomApiKeyRaw = remoteKey
+                            onCustomApiKeyChanged(remoteKey)
+                            runCatching {
+                                settingsStore.saveCachedAdminGeminiConfig(
+                                    uid = currentUserId,
+                                    companyId = companyId,
+                                    apiKey = remoteKey,
+                                    testStatus = remoteConfig?.lastTestStatus ?: CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+                                    testMessage = remoteConfig?.lastTestMessage.orEmpty(),
+                                    testedAtMs = remoteConfig?.lastTestedAtMs
+                                )
+                            }
+                            _syncState.update { state ->
+                                state.copy(
+                                    customGeminiKey = state.customGeminiKey.copy(
+                                        hasCustomKey = true,
+                                        maskedKey = formatMaskedApiKey(remoteKey),
+                                        lastTestStatus = remoteConfig?.lastTestStatus ?: CloudCompanyPrivateAiConfig.TEST_STATUS_UNTESTED,
+                                        lastTestMessage = remoteConfig?.lastTestMessage.orEmpty(),
+                                        lastTestedAtMs = remoteConfig?.lastTestedAtMs ?: 0L
+                                    )
+                                )
+                            }
+                        } else {
+                            activeCustomApiKeyRaw = null
+                            onCustomApiKeyChanged(null)
+                            runCatching { settingsStore.clearCachedAdminGeminiConfig() }
+                            _syncState.update { state ->
+                                val prev = state.customGeminiKey
+                                state.copy(
+                                    customGeminiKey = if (prev.hasCustomKey) {
+                                        CustomGeminiKeyUiState(
+                                            isSaving = prev.isSaving,
+                                            isTesting = prev.isTesting,
+                                            isClearing = prev.isClearing
+                                        )
+                                    } else {
+                                        prev.copy(hasCustomKey = false, maskedKey = "")
+                                    }
+                                )
+                            }
+                        }
+                    }
+            }
+        } else {
+            aiConfigListenerJob?.cancel()
+            aiConfigListenerJob = null
+            activeCustomApiKeyRaw = null
+            onCustomApiKeyChanged(null)
+            scope.launch {
+                runCatching { settingsStore.clearCachedAdminGeminiConfig() }
+            }
+            _syncState.update { state ->
+                if (!state.customGeminiKey.hasCustomKey && state.customGeminiKey.lastTestMessage.isEmpty()) {
+                    state
+                } else {
+                    state.copy(customGeminiKey = CustomGeminiKeyUiState())
+                }
+            }
+        }
+    }
+
     private suspend fun reconcileWorkspaceSwitchIfNeeded() {
         val previousUid = settingsStore.getLastSignedInUid()
         val previousCompanyId = settingsStore.getLastActiveCompanyId()
@@ -740,6 +1002,9 @@ class CloudSyncCoordinator(
         if (userChanged || companyChanged) {
             Log.d(SYNC_TAG, "Switching company workspace cache; clearing prior Room tables.")
             localRepository.clearLocalAccountCache()
+            settingsStore.clearCachedAdminGeminiConfig()
+            activeCustomApiKeyRaw = null
+            onCustomApiKeyChanged(null)
         }
         settingsStore.setLastSignedInUid(currentUserId)
         settingsStore.setLastActiveCompanyId(companyId)
@@ -1071,9 +1336,11 @@ class CloudSyncCoordinator(
                 activeCompanyJobsCount = existing.activeCompanyJobsCount,
                 syncedActiveJobEstimateIds = existing.syncedActiveJobEstimateIds,
                 dailyBatchRefreshUsed = cloudSnapshot.dailyBatchRefreshUsed,
-                dailyBatchRefreshLimit = DAILY_BATCH_REFRESH_LIMIT
+                dailyBatchRefreshLimit = DAILY_BATCH_REFRESH_LIMIT,
+                customGeminiKey = if (resolvedRole == CompanyRoles.ADMIN) existing.customGeminiKey else CustomGeminiKeyUiState()
             )
             updateAdminFinancialsListener(resolvedRole == CompanyRoles.ADMIN)
+            updateAdminPrivateAiConfigListener(resolvedRole == CompanyRoles.ADMIN)
             return firstError == null
         } finally {
             delay(250L)
@@ -1140,12 +1407,14 @@ class CloudSyncCoordinator(
                             )
                         }
                         updateAdminFinancialsListener(effectiveRole == CompanyRoles.ADMIN)
+                        updateAdminPrivateAiConfigListener(effectiveRole == CompanyRoles.ADMIN)
                     }
             }
         )
 
-        // 1c. Start admin-only private financials listener if currently an admin
+        // 1c. Start admin-only private financials & private AI key listeners if currently an admin
         updateAdminFinancialsListener(_syncState.value.isAdmin)
+        updateAdminPrivateAiConfigListener(_syncState.value.isAdmin)
 
         // 2. Estimates real-time listener (pulls child lineItems & reflects team edits/deletes)
         activeJobs.add(

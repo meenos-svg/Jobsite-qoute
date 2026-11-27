@@ -1509,3 +1509,107 @@ data class CloudJobPhoto(
         )
     }
 }
+
+/**
+ * Validates an Admin-supplied Gemini API key (accepts both modern `AQ.` and legacy `AIza` formats).
+ */
+fun validateCustomGeminiApiKey(rawKey: String?): Result<String> {
+    val trimmed = rawKey?.trim().orEmpty()
+    if (trimmed.isBlank()) {
+        return Result.failure(IllegalArgumentException("Enter a Gemini API key starting with AQ. or AIza."))
+    }
+    if (trimmed.any { it.isWhitespace() }) {
+        return Result.failure(IllegalArgumentException("API key cannot contain spaces or line breaks."))
+    }
+    if (!trimmed.startsWith("AQ.") && !trimmed.startsWith("AIza")) {
+        return Result.failure(IllegalArgumentException("Gemini API keys must start with \"AQ.\" or \"AIza\"."))
+    }
+    if (trimmed.length < 10) {
+        return Result.failure(IllegalArgumentException("API key appears incomplete (too short)."))
+    }
+    if (trimmed.length > 256) {
+        return Result.failure(IllegalArgumentException("API key exceeds maximum length (256 characters)."))
+    }
+    return Result.success(trimmed)
+}
+
+/**
+ * Admin-only Firestore document at `companies/{companyId}/private/ai_config`.
+ * Strictly unreadable and unwritable by non-admin Crew members.
+ */
+@Keep
+@IgnoreExtraProperties
+data class CloudCompanyPrivateAiConfig(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val customApiKey: String = "",
+    val keyHintLast4: String = "",
+    val lastTestStatus: String = TEST_STATUS_UNTESTED,
+    val lastTestMessage: String = "",
+    val lastTestedAtMs: Long? = null,
+    val updatedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val COLLECTION_NAME = "private"
+        const val DOC_ID = "ai_config"
+        const val TEST_STATUS_UNTESTED = "untested"
+        const val TEST_STATUS_CONNECTED = "connected"
+        const val TEST_STATUS_ERROR = "error"
+
+        fun normalizeTestStatus(raw: String): String = when (raw.trim().lowercase()) {
+            TEST_STATUS_CONNECTED -> TEST_STATUS_CONNECTED
+            TEST_STATUS_ERROR -> TEST_STATUS_ERROR
+            else -> TEST_STATUS_UNTESTED
+        }
+
+        fun createMap(
+            companyId: String,
+            updatedByUid: String,
+            customApiKey: String,
+            lastTestStatus: String = TEST_STATUS_UNTESTED,
+            lastTestMessage: String = "",
+            lastTestedAtMs: Long? = null
+        ): Map<String, Any> {
+            val cleanKey = customApiKey.trim().clampStr(256)
+            val hint = cleanKey.takeLast(4).padStart(4, '*')
+            val map = linkedMapOf<String, Any?>(
+                "companyId" to companyId.clampStr(128),
+                "customApiKey" to cleanKey,
+                "keyHintLast4" to hint,
+                "lastTestStatus" to normalizeTestStatus(lastTestStatus),
+                "lastTestMessage" to lastTestMessage.trim().clampStr(500),
+                "lastTestedAtMs" to lastTestedAtMs?.coerceAtLeast(0L),
+                "updatedByUid" to updatedByUid.clampStr(128),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            @Suppress("UNCHECKED_CAST")
+            return map.filterValues { it != null } as Map<String, Any>
+        }
+
+        fun updateMap(
+            updatedByUid: String,
+            customApiKey: String,
+            lastTestStatus: String,
+            lastTestMessage: String,
+            lastTestedAtMs: Long?
+        ): Map<String, Any> {
+            val cleanKey = customApiKey.trim().clampStr(256)
+            val hint = cleanKey.takeLast(4).padStart(4, '*')
+            val map = linkedMapOf<String, Any?>(
+                "customApiKey" to cleanKey,
+                "keyHintLast4" to hint,
+                "lastTestStatus" to normalizeTestStatus(lastTestStatus),
+                "lastTestMessage" to lastTestMessage.trim().clampStr(500),
+                "lastTestedAtMs" to lastTestedAtMs?.coerceAtLeast(0L),
+                "updatedByUid" to updatedByUid.clampStr(128),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            @Suppress("UNCHECKED_CAST")
+            return map.filterValues { it != null } as Map<String, Any>
+        }
+    }
+}
+

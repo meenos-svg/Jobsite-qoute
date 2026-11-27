@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.WarningAmber
@@ -204,7 +205,6 @@ fun EstimateTabScreen(
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<EstimateTemplateEntity?>(null) }
     var pendingApplyTemplate by remember { mutableStateOf<EstimateTemplateSummary?>(null) }
-    var fabExpanded by remember { mutableStateOf(false) }
     var addPhotoTarget by remember { mutableStateOf<PhotoAttachmentTarget?>(null) }
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
 
@@ -516,25 +516,147 @@ fun EstimateTabScreen(
                             )
                         }
 
-                        if (state.calculation.lines.isNotEmpty()) {
-                            item(key = "line_items_section_title") {
+                        // Compact AI Scope Modifier directly below "Generate Scope from Photos & Notes" (Admin-only)
+                        if (isAdmin) {
+                            item(key = "ai_scope_modifier_card") {
+                                AiScopeModifierCard(
+                                    estimateId = activeEstimate?.id,
+                                    scopeModifyAiState = state.scopeModifyAiState,
+                                    pendingModification = state.pendingScopeModification,
+                                    onRequestModification = { instruction ->
+                                        viewModel.requestScopeModification(instruction)
+                                    },
+                                    onApplyModification = {
+                                        viewModel.applyPendingScopeModification()
+                                    },
+                                    onCancelModification = {
+                                        viewModel.dismissPendingScopeModification()
+                                    },
+                                    onDismissError = {
+                                        viewModel.dismissScopeModifyError()
+                                    },
+                                    onNotify = { viewModel.notifyMessage(it) }
+                                )
+                            }
+                        }
+
+                        // Explicit Scope Line Items Header with "+ Add Item" & Inline Scan Controls (replaces floating FAB)
+                        item(key = "line_items_section_title") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${stringResource(R.string.estimate_line_items_title)} (${state.calculation.lines.size})",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    Text(
-                                        text = "Tap any item to edit inline",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${stringResource(R.string.estimate_line_items_title)} (${state.calculation.lines.size})",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "Tap any item to edit inline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { showAddLineDialog = true },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        shape = MaterialTheme.shapes.medium,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("estimate_add_item_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.estimate_add_item_button),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                if (isAdmin) {
+                                    val isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
+                                            },
+                                            shape = MaterialTheme.shapes.medium,
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("quote_inline_scan_barcode_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.QrCodeScanner,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.estimate_inline_scan_barcode),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        FilledTonalButton(
+                                            onClick = { requestCameraForReceiptScan() },
+                                            enabled = !isScanningReceipt,
+                                            shape = MaterialTheme.shapes.medium,
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("quote_inline_scan_receipt_button")
+                                        ) {
+                                            if (isScanningReceipt) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Default.ReceiptLong,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.estimate_inline_scan_receipt),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
+                        }
 
+                        if (state.calculation.lines.isNotEmpty()) {
                             items(state.calculation.lines, key = { it.item.id }) { calcLine ->
                                 val itemPhotos = remember(state.projectPhotos, calcLine.item.id) {
                                     ProjectPhotoGalleryOrganizer.photosForLineItem(
@@ -993,25 +1115,6 @@ fun EstimateTabScreen(
 
                 item { Spacer(Modifier.height(12.dp)) }
             }
-
-            if (isAdmin) {
-                HomeQuickActionFabOverlay(
-                    expanded = fabExpanded,
-                    isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading,
-                    onExpandedChange = { fabExpanded = it },
-                    onNewEstimate = {
-                        viewModel.createNewEstimate()
-                        activeSection = EstimateWorkspaceSection.QUOTE
-                        coroutineScope.launch {
-                            listState.animateScrollToItem(0)
-                        }
-                    },
-                    onScanReceiptCamera = { requestCameraForReceiptScan() },
-                    onScanBarcodeQr = {
-                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
-                    }
-                )
-            }
         }
 
         // Sticky Deterministic Running Summary Bar (Admin-only to keep pricing/margins hidden from crew)
@@ -1103,23 +1206,25 @@ fun EstimateTabScreen(
     }
 
     if (showAddLineDialog) {
-        LineItemDetailDialog(
-            initial = null,
-            onDismiss = { showAddLineDialog = false },
-            onSave = { category, name, qty, unit, waste, unitCost, laborHrs, needsVerify, note ->
-                viewModel.addManualLineItem(
+        AddLineItemBottomSheet(
+            priceBook = state.priceBook,
+            onAddFromPriceBook = { pbItem, qty ->
+                viewModel.addLineItemFromPriceBook(item = pbItem, qty = qty)
+                showAddLineDialog = false
+            },
+            onAddCustomItem = { category, name, qty, unit, unitCost, laborHrs, alsoSaveToPriceBook ->
+                viewModel.addCustomLineItem(
                     category = category,
                     itemName = name,
                     qty = qty,
                     unit = unit,
-                    wastePct = waste,
                     unitCost = unitCost,
                     laborHours = laborHrs,
-                    needsVerification = needsVerify,
-                    verificationNote = note
+                    alsoSaveToPriceBook = alsoSaveToPriceBook
                 )
                 showAddLineDialog = false
-            }
+            },
+            onDismiss = { showAddLineDialog = false }
         )
     }
 

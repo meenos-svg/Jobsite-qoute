@@ -114,9 +114,37 @@ fun JobSiteApp(
         }
     }
 
-    // Return to primary Hub tab on back press from secondary tabs (only when Business Settings isn't open)
-    BackHandler(enabled = !showBusinessSettings && state.selectedTab != AppTab.HUB) {
+    // Return to primary Hub tab on back press from secondary tabs (only when Business Settings & AI Scope Review aren't open)
+    BackHandler(enabled = !showBusinessSettings && state.pendingScopeReview == null && state.selectedTab != AppTab.HUB) {
         viewModel.selectTab(AppTab.HUB)
+    }
+
+    val pendingScopeReview = state.pendingScopeReview
+    if (pendingScopeReview != null) {
+        AiScopeSummaryReviewScreen(
+            session = pendingScopeReview,
+            settings = state.settings,
+            priceBook = state.priceBook,
+            snackbarHostState = snackbarHostState,
+            onToggleItem = { draftId -> viewModel.toggleStagedScopeItem(draftId) },
+            onSetAllIncluded = { included -> viewModel.setAllStagedScopeItemsIncluded(included) },
+            onUpdateQty = { draftId, qty -> viewModel.updateStagedScopeItemQty(draftId, qty) },
+            onUpdateFields = { draftId, cost, waste, labor ->
+                viewModel.updateStagedScopeItemFields(
+                    draftId = draftId,
+                    unitMaterialCost = cost,
+                    wastePct = waste,
+                    laborHours = labor
+                )
+            },
+            onSwapPriceBookMatch = { draftId, pb ->
+                viewModel.swapStagedScopeItemPriceBookMatch(draftId, pb)
+            },
+            onSelectCommitMode = { mode -> viewModel.setStagedScopeCommitMode(mode) },
+            onCompile = { viewModel.commitStagedScopeReview() },
+            onDismiss = { viewModel.dismissStagedScopeReview() }
+        )
+        return
     }
 
     if (showBusinessSettings) {
@@ -143,6 +171,9 @@ fun JobSiteApp(
             onRegenerateInviteCode = { viewModel.regenerateCompanyInviteCode() },
             onUpdateMemberRole = { member, role -> viewModel.updateCompanyMemberRole(member, role) },
             onRemoveMember = { member -> viewModel.removeCompanyMember(member) },
+            onSaveCustomGeminiKey = { key -> viewModel.saveCustomGeminiApiKey(key) },
+            onTestCustomGeminiKey = { key -> viewModel.testCustomGeminiApiKey(key) },
+            onClearCustomGeminiKey = { viewModel.clearCustomGeminiApiKey() },
             onNotify = { msg -> viewModel.notifyMessage(msg) },
             onBack = { showBusinessSettings = false }
         )
@@ -574,6 +605,9 @@ fun JobSiteApp(
             onRegenerateInviteCode = { viewModel.regenerateCompanyInviteCode() },
             onUpdateMemberRole = { member, role -> viewModel.updateCompanyMemberRole(member, role) },
             onRemoveMember = { member -> viewModel.removeCompanyMember(member) },
+            onSaveCustomGeminiKey = { key -> viewModel.saveCustomGeminiApiKey(key) },
+            onTestCustomGeminiKey = { key -> viewModel.testCustomGeminiApiKey(key) },
+            onClearCustomGeminiKey = { viewModel.clearCustomGeminiApiKey() },
             onSignOut = {
                 viewModel.prepareForSignOut()
                 onSignOut()

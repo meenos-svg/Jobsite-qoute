@@ -625,13 +625,24 @@ data class GroundingSource(
     val uri: String
 )
 
+data class BatchRefreshSkippedItem(
+    val lowesItemNumber: String,
+    val itemName: String,
+    val reason: String
+)
+
 data class BatchRefreshOutcome(
     val updatedCount: Int,
     val requestedCount: Int,
     val results: List<PriceLookupResult>,
     val searchQueries: List<String>,
-    val sources: List<GroundingSource>
-)
+    val sources: List<GroundingSource>,
+    val skippedItems: List<BatchRefreshSkippedItem> = emptyList(),
+    val wasCanceled: Boolean = false
+) {
+    val skippedCount: Int
+        get() = skippedItems.size
+}
 
 data class ScannedReceiptItem(
     val lowesItemNumber: String,
@@ -776,6 +787,12 @@ object ConstructionCategories {
         "tube",
         "hour"
     )
+
+    fun normalizeCategory(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return "General"
+        return ALL.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: trimmed
+    }
 
     fun defaultWastePct(category: String, unit: String, itemName: String): Double {
         val hay = "$category $unit $itemName".lowercase()

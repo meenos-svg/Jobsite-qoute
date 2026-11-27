@@ -378,6 +378,19 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidCompanyPrivateAiConfig(data, companyId) {
+      return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
+             data.customApiKey is string && data.customApiKey.size() >= 10 && data.customApiKey.size() <= 256 &&
+             (data.customApiKey.matches('^AQ\\..+') || data.customApiKey.matches('^AIza.+')) &&
+             data.keyHintLast4 is string && data.keyHintLast4.size() == 4 &&
+             data.lastTestStatus is string && data.lastTestStatus in ['untested', 'connected', 'error'] &&
+             data.lastTestMessage is string && data.lastTestMessage.size() <= 500 &&
+             (!('lastTestedAtMs' in data) || data.lastTestedAtMs == null || (data.lastTestedAtMs is int && data.lastTestedAtMs >= 0)) &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- User Profile (Links Auth UID to Company Workspace & Role) ---
 
     match /users/{userId} {
@@ -1187,6 +1200,42 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isCompanyAdmin(companyId) && isValidId(photoId);
+      }
+
+      // --- Admin-Only Private AI Configuration (Custom Gemini API Key BYOK) ---
+
+      match /private/{configId} {
+        allow get: if isCompanyAdmin(companyId) && configId == 'ai_config';
+        allow list: if false;
+
+        allow create: if isCompanyAdmin(companyId) &&
+                         configId == 'ai_config' &&
+                         isValidCompanyPrivateAiConfig(incoming(), companyId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'companyId', 'customApiKey', 'keyHintLast4',
+                           'lastTestStatus', 'lastTestMessage',
+                           'updatedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'companyId', 'customApiKey', 'keyHintLast4',
+                           'lastTestStatus', 'lastTestMessage', 'lastTestedAtMs',
+                           'updatedByUid', 'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isCompanyAdmin(companyId) &&
+                         configId == 'ai_config' &&
+                         isValidCompanyPrivateAiConfig(incoming(), companyId) &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'customApiKey', 'keyHintLast4',
+                           'lastTestStatus', 'lastTestMessage', 'lastTestedAtMs',
+                           'updatedByUid', 'updatedAt'
+                         ]);
+
+        allow delete: if isCompanyAdmin(companyId) && configId == 'ai_config';
       }
     }
   }

@@ -1891,5 +1891,90 @@ test("Business Info & Settings: admin updates full contractor profile + logo, cr
   );
 });
 
+function validPrivateAiConfig(companyId, updatedByUid, customApiKey, createdAt = pastDate(5000)) {
+  return {
+    companyId,
+    customApiKey,
+    keyHintLast4: customApiKey.slice(-4),
+    lastTestStatus: "untested",
+    lastTestMessage: "",
+    updatedByUid,
+    createdAt,
+    updatedAt: createdAt,
+  };
+}
+
+test("Admin-only private/ai_config BYOK isolation: only company admins can manage custom Gemini API keys", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const created = pastDate(5000);
+
+  await createCompanyAsUser(aliceDb, ALICE_UID, COMPANY_A_ID, COMPANY_A_CODE, "Apex Field Builders LLC");
+  await joinCompanyAsUser(bobDb, BOB_UID, COMPANY_A_ID, COMPANY_A_CODE);
+  await createCompanyAsUser(charlieDb, CHARLIE_UID, COMPANY_B_ID, COMPANY_B_CODE, "Beacon Builders");
+
+  const aliceCfgRef = aliceDb.collection("companies").doc(COMPANY_A_ID).collection("private").doc("ai_config");
+  const bobCfgRef = bobDb.collection("companies").doc(COMPANY_A_ID).collection("private").doc("ai_config");
+  const charlieCfgRef = charlieDb.collection("companies").doc(COMPANY_A_ID).collection("private").doc("ai_config");
+  const unauthCfgRef = unauthDb.collection("companies").doc(COMPANY_A_ID).collection("private").doc("ai_config");
+
+  const sampleAqKey = "AQ.Ab8RN6TestSampleKey9988";
+  const sampleAizaKey = "AIzaSyTestSampleKey1234567890ABCD";
+
+  // Unauthenticated, Crew Member (Bob), and Other Company Admin (Charlie) are denied
+  await assertFails(unauthCfgRef.get());
+  await assertFails(bobCfgRef.get());
+  await assertFails(bobCfgRef.set(validPrivateAiConfig(COMPANY_A_ID, BOB_UID, sampleAqKey, created)));
+  await assertFails(charlieCfgRef.get());
+  await assertFails(charlieCfgRef.set(validPrivateAiConfig(COMPANY_A_ID, CHARLIE_UID, sampleAqKey, created)));
+
+  // Invalid prefix or arbitrary doc ID is rejected even for Admin
+  await assertFails(aliceCfgRef.set(validPrivateAiConfig(COMPANY_A_ID, ALICE_UID, "sk-invalid-key-1234", created)));
+  await assertFails(
+    aliceDb
+      .collection("companies")
+      .doc(COMPANY_A_ID)
+      .collection("private")
+      .doc("other_doc")
+      .set(validPrivateAiConfig(COMPANY_A_ID, ALICE_UID, sampleAqKey, created))
+  );
+
+  // Admin (Alice) CAN create & read ai_config with AQ. key
+  await assertSucceeds(aliceCfgRef.set(validPrivateAiConfig(COMPANY_A_ID, ALICE_UID, sampleAqKey, created)));
+  const snap = await assertSucceeds(aliceCfgRef.get());
+  if (!snap.exists || snap.data().keyHintLast4 !== "9988") {
+    throw new Error("Expected admin read of ai_config to return saved AQ. key metadata");
+  }
+
+  // Listing /private collection is denied even for Admin (no enumeration)
+  await assertFails(aliceDb.collection("companies").doc(COMPANY_A_ID).collection("private").get());
+
+  // Admin (Alice) CAN update to AIza key + record test result
+  await assertSucceeds(
+    aliceCfgRef.update({
+      customApiKey: sampleAizaKey,
+      keyHintLast4: "ABCD",
+      lastTestStatus: "connected",
+      lastTestMessage: "Connected (200 OK) • gemini-3.8-flash",
+      lastTestedAtMs: Date.now(),
+      updatedByUid: ALICE_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Crew Member (Bob) & Other Company Admin (Charlie) still CANNOT read, update, or delete
+  await assertFails(bobCfgRef.get());
+  await assertFails(bobCfgRef.update({ lastTestStatus: "error", updatedByUid: BOB_UID, updatedAt: pastDate(500) }));
+  await assertFails(bobCfgRef.delete());
+  await assertFails(charlieCfgRef.get());
+  await assertFails(charlieCfgRef.delete());
+
+  // Admin (Alice) CAN delete ai_config (Clear / Use Default)
+  await assertSucceeds(aliceCfgRef.delete());
+});
+
+
 
 
