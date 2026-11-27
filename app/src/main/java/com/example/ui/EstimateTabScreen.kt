@@ -216,11 +216,12 @@ fun EstimateTabScreen(
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
     var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
-    // Keep extras open while an AI scope job is running or waiting for review so progress/errors stay visible
+    // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
     val jobExtrasExpanded = showJobExtras ||
         state.scopeAiState !is AiTaskState.Idle ||
         state.scopeModifyAiState !is AiTaskState.Idle ||
-        state.pendingScopeModification != null
+        state.pendingScopeModification != null ||
+        state.receiptScanAiState !is AiTaskState.Idle
 
     // Mirrors the item order of the QUOTE section below; keep in sync if items are added/reordered there.
     fun quoteExtrasHeaderIndex(): Int {
