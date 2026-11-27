@@ -83,6 +83,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -202,7 +206,6 @@ fun EstimateTabScreen(
     val defaultSection = if (isAdmin) EstimateWorkspaceSection.QUOTE else EstimateWorkspaceSection.SCOPE
     var activeSection by remember { mutableStateOf(defaultSection) }
     var editingLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
-    var pendingDeleteLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
     var showAddLineDialog by remember { mutableStateOf(false) }
     var showClientPickerMenu by remember { mutableStateOf(false) }
     var showTemplatesLibrary by remember { mutableStateOf(false) }
@@ -212,6 +215,7 @@ fun EstimateTabScreen(
     var addPhotoTarget by remember { mutableStateOf<PhotoAttachmentTarget?>(null) }
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
     var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
+    var showFieldGuide by rememberSaveable { mutableStateOf(false) }
     // Keep extras open while an AI scope job is running or waiting for review so progress/errors stay visible
     val jobExtrasExpanded = showJobExtras ||
         state.scopeAiState !is AiTaskState.Idle ||
@@ -463,6 +467,24 @@ fun EstimateTabScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        TextButton(
+                                            onClick = { showFieldGuide = !showFieldGuide },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("line_item_field_guide_toggle")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (showFieldGuide) "Hide field guide" else "What do these fields mean?",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Button(
@@ -489,6 +511,10 @@ fun EstimateTabScreen(
                                             maxLines = 1
                                         )
                                     }
+                                }
+
+                                if (showFieldGuide) {
+                                    LineItemFieldGuide()
                                 }
 
                                 if (isAdmin) {
@@ -606,7 +632,7 @@ fun EstimateTabScreen(
                                         viewModel.updateLineItemDetails(calcLine.item.copy(unit = newUnit))
                                     },
                                     onEditDetails = { editingLineItem = calcLine.item },
-                                    onDelete = { pendingDeleteLineItem = calcLine.item }
+                                    onDelete = { viewModel.deleteLineItem(calcLine.item.id) }
                                 )
                             }
                         }
@@ -1453,20 +1479,39 @@ fun EstimateTabScreen(
             onDismiss = { zoomViewerPhotoId = null }
         )
     }
+}
 
-    pendingDeleteLineItem?.let { item ->
-        DeleteConfirmationDialog(
-            entityLabel = "Line Item",
-            itemName = item.itemName.ifBlank { "Scope Line Item" },
-            consequenceDetail = "This line item will be removed from the estimate and job totals.",
-            testTagPrefix = "line_item",
-            onConfirm = {
-                val targetId = item.id
-                pendingDeleteLineItem = null
-                viewModel.deleteLineItem(targetId)
-            },
-            onDismiss = { pendingDeleteLineItem = null }
-        )
+@Composable
+private fun LineItemFieldGuide() {
+    val entries = listOf(
+        "Qty" to "How much the job needs, in the item's unit (boards, sq ft, boxes…).",
+        "Waste %" to "Extra material for cuts and mistakes. 10% is typical for lumber and tile. Billed qty rounds up to whole units.",
+        "Unit $" to "Your cost per unit, before markup. Markup and tax are added from Rates & Tax.",
+        "Labor Hr" to "Total hours of work for this line (not per unit), billed at your hourly rate."
+    )
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("line_item_field_guide")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            entries.forEach { (term, meaning) ->
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(term) }
+                        append(" — ")
+                        append(meaning)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -2056,6 +2101,12 @@ private fun LineItemDetailDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Text(
+                    text = "Waste % adds extra material for cuts and mistakes (billed qty rounds up to whole units). " +
+                        "Unit $ is your cost per unit before markup. Labor Hr is total hours for this line, not per unit.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -2074,6 +2125,7 @@ private fun LineItemDetailDialog(
                         value = verificationNote,
                         onValueChange = { verificationNote = it },
                         label = { Text("Verification / Exclusion Note") },
+                        supportingText = { Text("Printed on the client proposal, e.g. \"Subfloor condition unknown until demo.\"") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )

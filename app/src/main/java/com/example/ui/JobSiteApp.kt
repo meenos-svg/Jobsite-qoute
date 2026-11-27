@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.activity.compose.BackHandler
@@ -113,6 +116,20 @@ fun JobSiteApp(
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        // collectLatest: a newer undo replaces an older one instead of queueing behind it
+        viewModel.undoSnackbarEvents.collectLatest { event ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = event.message,
+                actionLabel = event.actionLabel,
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) event.onUndo()
         }
     }
 
@@ -348,7 +365,12 @@ fun JobSiteApp(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.AccountCircle,
-                                        contentDescription = stringResource(R.string.account_open_cd),
+                                        contentDescription = stringResource(R.string.account_open_cd) + ". " + when (state.cloudSyncState.status) {
+                                            CloudSyncStatus.SYNCED -> "All changes synced"
+                                            CloudSyncStatus.SYNCING, CloudSyncStatus.INITIALIZING -> "Syncing"
+                                            CloudSyncStatus.OFFLINE -> "Offline, changes saved on this device"
+                                            CloudSyncStatus.ERROR -> "Sync problem, tap for details"
+                                        },
                                         tint = MaterialTheme.colorScheme.onSecondary,
                                         modifier = Modifier.size(22.dp)
                                     )

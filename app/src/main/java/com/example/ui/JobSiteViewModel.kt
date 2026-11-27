@@ -107,6 +107,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "JobSiteViewModel"
 
+data class UndoSnackbarEvent(
+    val message: String,
+    val actionLabel: String = "Undo",
+    val onUndo: () -> Unit
+)
+
 enum class AppTab(val label: String, val showInNavigation: Boolean = true) {
     HUB("Hub"),
     ESTIMATE("Estimate"),
@@ -371,6 +377,10 @@ class JobSiteViewModel(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _undoSnackbarEvents = MutableSharedFlow<UndoSnackbarEvent>(extraBufferCapacity = 4)
+    /** Snackbars with an "Undo" action (e.g. after deleting a line item). */
+    val undoSnackbarEvents: SharedFlow<UndoSnackbarEvent> = _undoSnackbarEvents.asSharedFlow()
 
     private val _openScopeSectionEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val openScopeSectionEvents: SharedFlow<Unit> = _openScopeSectionEvents.asSharedFlow()
@@ -3153,10 +3163,30 @@ class JobSiteViewModel(
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
             val estId = repository.getEstimateIdForLineItem(itemId)
+            val removedItem = estId?.let { id ->
+                repository.getLineItemsSnapshot(id).firstOrNull { it.id == itemId }
+            }
             repository.deleteLineItem(itemId)
             if (estId != null) {
                 repository.touchEstimateAttribution(estId, actorName, actorUid)
             }
+            if (removedItem != null) {
+                val label = removedItem.itemName.ifBlank { "line item" }
+                _undoSnackbarEvents.tryEmit(
+                    UndoSnackbarEvent(message = "Deleted \"$label\"") { restoreLineItem(removedItem) }
+                )
+            }
+        }
+    }
+
+    /** Re-inserts a deleted line item with its original id, so attached photos stay linked and cloud sync re-uploads it. */
+    fun restoreLineItem(item: EstimateLineItemEntity) {
+        if (!requireAdminPermission("restore scope line items")) return
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            repository.addLineItem(item)
+            repository.touchEstimateAttribution(item.estimateId, actorName, actorUid)
         }
     }
 
