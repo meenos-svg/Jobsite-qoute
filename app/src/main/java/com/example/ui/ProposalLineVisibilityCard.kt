@@ -99,11 +99,17 @@ fun ProposalLineVisibilityCard(
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
-                        Text(
-                            text = stringResource(R.string.proposal_visibility_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.proposal_visibility_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.LineVisibility)
+                        }
                         Text(
                             text = if (lines.isEmpty()) {
                                 stringResource(R.string.proposal_visibility_subtitle)

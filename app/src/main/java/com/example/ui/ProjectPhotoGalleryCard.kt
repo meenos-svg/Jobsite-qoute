@@ -254,10 +254,16 @@ fun ProjectPhotoGalleryCard(
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
-                        Text(
-                            text = "${stringResource(R.string.gallery_title)} (${stats.totalCount})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${stringResource(R.string.gallery_title)} (${stats.totalCount})",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.PhotoGallery)
+                        }
                         Text(
                             text = stringResource(R.string.gallery_subtitle),
                             style = MaterialTheme.typography.bodySmall,

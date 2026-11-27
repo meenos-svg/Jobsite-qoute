@@ -373,11 +373,17 @@ fun FieldScopeSummaryView(
                             modifier = Modifier.size(22.dp)
                         )
                         Column {
-                            Text(
-                                text = stringResource(R.string.field_scope_summary_title),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = bannerFg
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.field_scope_summary_title),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = bannerFg,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                InfoTip(HelpTopics.FieldScopeSummary)
+                            }
                             Text(
                                 text = when (scopeStatus) {
                                     ScopeStatus.FINALIZED -> "Approved for field execution — pull materials & build to spec"
@@ -715,10 +721,16 @@ fun FieldScopeSummaryView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.material_shopping_list_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.material_shopping_list_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        InfoTip(HelpTopics.ShoppingList)
+                    }
                     Text(
                         text = if (approvedCoItems.isNotEmpty()) {
                             "Crew pull checklist • Includes ${approvedCoItems.size} approved CO item(s) • No markup"
@@ -1121,10 +1133,16 @@ fun FieldScopeSummaryView(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = stringResource(R.string.field_scope_site_notes_title),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.field_scope_site_notes_title),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.SiteNotes)
+                        }
                     }
                     if (cleanNotes.isNotEmpty()) {
                         Surface(

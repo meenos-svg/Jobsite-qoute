@@ -210,11 +210,17 @@ fun JobMilestonesChecklistCard(
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
-                        Text(
-                            text = stringResource(R.string.job_checklist_card_title),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.job_checklist_card_title),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.JobChecklist)
+                        }
                         if (!jobTitle.isNullOrBlank()) {
                             Text(
                                 text = jobTitle,

@@ -190,10 +190,16 @@ fun ClientsTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.clients_title),
-                                style = MaterialTheme.typography.headlineSmall
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.clients_title),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                InfoTip(HelpTopics.Clients)
+                            }
                             Text(
                                 text = stringResource(R.string.clients_subtitle),
                                 style = MaterialTheme.typography.bodySmall,

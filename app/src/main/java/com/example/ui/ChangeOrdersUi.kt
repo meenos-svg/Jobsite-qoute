@@ -212,14 +212,20 @@ fun ChangeOrdersCard(
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
-                        Text(
-                            text = if (isAdmin) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isAdmin) {
                                 stringResource(R.string.change_orders_title)
                             } else {
                                 "Change Orders & Requests"
                             },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.ChangeOrders)
+                        }
                         Text(
                             text = if (isAdmin) {
                                 stringResource(R.string.change_orders_subtitle)

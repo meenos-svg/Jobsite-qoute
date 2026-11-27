@@ -115,10 +115,16 @@ fun AiScopeModifierCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.scope_modifier_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.scope_modifier_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        InfoTip(HelpTopics.AiScopeModifier)
+                    }
                     Text(
                         text = stringResource(R.string.scope_modifier_subtitle),
                         style = MaterialTheme.typography.labelSmall,

@@ -355,10 +355,16 @@ fun EstimateQuickStartGrid(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.ux_quickstart_title),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.ux_quickstart_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    InfoTip(HelpTopics.QuickStart)
+                }
                 Text(
                     text = stringResource(R.string.ux_quickstart_subtitle),
                     style = MaterialTheme.typography.bodySmall,
