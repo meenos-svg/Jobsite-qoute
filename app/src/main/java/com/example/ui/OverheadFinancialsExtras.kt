@@ -29,14 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -242,7 +242,7 @@ fun OverheadExplanationBottomSheet(
 
             // 3. How the Break-Even Tracker Works + Typical Construction Examples
             OverheadGuideCard(
-                icon = Icons.Default.TrendingUp,
+                icon = Icons.AutoMirrored.Filled.TrendingUp,
                 iconBg = VerifiedTealDarkContainer,
                 iconTint = VerifiedTealLight,
                 title = stringResource(R.string.pnl_overhead_info_breakeven_title),
@@ -263,7 +263,7 @@ fun OverheadExplanationBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.ReceiptLong,
+                                imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                 contentDescription = null,
                                 tint = SafetyAmberBright,
                                 modifier = Modifier.size(14.dp)
@@ -425,7 +425,7 @@ fun OverheadProfitTrackingChartCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ShowChart,
+                        imageVector = Icons.AutoMirrored.Filled.ShowChart,
                         contentDescription = null,
                         tint = SafetyAmberBright,
                         modifier = Modifier.size(16.dp)
@@ -590,7 +590,7 @@ private fun OverheadBreakEvenComparisonView(
                     Icon(
                         imageVector = when {
                             breakEven.isBreakEvenReached -> Icons.Default.CheckCircle
-                            !breakEven.isConfigured -> Icons.Default.TrendingUp
+                            !breakEven.isConfigured -> Icons.AutoMirrored.Filled.TrendingUp
                             else -> Icons.Default.WarningAmber
                         },
                         contentDescription = null,

@@ -541,7 +541,7 @@ fun ProjectPhotoGalleryCard(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = (scopeAiState as AiTaskState.Loading).statusMessage,
+                                text = scopeAiState.statusMessage,
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 2,
                                 textAlign = TextAlign.Center,

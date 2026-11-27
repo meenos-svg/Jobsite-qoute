@@ -699,6 +699,25 @@ class EstimateCalculatorTest {
         )
         assertEquals("$97.5/hr (1.5x) • Mat +20% • Lab +10% • Tax 6%", emergencySummary)
     }
+
+    @Test
+    fun calculate_treatsNaNAndInfiniteHoursAndCostsAsZero() {
+        val items = listOf(
+            EstimateLineItemEntity(
+                id = 1, estimateId = 1, category = "Demo", itemName = "Bad hours",
+                qty = 1.0, unit = "ea", wastePct = 0.0,
+                unitMaterialCost = Double.NaN, laborHours = Double.NaN
+            ),
+            EstimateLineItemEntity(
+                id = 2, estimateId = 1, category = "Demo", itemName = "Good hours",
+                qty = 1.0, unit = "ea", wastePct = 0.0,
+                unitMaterialCost = 10.0, laborHours = Double.POSITIVE_INFINITY
+            )
+        )
+        val calc = EstimateCalculator.calculate(items, GlobalSettings(hourlyLaborRate = 50.0))
+        assertEquals(0.0, calc.totalLaborHours, 0.0)
+        assertEquals(0.0, calc.categoryGroups.single().totalLaborHours, 0.0)
+        assertEquals(BigDecimal("10.00"), calc.materialSubtotal)
+        assertEquals(1, calc.unpricedCount)
+    }
 }
-
-

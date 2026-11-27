@@ -286,7 +286,7 @@ fun AccountSyncSheet(
                                 CloudSyncStatus.SYNCED -> Icons.Default.CloudDone
                                 CloudSyncStatus.OFFLINE -> Icons.Default.CloudOff
                                 CloudSyncStatus.ERROR -> Icons.Default.ErrorOutline
-                                else -> Icons.Default.CloudSync
+                                CloudSyncStatus.INITIALIZING, CloudSyncStatus.SYNCING -> Icons.Default.CloudSync
                             }
                             Icon(
                                 imageVector = icon,

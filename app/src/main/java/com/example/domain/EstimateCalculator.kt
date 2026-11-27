@@ -91,8 +91,8 @@ object EstimateCalculator {
 
         val rawCalculatedLines = items.map { item ->
             val billedQty = computeBilledQty(item.qty, item.wastePct)
-            val safeUnitCost = item.unitMaterialCost.coerceAtLeast(0.0)
-            val safeHours = item.laborHours.coerceAtLeast(0.0)
+            val safeUnitCost = safeNonNegative(item.unitMaterialCost)
+            val safeHours = safeNonNegative(item.laborHours)
 
             if (safeUnitCost <= 0.0 && billedQty > 0) {
                 unpriced += 1
@@ -182,7 +182,7 @@ object EstimateCalculator {
                 CategoryGroupSummary(
                     category = cat,
                     itemCount = linesInCat.size,
-                    totalLaborHours = linesInCat.sumOf { it.item.laborHours.coerceAtLeast(0.0) },
+                    totalLaborHours = linesInCat.sumOf { safeNonNegative(it.item.laborHours) },
                     materialSubtotal = gMat,
                     laborSubtotal = gLab,
                     groupTotal = gMat.add(gLab).setScale(2, RoundingMode.HALF_UP),
@@ -205,7 +205,7 @@ object EstimateCalculator {
                     CategoryGroupSummary(
                         category = cat,
                         itemCount = linesInCat.size,
-                        totalLaborHours = linesInCat.sumOf { it.item.laborHours.coerceAtLeast(0.0) },
+                        totalLaborHours = linesInCat.sumOf { safeNonNegative(it.item.laborHours) },
                         materialSubtotal = gMat,
                         laborSubtotal = gLab,
                         groupTotal = gMat.add(gLab).setScale(2, RoundingMode.HALF_UP),
@@ -238,6 +238,10 @@ object EstimateCalculator {
             unpricedCount = unpriced
         )
     }
+
+    /** NaN/Infinity-safe clamp: Double.NaN.coerceAtLeast(0.0) stays NaN, which would poison hour totals. */
+    private fun safeNonNegative(value: Double): Double =
+        if (value.isNaN() || value.isInfinite() || value < 0.0) 0.0 else value
 
     private fun bd(value: Double): BigDecimal =
         if (value.isNaN() || value.isInfinite()) BigDecimal.ZERO else BigDecimal.valueOf(value)

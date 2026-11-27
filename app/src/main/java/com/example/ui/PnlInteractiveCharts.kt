@@ -28,11 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
@@ -967,7 +967,7 @@ internal fun AdminPrivateOverheadCard(
                             Icon(
                                 imageVector = when {
                                     breakEven.isBreakEvenReached -> Icons.Default.CheckCircle
-                                    !breakEven.isConfigured -> Icons.Default.TrendingUp
+                                    !breakEven.isConfigured -> Icons.AutoMirrored.Filled.TrendingUp
                                     else -> Icons.Default.WarningAmber
                                 },
                                 contentDescription = null,

@@ -13,10 +13,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Gradle
@@ -53,6 +53,17 @@ jobs:
           </resources>
           EOF
           fi
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest -Pksp.useKSP2=true --no-daemon --continue
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
 
       - name: Build Debug APK
         run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --stacktrace

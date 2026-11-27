@@ -20,13 +20,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -110,7 +110,7 @@ fun JobChecklistProgressStrip(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
-                    imageVector = if (progress.isAllDone) Icons.Default.CheckCircle else Icons.Default.FactCheck,
+                    imageVector = if (progress.isAllDone) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.FactCheck,
                     contentDescription = null,
                     tint = accentColor,
                     modifier = Modifier.size(14.dp)
@@ -204,7 +204,7 @@ fun JobMilestonesChecklistCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = if (progress.isAllDone) Icons.Default.CheckCircle else Icons.Default.FactCheck,
+                        imageVector = if (progress.isAllDone) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.FactCheck,
                         contentDescription = null,
                         tint = if (progress.isAllDone) completeFg else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)

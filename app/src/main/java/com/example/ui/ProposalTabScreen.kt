@@ -809,7 +809,7 @@ fun ProposalTabScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = (scopeAiState as AiTaskState.Loading).statusMessage,
+                                    text = scopeAiState.statusMessage,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
