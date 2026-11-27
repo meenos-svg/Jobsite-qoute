@@ -142,7 +142,8 @@ private fun scopeStatusColorsAndIcon(status: ScopeStatus): Triple<Color, Color, 
 @Composable
 fun ScopeStatusBadge(
     scopeStatus: ScopeStatus,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showScopePrefix: Boolean = false
 ) {
     val (containerColor, contentColor, icon) = scopeStatusColorsAndIcon(scopeStatus)
     Surface(
@@ -162,7 +163,16 @@ fun ScopeStatusBadge(
                 modifier = Modifier.size(13.dp)
             )
             Text(
-                text = scopeStatus.label,
+                // Prefix distinguishes the scope badge from the quote-status chip shown beside it
+                text = if (showScopePrefix) {
+                    "Scope: " + when (scopeStatus) {
+                        ScopeStatus.DRAFT -> "Draft"
+                        ScopeStatus.IN_PROGRESS -> "In Progress"
+                        ScopeStatus.FINALIZED -> "Finalized"
+                    }
+                } else {
+                    scopeStatus.label
+                },
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = contentColor,
                 maxLines = 1,

@@ -49,9 +49,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -80,9 +77,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class JobsFilterTab {
-    ACTIVE,
-    ARCHIVED
+/** Folders for the saved-estimates list, so drafts, sent quotes and approved jobs aren't mixed together. */
+internal enum class JobsFolder(val label: String) {
+    DRAFTS("Drafts"),
+    SENT("Sent"),
+    APPROVED("Approved"),
+    CLOSED("Closed"),
+    ARCHIVED("Archived");
+
+    companion object {
+        /** Folder for a non-archived estimate with the given status. */
+        fun forStatus(status: EstimateStatus): JobsFolder = when (status) {
+            EstimateStatus.DRAFT -> DRAFTS
+            EstimateStatus.PROPOSAL_SENT -> SENT
+            EstimateStatus.WON_IN_PROGRESS -> APPROVED
+            EstimateStatus.COMPLETED, EstimateStatus.DENIED -> CLOSED
+        }
+    }
 }
 
 private enum class ArchiveCategoryFilter(val label: String) {
@@ -112,29 +123,25 @@ fun EstimateSwitcherSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val initialTab = remember(activeEstimateId, archivedSummaries) {
-        if (archivedSummaries.any { it.estimate.id == activeEstimateId }) {
-            JobsFilterTab.ARCHIVED
-        } else {
-            JobsFilterTab.ACTIVE
+    val folderSummaries = remember(activeSummaries) {
+        activeSummaries.groupBy { JobsFolder.forStatus(it.estimate.estimateStatus()) }
+    }
+    fun folderCount(folder: JobsFolder): Int =
+        if (folder == JobsFolder.ARCHIVED) archivedSummaries.size else folderSummaries[folder].orEmpty().size
+
+    // Open on the folder holding the current estimate, else the first folder with anything in it
+    val initialFolder = remember(activeEstimateId, activeSummaries, archivedSummaries) {
+        when {
+            archivedSummaries.any { it.estimate.id == activeEstimateId } -> JobsFolder.ARCHIVED
+            else -> activeSummaries.firstOrNull { it.estimate.id == activeEstimateId }
+                ?.let { JobsFolder.forStatus(it.estimate.estimateStatus()) }
+                ?: JobsFolder.entries.firstOrNull { folderCount(it) > 0 }
+                ?: JobsFolder.DRAFTS
         }
     }
-    var selectedTab by remember { mutableStateOf(initialTab) }
+    var selectedFolder by remember { mutableStateOf(initialFolder) }
     var archiveCategory by remember { mutableStateOf(ArchiveCategoryFilter.ALL) }
     var pendingDeleteSummary by remember { mutableStateOf<EstimateListSummary?>(null) }
-
-    val wonInProgressActive = remember(activeSummaries) {
-        activeSummaries.filter { it.estimate.estimateStatus() == EstimateStatus.WON_IN_PROGRESS }
-    }
-    val openQuotesActive = remember(activeSummaries) {
-        activeSummaries.filter { it.estimate.estimateStatus().isOpenQuote }
-    }
-    val otherActive = remember(activeSummaries) {
-        activeSummaries.filter {
-            val st = it.estimate.estimateStatus()
-            st != EstimateStatus.WON_IN_PROGRESS && !st.isOpenQuote
-        }
-    }
 
     val archivedWonCount = remember(archivedSummaries) {
         archivedSummaries.count { it.estimate.estimateStatus() == EstimateStatus.WON_IN_PROGRESS }
@@ -170,14 +177,12 @@ fun EstimateSwitcherSheet(
     val adminPendingRequests = remember(isAdmin, pendingChangeOrderRequests) {
         if (isAdmin) pendingChangeOrderRequests else emptyList()
     }
-    val displayedIsEmpty = if (selectedTab == JobsFilterTab.ACTIVE) {
-        activeSummaries.isEmpty()
+    val folderList = if (selectedFolder == JobsFolder.ARCHIVED) {
+        filteredArchived
     } else {
-        filteredArchived.isEmpty()
+        folderSummaries[selectedFolder].orEmpty()
     }
-    val darkTheme = isSystemInDarkTheme()
-    val greenBg = if (darkTheme) ProfitGreenDarkContainer else ProfitGreenContainer
-    val greenFg = if (darkTheme) ProfitGreenOnDarkContainer else ProfitGreenOnContainer
+    val displayedIsEmpty = folderList.isEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -203,7 +208,7 @@ fun EstimateSwitcherSheet(
                     )
                     Text(
                         text = buildString {
-                            append("${wonInProgressActive.size} in progress • ${openQuotesActive.size} open quotes • ${archivedSummaries.size} archived")
+                            append("${activeSummaries.size + archivedSummaries.size} total")
                             if (adminPendingRequests.isNotEmpty()) {
                                 append(" • ${adminPendingRequests.size} CO req")
                             }
@@ -230,26 +235,38 @@ fun EstimateSwitcherSheet(
                 }
             }
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = selectedTab == JobsFilterTab.ACTIVE,
-                    onClick = { selectedTab = JobsFilterTab.ACTIVE },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    modifier = Modifier.testTag("jobs_tab_active")
-                ) {
-                    Text("Active (${activeSummaries.size})")
-                }
-                SegmentedButton(
-                    selected = selectedTab == JobsFilterTab.ARCHIVED,
-                    onClick = { selectedTab = JobsFilterTab.ARCHIVED },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    modifier = Modifier.testTag("jobs_tab_archived")
-                ) {
-                    Text("Archived (${archivedSummaries.size})")
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("jobs_folder_row")
+            ) {
+                items(JobsFolder.entries) { folder ->
+                    FilterChip(
+                        selected = selectedFolder == folder,
+                        onClick = { selectedFolder = folder },
+                        label = { Text("${folder.label} (${folderCount(folder)})") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = when (folder) {
+                                    JobsFolder.DRAFTS -> Icons.Default.EditNote
+                                    JobsFolder.SENT -> Icons.AutoMirrored.Filled.Send
+                                    JobsFolder.APPROVED -> Icons.Default.Engineering
+                                    JobsFolder.CLOSED -> Icons.Default.DoneAll
+                                    JobsFolder.ARCHIVED -> Icons.Default.Archive
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("jobs_folder_${folder.name.lowercase()}")
+                    )
                 }
             }
 
-            if (selectedTab == JobsFilterTab.ARCHIVED) {
+            if (selectedFolder == JobsFolder.ARCHIVED) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -339,13 +356,22 @@ fun EstimateSwitcherSheet(
                             modifier = Modifier.size(32.dp)
                         )
                         val emptyTitle = when {
-                            selectedTab == JobsFilterTab.ACTIVE -> "No Active Jobs or Quotes"
+                            selectedFolder == JobsFolder.DRAFTS -> "No Drafts"
+                            selectedFolder == JobsFolder.SENT -> "No Sent Quotes"
+                            selectedFolder == JobsFolder.APPROVED -> "No Approved Jobs"
+                            selectedFolder == JobsFolder.CLOSED -> "No Closed Jobs"
                             archiveCategory == ArchiveCategoryFilter.ALL -> "Project Archive is Empty"
                             else -> "No ${archiveCategory.label} Archived Projects"
                         }
                         val emptyBody = when {
-                            selectedTab == JobsFilterTab.ACTIVE ->
+                            selectedFolder == JobsFolder.DRAFTS ->
                                 "Tap New Estimate to start a fresh walkthrough, or restore a project from Archived."
+                            selectedFolder == JobsFolder.SENT ->
+                                "Quotes you mark as Sent will show up here."
+                            selectedFolder == JobsFolder.APPROVED ->
+                                "Quotes the client approved (Won / In Progress) will show up here."
+                            selectedFolder == JobsFolder.CLOSED ->
+                                "Completed and denied jobs will show up here until you archive them."
                             archiveCategory == ArchiveCategoryFilter.ALL ->
                                 "Archive completed jobs from your Active list to keep your workspace clean while preserving all historical data."
                             else ->
@@ -428,10 +454,10 @@ fun EstimateSwitcherSheet(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (selectedTab == JobsFilterTab.ACTIVE) {
-                                        "No active jobs or quotes in this view."
-                                    } else {
+                                    text = if (selectedFolder == JobsFolder.ARCHIVED) {
                                         "No archived projects in this category."
+                                    } else {
+                                        "Nothing in ${selectedFolder.label} yet."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -439,104 +465,8 @@ fun EstimateSwitcherSheet(
                                 )
                             }
                         }
-                    } else if (selectedTab == JobsFilterTab.ACTIVE) {
-                        if (wonInProgressActive.isNotEmpty()) {
-                            item(key = "section_won_in_progress") {
-                                Surface(
-                                    color = greenBg,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("active_jobs_pinned_header")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Engineering,
-                                            contentDescription = null,
-                                            tint = greenFg,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "${stringResource(R.string.active_jobs_section_header)} (${wonInProgressActive.size})",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = greenFg
-                                        )
-                                    }
-                                }
-                            }
-                            items(wonInProgressActive, key = { it.estimate.id }) { summary ->
-                                EstimateSwitcherCard(
-                                    summary = summary,
-                                    isActive = summary.estimate.id == activeEstimateId,
-                                    isAdmin = isAdmin,
-                                    onSelect = onSelect,
-                                    onDuplicate = onDuplicate,
-                                    onArchive = onArchive,
-                                    onUnarchive = onUnarchive,
-                                    onUpdateStatus = onUpdateStatus,
-                                    onRequestDelete = { pendingDeleteSummary = summary },
-                                    onDismiss = onDismiss
-                                )
-                            }
-                        }
-
-                        if (openQuotesActive.isNotEmpty()) {
-                            if (wonInProgressActive.isNotEmpty()) {
-                                item(key = "section_open_quotes") {
-                                    Text(
-                                        text = "Open Quotes • Draft & Proposal Sent (${openQuotesActive.size})",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 6.dp, start = 2.dp)
-                                    )
-                                }
-                            }
-                            items(openQuotesActive, key = { it.estimate.id }) { summary ->
-                                EstimateSwitcherCard(
-                                    summary = summary,
-                                    isActive = summary.estimate.id == activeEstimateId,
-                                    isAdmin = isAdmin,
-                                    onSelect = onSelect,
-                                    onDuplicate = onDuplicate,
-                                    onArchive = onArchive,
-                                    onUnarchive = onUnarchive,
-                                    onUpdateStatus = onUpdateStatus,
-                                    onRequestDelete = { pendingDeleteSummary = summary },
-                                    onDismiss = onDismiss
-                                )
-                            }
-                        }
-
-                        if (otherActive.isNotEmpty()) {
-                            item(key = "section_completed_other") {
-                                Text(
-                                    text = "Completed & Closed (${otherActive.size})",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 6.dp, start = 2.dp)
-                                )
-                            }
-                            items(otherActive, key = { it.estimate.id }) { summary ->
-                                EstimateSwitcherCard(
-                                    summary = summary,
-                                    isActive = summary.estimate.id == activeEstimateId,
-                                    isAdmin = isAdmin,
-                                    onSelect = onSelect,
-                                    onDuplicate = onDuplicate,
-                                    onArchive = onArchive,
-                                    onUnarchive = onUnarchive,
-                                    onUpdateStatus = onUpdateStatus,
-                                    onRequestDelete = { pendingDeleteSummary = summary },
-                                    onDismiss = onDismiss
-                                )
-                            }
-                        }
                     } else {
-                        items(filteredArchived, key = { it.estimate.id }) { summary ->
+                        items(folderList, key = { it.estimate.id }) { summary ->
                             EstimateSwitcherCard(
                                 summary = summary,
                                 isActive = summary.estimate.id == activeEstimateId,
@@ -748,7 +678,8 @@ private fun EstimateSwitcherCard(
                 ) {
                     ScopeStatusBadge(
                         scopeStatus = est.scopeStatusEnum(),
-                        modifier = Modifier.testTag("switcher_scope_badge_${est.id}")
+                        modifier = Modifier.testTag("switcher_scope_badge_${est.id}"),
+                        showScopePrefix = true
                     )
                     if (isAdmin) {
                         EstimateStatusDropdownChip(
