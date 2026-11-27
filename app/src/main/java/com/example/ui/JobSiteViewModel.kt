@@ -107,13 +107,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "JobSiteViewModel"
 
-enum class AppTab(val label: String) {
+enum class AppTab(val label: String, val showInNavigation: Boolean = true) {
     HUB("Hub"),
     ESTIMATE("Estimate"),
     CLIENTS("Clients"),
     PRICE_BOOK("Price Book"),
-    PROPOSAL("Proposal"),
-    PROFIT_LOSS("P&L")
+    // Opened from the Estimate screen's "Preview & Send" button; not a bottom-bar tab.
+    PROPOSAL("Proposal", showInNavigation = false),
+    PROFIT_LOSS("P&L");
+
+    /** The tab highlighted in the navigation bar while this screen is shown. */
+    val navigationTab: AppTab get() = if (this == PROPOSAL) ESTIMATE else this
 }
 
 sealed interface AiTaskState {

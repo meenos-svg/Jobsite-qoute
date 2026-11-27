@@ -80,12 +80,52 @@ private val JobSiteShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp),
 )
 
+// Outdoor mode: pure white/black surfaces, near-black secondary text and darker outlines for direct sunlight.
+// Primary is darkened so white button text keeps >= 4.5:1 contrast.
+private val OutdoorDaylightColorScheme = DaylightColorScheme.copy(
+    primary = Color(0xFF8A4B00),
+    onPrimary = Color.White,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFE2E5EA),
+    onSurfaceVariant = Color(0xFF1A1A1A),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF3F4F6),
+    surfaceContainer = Color(0xFFF3F4F6),
+    surfaceContainerHigh = Color(0xFFE2E5EA),
+    outline = Color(0xFF3F3F46),
+    outlineVariant = Color(0xFF71717A),
+)
+
+private val OutdoorDarkColorScheme = JobsiteDarkColorScheme.copy(
+    background = Color.Black,
+    onBackground = Color.White,
+    surface = Color.Black,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF1F1F23),
+    onSurfaceVariant = Color(0xFFEDEDED),
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF111113),
+    surfaceContainer = Color(0xFF111113),
+    surfaceContainerHigh = Color(0xFF1F1F23),
+    outline = Color(0xFFD4D4D8),
+    outlineVariant = Color(0xFFA1A1AA),
+)
+
 @Composable
 fun JobSiteQuoteTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    highContrast: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) JobsiteDarkColorScheme else DaylightColorScheme
+    val colorScheme = when {
+        highContrast && darkTheme -> OutdoorDarkColorScheme
+        highContrast -> OutdoorDaylightColorScheme
+        darkTheme -> JobsiteDarkColorScheme
+        else -> DaylightColorScheme
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,
