@@ -263,11 +263,17 @@ fun VoiceMemosCard(
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
-                        Text(
-                            text = stringResource(R.string.voice_memos_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.voice_memos_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.VoiceMemos)
+                        }
                         Text(
                             text = if (memos.isEmpty()) {
                                 stringResource(R.string.voice_memos_subtitle)

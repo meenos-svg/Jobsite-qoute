@@ -826,11 +826,17 @@ internal fun AdminPrivateOverheadCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.pnl_admin_overhead_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pnl_admin_overhead_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.Overhead)
+                        }
                         val infoCd = stringResource(R.string.pnl_overhead_info_cd)
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,

@@ -202,10 +202,16 @@ fun EstimateSwitcherSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.estimate_switcher_title),
-                        style = MaterialTheme.typography.titleLarge
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.estimate_switcher_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        InfoTip(HelpTopics.SavedEstimates)
+                    }
                     Text(
                         text = buildString {
                             append("${activeSummaries.size + archivedSummaries.size} total")

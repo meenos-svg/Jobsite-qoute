@@ -120,11 +120,17 @@ fun ProfitLossTabScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.pnl_title),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pnl_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.ProfitLoss)
+                        }
                         Text(
                             text = stringResource(R.string.pnl_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -1108,10 +1114,16 @@ private fun ActualReceiptsVsBudgetCard(
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
-                        Text(
-                            text = "Actual Receipts vs. Material Budget",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Actual Receipts vs. Material Budget",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.ReceiptsVsBudget)
+                        }
                         Text(
                             text = "${summary.totalReceiptsCount} receipt(s) tracked across matching jobs",
                             style = MaterialTheme.typography.bodySmall,

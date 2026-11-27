@@ -459,10 +459,16 @@ fun EstimateTabScreen(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(
-                                            text = "${stringResource(R.string.estimate_line_items_title)} (${state.calculation.lines.size})",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${stringResource(R.string.estimate_line_items_title)} (${state.calculation.lines.size})",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            InfoTip(HelpTopics.LineItems)
+                                        }
                                         Text(
                                             text = "Tap any item to edit inline",
                                             style = MaterialTheme.typography.labelSmall,
@@ -930,11 +936,17 @@ fun EstimateTabScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = stringResource(R.string.estimate_project_details),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.estimate_project_details),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            InfoTip(HelpTopics.ProjectDetails)
+                                        }
                                         val savedClients = state.clientsSummary.profiles
                                         val hasMatchingSavedClient = savedClients.any {
                                             it.client.id == activeEstimate?.clientId ||
@@ -1544,10 +1556,16 @@ private fun JobExtrasToggleHeader(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Photos, AI scope & receipts",
-                    style = MaterialTheme.typography.titleSmall
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Photos, AI scope & receipts",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    InfoTip(HelpTopics.JobExtras)
+                }
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodySmall,

@@ -656,11 +656,17 @@ private fun HubWeatherCard(
                             color = MaterialTheme.colorScheme.primaryContainer
                         )
                         Column {
-                            Text(
-                                text = stringResource(R.string.hub_weather_title),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = onBanner
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.hub_weather_title),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = onBanner,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                InfoTip(HelpTopics.HubWeather)
+                            }
                             Text(
                                 text = weatherState.locationHint,
                                 style = MaterialTheme.typography.bodySmall,
@@ -728,11 +734,17 @@ private fun HubWeatherCard(
                                 modifier = Modifier.size(26.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.hub_weather_title),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = onBanner
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.hub_weather_title),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = onBanner,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    InfoTip(HelpTopics.HubWeather)
+                                }
                                 Text(
                                     text = if (wasDenied) {
                                         stringResource(R.string.hub_weather_denied_prompt)
@@ -805,11 +817,17 @@ private fun HubWeatherCard(
                                 modifier = Modifier.size(24.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.hub_weather_title),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = onBanner
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.hub_weather_title),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = onBanner,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    InfoTip(HelpTopics.HubWeather)
+                                }
                                 Text(
                                     text = weatherState.message,
                                     style = MaterialTheme.typography.bodySmall,
@@ -931,10 +949,16 @@ private fun HubAcceptedJobsCard(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Column {
-                        Text(
-                            text = stringResource(R.string.hub_accepted_jobs_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hub_accepted_jobs_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.AcceptedJobs)
+                        }
                         Text(
                             text = stringResource(R.string.hub_accepted_jobs_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -1261,10 +1285,16 @@ private fun HubQuickNoteCard(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Column {
-                        Text(
-                            text = stringResource(R.string.hub_quick_note_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hub_quick_note_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.QuickNote)
+                        }
                         Text(
                             text = stringResource(R.string.hub_quick_note_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -1511,10 +1541,16 @@ private fun HubQuickPhotoCard(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Column {
-                    Text(
-                        text = stringResource(R.string.hub_quick_photo_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hub_quick_photo_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        InfoTip(HelpTopics.QuickPhoto)
+                    }
                     Text(
                         text = stringResource(R.string.hub_quick_photo_subtitle),
                         style = MaterialTheme.typography.bodySmall,

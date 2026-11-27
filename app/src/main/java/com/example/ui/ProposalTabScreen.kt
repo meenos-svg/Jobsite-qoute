@@ -418,10 +418,16 @@ fun ProposalTabScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Column {
-                                Text(
-                                    text = stringResource(R.string.proposal_rates_settings),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.proposal_rates_settings),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    InfoTip(HelpTopics.ProposalHeader)
+                                }
                                 val contractorSubtitle = buildList {
                                     settings.contractorCompany.trim().takeIf { it.isNotBlank() }?.let { add(it) }
                                     if (hasValidLogo) add("Logo set")
@@ -505,10 +511,16 @@ fun ProposalTabScreen(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Text(
-                                                text = "Company Logo",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Company Logo",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                InfoTip(HelpTopics.CompanyLogo)
+                                            }
                                             Text(
                                                 text = if (hasValidLogo) {
                                                     "Embedded in proposal preview, PDF header, and CSV export."
@@ -739,10 +751,16 @@ fun ProposalTabScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "AI Proposal Scope Writer",
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "AI Proposal Scope Writer",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                InfoTip(HelpTopics.AiProposalWriter)
+                            }
                             Text(
                                 text = "Arranges your field notes & line items into a phased, client-ready Scope of Work (fills in prep, protection, schedule, and exclusions without changing prices).",
                                 style = MaterialTheme.typography.bodySmall,

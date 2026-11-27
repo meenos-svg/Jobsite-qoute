@@ -127,10 +127,16 @@ fun CompanyTeamCard(
                         )
                     }
                     Column {
-                        Text(
-                            text = stringResource(R.string.company_team_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.company_team_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.CompanyTeam)
+                        }
                         Text(
                             text = syncState.companyName.ifBlank { "Company Workspace" },
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),

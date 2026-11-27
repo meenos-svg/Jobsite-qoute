@@ -1,0 +1,243 @@
+package com.example.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RichTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
+import kotlinx.coroutines.launch
+
+/** One explanation shown in an [InfoTip] bubble. */
+data class HelpTopic(val key: String, val title: String, val body: String)
+
+/**
+ * Small "ⓘ" button that opens an explanation bubble when tapped.
+ * Tapping outside the bubble or "Got it" closes it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InfoTip(topic: HelpTopic, modifier: Modifier = Modifier) {
+    val tooltipState = rememberTooltipState(isPersistent = true)
+    val scope = rememberCoroutineScope()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberRichTooltipPositionProvider(),
+        tooltip = {
+            RichTooltip(
+                title = { Text(topic.title) },
+                action = {
+                    TextButton(onClick = { tooltipState.dismiss() }) { Text("Got it") }
+                }
+            ) {
+                Text(topic.body, style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        state = tooltipState,
+        modifier = modifier
+    ) {
+        IconButton(
+            onClick = { scope.launch { tooltipState.show() } },
+            modifier = Modifier.testTag("info_tip_${topic.key}")
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = "What is ${topic.title}?",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * All help-bubble text in one place, so wording can be edited without hunting through screens.
+ */
+object HelpTopics {
+    // --- Hub ---
+    val HubWeather = HelpTopic(
+        "hub_weather", "Jobsite weather",
+        "Current conditions and today's high/low for your location. Use it to plan outdoor work, concrete pours and material deliveries."
+    )
+    val AcceptedJobs = HelpTopic(
+        "accepted_jobs", "Accepted & active jobs",
+        "Quotes marked Won / In Progress show here, sorted by scheduled date. Tap one to open it. Mark a quote Won from the Estimate screen to add it."
+    )
+    val QuickNote = HelpTopic(
+        "quick_note", "Quick field note",
+        "Jot down what you see on site. Notes are saved even with no signal and can be used by AI to draft scope line items."
+    )
+    val QuickPhoto = HelpTopic(
+        "quick_photo", "Quick job photo",
+        "Snap a photo and file it to a job in one step. Photos upload automatically when you're back online."
+    )
+    val ChangeOrders = HelpTopic(
+        "change_orders", "Change orders",
+        "Extra work added after the client approved the quote. Each change order is priced and approved separately, and approved ones update the revised contract total."
+    )
+    val JobChecklist = HelpTopic(
+        "job_checklist", "Milestones & inspections",
+        "A checklist of job stages and inspections. Check items off as you go, or mark N/A if they don't apply. Add your own items for anything special."
+    )
+
+    // --- Estimate ---
+    val ProjectDetails = HelpTopic(
+        "project_details", "Project details",
+        "The job name, client and address. The address is used for weather checks and is printed on the proposal."
+    )
+    val QuickStart = HelpTopic(
+        "quick_start", "Start building",
+        "Four ways to start an estimate: load a saved template, let AI build items from photos, scan a product barcode, or add items by hand."
+    )
+    val LineItems = HelpTopic(
+        "line_items", "Scope line items",
+        "Every material and task on the job. Each line's cost is quantity (plus waste) × unit cost, plus labor hours × your hourly rate. Markup and tax are added on top."
+    )
+    val RatesMarkupsTax = HelpTopic(
+        "rates_markups_tax", "Rates, markups & tax",
+        "Your hourly labor rate, the markup added to materials and labor, and sales tax. Changing these updates every total on this estimate."
+    )
+    val EmergencyMultiplier = HelpTopic(
+        "emergency_multiplier", "Emergency rate",
+        "Multiplies your labor rate for rush or after-hours work. For example, 1.5× turns a $60/hr rate into $90/hr. Set to 1× for normal jobs."
+    )
+    val TaxMaterialsOnly = HelpTopic(
+        "tax_materials_only", "Tax materials only",
+        "When on, sales tax is charged on materials only, not labor. Many states work this way. Check your local tax rules."
+    )
+    val ConvertQuoteToJob = HelpTopic(
+        "convert_quote", "Mark quote won",
+        "When the client says yes, mark the quote Won to turn it into an active job. The approved scope is locked so later changes go through change orders."
+    )
+    val LockedScope = HelpTopic(
+        "locked_scope", "Locked scope",
+        "This is the scope the client approved. It's locked so the original price stays on record. Add extra work as a change order instead."
+    )
+    val JobExtras = HelpTopic(
+        "job_extras", "Photos, AI scope & receipts",
+        "Job photos, AI tools that build or change line items from photos and notes, and receipts for what you actually spent. Tap to open or close."
+    )
+    val PhotoGallery = HelpTopic(
+        "photo_gallery", "Project photos",
+        "Before, during, after and issue photos for this job. Add captions so the crew and client know what they're looking at. Admins can generate scope items from photos."
+    )
+    val AiScopeModifier = HelpTopic(
+        "ai_scope_modifier", "Change scope with AI",
+        "Describe a change in plain words, like \"add a second coat of paint\" or \"swap to LVP flooring\". AI suggests line-item changes, and nothing changes until you tap Apply."
+    )
+    val JobReceipts = HelpTopic(
+        "job_receipts", "Receipts & actual spend",
+        "Log what you really spent on materials. It's compared to the estimate's material budget so you can see if a job is running over. Clients never see this."
+    )
+    val VoiceMemos = HelpTopic(
+        "voice_memos", "Voice memos",
+        "Record notes hands-free on site. Memos can be transcribed to text and added to the scope notes."
+    )
+    val OfflineNotes = HelpTopic(
+        "offline_notes", "Offline quick notes",
+        "Notes saved on this phone with no signal needed. They sync to the job when you're back online."
+    )
+    val Templates = HelpTopic(
+        "templates", "Estimate templates",
+        "Saved sets of line items for jobs you do often, like a bathroom remodel or deck. Apply one to start an estimate in seconds."
+    )
+    val ExteriorWeather = HelpTopic(
+        "exterior_weather", "Exterior weather check",
+        "For outdoor work, checks the 7-day forecast at the job address and warns about rain, freezing or extreme heat that could delay the job."
+    )
+
+    // --- Scope / field ---
+    val FieldScopeSummary = HelpTopic(
+        "field_scope_summary", "Field scope summary",
+        "A crew-friendly view of the job: what to do, materials needed and site notes, without any pricing."
+    )
+    val ShoppingList = HelpTopic(
+        "shopping_list", "Material shopping list",
+        "Everything to buy for this job, with waste already added and quantities rounded up to whole units."
+    )
+    val SiteNotes = HelpTopic(
+        "site_notes", "Site notes",
+        "Instructions for the crew, such as access codes, where to park, or what to protect. Visible to everyone on the job."
+    )
+
+    // --- Saved estimates ---
+    val SavedEstimates = HelpTopic(
+        "saved_estimates", "Saved estimates",
+        "All your quotes and jobs, sorted into folders by status: Drafts, Sent, Approved, Closed (completed or denied) and Archived. Change a job's status to move it."
+    )
+
+    // --- Price book ---
+    val PriceBook = HelpTopic(
+        "price_book", "Price book",
+        "Your company's saved materials and prices. Items added from here fill in cost automatically, and everyone on your team shares the same list."
+    )
+
+    // --- Proposal ---
+    val ProposalHeader = HelpTopic(
+        "proposal_header", "Proposal header",
+        "Your company name, licenses, phone and email as they appear at the top of every proposal you send."
+    )
+    val LineVisibility = HelpTopic(
+        "line_visibility", "What the client sees",
+        "Choose which line items show on the proposal one by one. Hidden items are rolled into a category total, so the price stays the same."
+    )
+    val AiProposalWriter = HelpTopic(
+        "ai_proposal_writer", "AI scope writer",
+        "Turns your line items and notes into a clear, professional description of the work for the client to read."
+    )
+    val CompanyLogo = HelpTopic(
+        "company_logo", "Company logo",
+        "Shown at the top of your proposals. A square or wide image on a white background works best."
+    )
+
+    // --- P&L ---
+    val ProfitLoss = HelpTopic(
+        "profit_loss", "Profit & loss",
+        "Revenue, costs and profit across your saved estimates. Sales tax is left out because it passes through to the state. Only admins can see this."
+    )
+    val MarginHealth = HelpTopic(
+        "margin_health", "Profit margins",
+        "How much of each job's price is profit after materials and labor. Red bars are jobs with a thin margin. Tap one for ways to fix it."
+    )
+    val Overhead = HelpTopic(
+        "overhead", "Company overhead",
+        "Monthly costs that aren't tied to one job, like insurance, truck payments, phone and software. Profit has to cover these before you break even."
+    )
+    val ReceiptsVsBudget = HelpTopic(
+        "receipts_vs_budget", "Receipts vs. budget",
+        "What you've actually spent on materials compared to what each estimate planned. Over budget means less profit than quoted."
+    )
+
+    // --- Clients / company ---
+    val Clients = HelpTopic(
+        "clients", "Clients",
+        "Your customers, their contact info and every job you've quoted them, plus how much they've spent with you over time."
+    )
+    val CompanyTeam = HelpTopic(
+        "company_team", "Company & team",
+        "Share the invite code to add crew members. Admins see pricing and profit. Crew see scope, photos and checklists, but not money."
+    )
+    val CloudSync = HelpTopic(
+        "cloud_sync", "Sync",
+        "Your work saves on this phone first, then syncs to your company so the whole team sees the same jobs. Offline changes upload when you reconnect."
+    )
+    val BusinessProfile = HelpTopic(
+        "business_profile", "Business profile",
+        "Your company details printed on proposals and used across the app. Keep your license numbers current."
+    )
+    val GeminiKey = HelpTopic(
+        "gemini_key", "Your own AI key",
+        "Optional. Paste a Google Gemini API key to use your own AI quota instead of the app's shared one. Leave blank to use the built-in AI."
+    )
+}

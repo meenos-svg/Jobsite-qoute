@@ -279,10 +279,16 @@ fun BusinessSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = stringResource(R.string.business_settings_logo_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.business_settings_logo_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    InfoTip(HelpTopics.CompanyLogo)
+                                }
                                 Text(
                                     text = stringResource(R.string.business_settings_logo_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
@@ -441,10 +447,16 @@ fun BusinessSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = stringResource(R.string.business_settings_profile_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.business_settings_profile_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    InfoTip(HelpTopics.BusinessProfile)
+                                }
                                 Text(
                                     text = stringResource(R.string.business_settings_profile_subtitle),
                                     style = MaterialTheme.typography.bodySmall,

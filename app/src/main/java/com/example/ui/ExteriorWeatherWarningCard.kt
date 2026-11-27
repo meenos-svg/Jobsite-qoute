@@ -142,10 +142,16 @@ fun ExteriorWeatherWarningCard(
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
-                        Text(
-                            text = stringResource(R.string.weather_card_title),
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.weather_card_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.ExteriorWeather)
+                        }
                         Text(
                             text = if (loadedState != null) {
                                 loadedState.report.resolvedLocation

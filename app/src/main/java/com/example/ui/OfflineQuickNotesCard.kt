@@ -122,10 +122,16 @@ fun OfflineQuickNotesCard(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Column {
-                        Text(
-                            text = "Offline Quick Notes",
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Offline Quick Notes",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.OfflineNotes)
+                        }
                         Text(
                             text = "Dictate or jot shorthand offline, then convert to scope later",
                             style = MaterialTheme.typography.bodySmall,

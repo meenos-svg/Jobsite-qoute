@@ -169,10 +169,16 @@ fun ConvertQuoteToJobBannerCard(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.convert_quote_cta),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.convert_quote_cta),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.ConvertQuoteToJob)
+                        }
                     }
 
                     if (status == EstimateStatus.DRAFT) {
@@ -561,11 +567,17 @@ fun LockedApprovedScopeCard(
                         )
                     }
                     Column {
-                        Text(
-                            text = stringResource(R.string.locked_scope_title),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.locked_scope_title),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.LockedScope)
+                        }
                         val lockerInfo = buildString {
                             if (snapshot.lockedByName.isNotBlank()) {
                                 append("Locked by ${snapshot.lockedByName}")

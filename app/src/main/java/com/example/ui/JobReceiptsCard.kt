@@ -158,10 +158,16 @@ fun JobReceiptsCard(
                         )
                     }
                     Column {
-                        Text(
-                            text = stringResource(R.string.job_receipts_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.job_receipts_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.JobReceipts)
+                        }
                         Text(
                             text = "Tracks actual material spend — never shown on client PDF or CSV",
                             style = MaterialTheme.typography.bodySmall,

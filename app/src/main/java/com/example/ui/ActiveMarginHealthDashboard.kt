@@ -179,14 +179,20 @@ fun ActiveMarginHealthDashboard(
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
-                        Text(
-                            text = if (summary.costBasis == PnlCostBasis.ACTUALS) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (summary.costBasis == PnlCostBasis.ACTUALS) {
                                 "Actual Profit Margins"
                             } else {
                                 stringResource(R.string.margin_dash_title)
                             },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.MarginHealth)
+                        }
                         Text(
                             text = stringResource(R.string.margin_dash_subtitle, summary.activeJobCount),
                             style = MaterialTheme.typography.bodySmall,

@@ -175,10 +175,16 @@ fun RatesMarkupsTaxAccordionCard(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(R.string.estimate_rates_markups_tax_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.estimate_rates_markups_tax_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            InfoTip(HelpTopics.RatesMarkupsTax)
+                        }
                         Text(
                             text = liveSummary,
                             style = MonoNumberSmall,
@@ -287,10 +293,16 @@ fun RatesMarkupsTaxAccordionCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Column {
-                                    Text(
-                                        text = "Emergency Rate Multiplier",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Emergency Rate Multiplier",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        InfoTip(HelpTopics.EmergencyMultiplier)
+                                    }
                                     Text(
                                         text = if (settings.safeEmergencyMultiplier > 1.0) {
                                             "Labor: $${EstimateCalculator.formatDecimal(settings.hourlyLaborRate)}/hr × ${EstimateCalculator.formatDecimal(settings.safeEmergencyMultiplier)}x = $${EstimateCalculator.formatDecimal(calculation.effectiveHourlyRate.toDouble())}/hr"
@@ -430,10 +442,16 @@ fun RatesMarkupsTaxAccordionCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Tax Materials Only",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Tax Materials Only",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    InfoTip(HelpTopics.TaxMaterialsOnly)
+                                }
                                 Text(
                                     text = if (settings.taxMaterialsOnly) {
                                         "Tax applies to materials + material markup (labor excluded)"
