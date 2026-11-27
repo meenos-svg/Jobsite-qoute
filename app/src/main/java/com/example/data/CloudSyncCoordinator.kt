@@ -242,9 +242,9 @@ class CloudSyncCoordinator(
         }
 
         if (pbFailure != null) {
-            reportPushFailure(pbFailure!!)
+            reportPushFailure(pbFailure)
             _syncState.update { it.copy(syncedReceiptIds = syncedReceipts.keys) }
-            return Result.failure(pbFailure!!)
+            return Result.failure(pbFailure)
         }
 
         _syncState.update {
@@ -1963,7 +1963,7 @@ class CloudSyncCoordinator(
                                 )
                             }
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2011,7 +2011,7 @@ class CloudSyncCoordinator(
                             syncedLineItems = currentMap
                             markSyncedNow()
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2051,7 +2051,7 @@ class CloudSyncCoordinator(
                                 )
                             }
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2091,7 +2091,7 @@ class CloudSyncCoordinator(
                                 )
                             }
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2131,7 +2131,7 @@ class CloudSyncCoordinator(
                                 )
                             }
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2178,7 +2178,7 @@ class CloudSyncCoordinator(
                             syncedTemplateItems = currentMap
                             markSyncedNow()
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2260,7 +2260,7 @@ class CloudSyncCoordinator(
                                 )
                             }
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }
@@ -2308,7 +2308,7 @@ class CloudSyncCoordinator(
                             syncedChangeOrders = currentMap
                             markSyncedNow()
                         } else {
-                            reportPushFailure(failed!!)
+                            reportPushFailure(failed)
                         }
                     }
                 }

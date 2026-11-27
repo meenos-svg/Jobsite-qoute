@@ -214,7 +214,7 @@ private fun JobSiteRoot(
                             email = email,
                             companyName = companyName,
                             initialSettings = currentSettings
-                        ).map { Unit }
+                        ).map { }
                     },
                     onJoinCompany = { inviteCode ->
                         cloudSyncRepository.joinCompanyByInviteCode(
@@ -222,7 +222,7 @@ private fun JobSiteRoot(
                             displayName = displayName,
                             email = email,
                             rawInviteCode = inviteCode
-                        ).map { Unit }
+                        ).map { }
                     },
                     onSignOut = {
                         signOutWithCleanup(
