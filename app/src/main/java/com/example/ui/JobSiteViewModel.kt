@@ -1816,6 +1816,7 @@ class JobSiteViewModel(
         projectTitle: String,
         scopeNotes: String
     ) {
+        if (!requireAdminPermission("edit the estimate scope")) return
         val current = uiState.value.activeEstimate ?: return
         if (current.clientName == clientName &&
             current.jobAddress == jobAddress &&
@@ -1873,6 +1874,7 @@ class JobSiteViewModel(
         templateId: Long,
         mode: TemplateApplyMode = TemplateApplyMode.APPEND_TO_CURRENT
     ) {
+        if (!requireAdminPermission("apply templates to the scope")) return
         viewModelScope.launch {
             val loaded = repository.getTemplateWithItems(templateId)
             if (loaded == null) {
@@ -2306,6 +2308,7 @@ class JobSiteViewModel(
     }
 
     fun deleteOfflineQuickNote(noteId: Long) {
+        if (!requireAdminPermission("delete field notes")) return
         viewModelScope.launch {
             repository.deleteQuickNote(noteId)
             _snackbarEvents.tryEmit("Deleted quick note.")
@@ -2339,6 +2342,7 @@ class JobSiteViewModel(
     }
 
     fun deleteVoiceMemo(memo: VoiceMemoEntity) {
+        if (!requireAdminPermission("delete voice memos")) return
         viewModelScope.launch {
             repository.deleteVoiceMemo(memo)
             _snackbarEvents.tryEmit("Deleted voice memo.")
@@ -2550,6 +2554,7 @@ class JobSiteViewModel(
     }
 
     fun generateScopeFromPhotosAndNotes(extraAnswers: String = "", notesOverride: String? = null) {
+        if (!requireAdminPermission("build the scope with AI")) return
         val state = uiState.value
         val current = state.activeEstimate ?: return
         val baseNotes = notesOverride ?: current.scopeNotes
@@ -2997,6 +3002,7 @@ class JobSiteViewModel(
      * (so they're kept for next time) and re-runs the photo/notes takeoff with them.
      */
     fun answerScopeQuestionsAndRerun(answers: List<Pair<String, String>>) {
+        if (!requireAdminPermission("build the scope with AI")) return
         val answered = answers.filter { it.second.isNotBlank() }
         if (answered.isEmpty()) {
             _snackbarEvents.tryEmit("Type at least one answer first.")
@@ -3024,6 +3030,7 @@ class JobSiteViewModel(
 
     /** One-tap AI Estimate: saves the job description as the scope notes and runs the takeoff on it. */
     fun generateAiEstimate(description: String) {
+        if (!requireAdminPermission("build the scope with AI")) return
         val current = uiState.value.activeEstimate ?: return
         val cleaned = description.trim()
         if (cleaned.isNotBlank() && cleaned != current.scopeNotes.trim()) {
@@ -3040,6 +3047,7 @@ class JobSiteViewModel(
 
     /** Reads a supplier material list / quote PDF (e.g. from Lowe's) and stages its items for review. */
     fun importMaterialListPdf(uri: Uri) {
+        if (!requireAdminPermission("import material lists into the scope")) return
         val current = uiState.value.activeEstimate ?: return
         if (!uiState.value.priceBookSync.isOnline) {
             _scopeAiState.value = AiTaskState.Error("Importing a PDF needs an internet connection.")
@@ -3110,6 +3118,7 @@ class JobSiteViewModel(
     }
 
     fun commitStagedScopeReview() {
+        if (!requireAdminPermission("add AI scope items")) return
         val session = _pendingScopeReview.value ?: return
         val includedItems = session.items.filter { it.isIncluded }
         if (includedItems.isEmpty()) {
@@ -3217,6 +3226,7 @@ class JobSiteViewModel(
         needsVerification: Boolean = false,
         verificationNote: String = ""
     ) {
+        if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
         viewModelScope.launch {
             val priceBook = repository.getPriceBookSnapshot()
@@ -3259,6 +3269,7 @@ class JobSiteViewModel(
         item: PriceBookItemEntity,
         qty: Double
     ) {
+        if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
         val cleanQty = qty.takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
         val cleanCategory = ConstructionCategories.normalizeCategory(item.category)
@@ -3306,6 +3317,7 @@ class JobSiteViewModel(
         laborHours: Double,
         alsoSaveToPriceBook: Boolean
     ) {
+        if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
         val cleanName = itemName.trim()
         if (cleanName.isBlank()) return
@@ -3437,6 +3449,7 @@ class JobSiteViewModel(
     }
 
     fun applyPendingScopeModification() {
+        if (!requireAdminPermission("modify quote scope with AI")) return
         val pending = _pendingScopeModification.value ?: return
         val current = uiState.value.activeEstimate ?: return
         if (pending.estimateId != current.id) {
@@ -3519,6 +3532,7 @@ class JobSiteViewModel(
         unitCost: Double = item.unitMaterialCost,
         laborHours: Double = item.laborHours
     ) {
+        if (!requireAdminPermission("edit scope line items")) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
@@ -3535,6 +3549,7 @@ class JobSiteViewModel(
     }
 
     fun updateLineItemDetails(updated: EstimateLineItemEntity) {
+        if (!requireAdminPermission("edit scope line items")) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
@@ -5097,6 +5112,7 @@ class JobSiteViewModel(
     }
 
     fun updateProposalScopeNarrative(narrative: String) {
+        if (!requireAdminPermission("edit the proposal scope")) return
         val current = uiState.value.activeEstimate ?: return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
@@ -5244,6 +5260,7 @@ class JobSiteViewModel(
     }
 
     fun setAllLineItemsProposalVisibility(hidden: Boolean) {
+        if (!requireAdminPermission("change proposal visibility")) return
         val current = uiState.value.activeEstimate ?: return
         viewModelScope.launch {
             repository.setAllLineItemsHiddenInProposal(

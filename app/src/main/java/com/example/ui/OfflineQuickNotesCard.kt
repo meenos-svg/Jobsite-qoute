@@ -62,6 +62,8 @@ fun OfflineQuickNotesCard(
     isConverting: Boolean,
     onSaveNote: (String) -> Unit,
     onDeleteNote: (Long) -> Unit,
+    /** Only admins can delete notes; crew can add them. */
+    canDelete: Boolean = true,
     onConvertSingle: (Long) -> Unit,
     onConvertAllPending: () -> Unit,
     onNotify: (String) -> Unit,
@@ -311,7 +313,7 @@ fun OfflineQuickNotesCard(
                                         Text("Convert", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                IconButton(
+                                if (canDelete) IconButton(
                                     onClick = { onDeleteNote(note.id) },
                                     modifier = Modifier
                                         .size(48.dp)

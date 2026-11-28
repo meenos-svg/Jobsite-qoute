@@ -1022,6 +1022,7 @@ fun EstimateTabScreen(
                                 },
                                 onRenameMemo = { id, newTitle -> viewModel.renameVoiceMemo(id, newTitle) },
                                 onDeleteMemo = { memo -> viewModel.deleteVoiceMemo(memo) },
+                                canDelete = isAdmin,
                                 onTranscribeMemo = { id -> viewModel.transcribeVoiceMemo(id) },
                                 onTranscribeAllPending = { viewModel.transcribeAllPendingVoiceMemos() },
                                 onAddTranscriptToScope = { memo -> viewModel.addVoiceMemoTranscriptToScopeNotes(memo) },
@@ -1038,6 +1039,7 @@ fun EstimateTabScreen(
                                 isConverting = state.scopeAiState is AiTaskState.Loading,
                                 onSaveNote = { viewModel.saveOfflineQuickNote(it) },
                                 onDeleteNote = { viewModel.deleteOfflineQuickNote(it) },
+                                canDelete = isAdmin,
                                 onConvertSingle = { viewModel.convertQuickNotesToScope(singleNoteId = it) },
                                 onConvertAllPending = { viewModel.convertQuickNotesToScope() },
                                 onNotify = { viewModel.notifyMessage(it) }
@@ -1257,8 +1259,15 @@ fun EstimateTabScreen(
                                     OutlinedTextField(
                                         value = scopeNotes,
                                         onValueChange = {
-                                            scopeNotes = it
-                                            viewModel.updateEstimateHeader(clientName, jobAddress, projectTitle, it)
+                                            // Only admins can change the scope; crew add field notes instead
+                                            if (isAdmin) {
+                                                scopeNotes = it
+                                                viewModel.updateEstimateHeader(clientName, jobAddress, projectTitle, it)
+                                            }
+                                        },
+                                        readOnly = !isAdmin,
+                                        supportingText = if (isAdmin) null else {
+                                            { Text("Only admins can change the scope. Add what you find in Field → Quick Notes or a voice memo.") }
                                         },
                                         label = { Text(stringResource(R.string.estimate_scope_notes)) },
                                         placeholder = {
