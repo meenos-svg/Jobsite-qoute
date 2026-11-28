@@ -362,7 +362,7 @@ internal object GeminiByokRestClient {
             "line_items" to arraySchema(
                 items = objSchema(
                     properties = mapOf(
-                        "category" to stringSchema("Trade category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, or General"),
+                        "category" to stringSchema("Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"),
                         "item_name" to stringSchema("Specific construction material or scope description including standard dimensions"),
                         "qty" to numberSchema("Estimated net quantity required before waste"),
                         "unit" to stringSchema("Unit of measure such as board, sheet, sq ft, ln ft, box, bag, bucket, roll, or each"),
@@ -379,6 +379,10 @@ internal object GeminiByokRestClient {
                     )
                 ),
                 description = "Proposed construction estimate line items extracted from jobsite photos and notes"
+            ),
+            "clarifying_questions" to arraySchema(
+                items = stringSchema("One short question for the contractor"),
+                description = "Up to 5 short questions about missing details that would change materials or quantities"
             )
         ),
         required = listOf("line_items")
@@ -390,7 +394,7 @@ internal object GeminiByokRestClient {
             "items_to_add" to arraySchema(
                 items = objSchema(
                     properties = mapOf(
-                        "category" to stringSchema("Trade category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, or General"),
+                        "category" to stringSchema("Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"),
                         "item_name" to stringSchema("Specific construction material or scope description including standard dimensions"),
                         "qty" to numberSchema("Net quantity required before waste (must be strictly > 0)"),
                         "unit" to stringSchema("Unit of measure such as board, sheet, sq ft, ln ft, box, bag, bucket, roll, or each"),

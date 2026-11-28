@@ -1074,6 +1074,29 @@ class JobSiteRepository(
         result
     }
 
+    /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
+    suspend fun loadPdfBytes(uri: Uri, maxBytes: Int = 15 * 1024 * 1024): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) return@runCatching null
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray().takeIf { bytes ->
+                    // PDF files start with "%PDF"
+                    bytes.size > 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte() &&
+                        bytes[2] == 'D'.code.toByte() && bytes[3] == 'F'.code.toByte()
+                }
+            }
+        }.getOrNull()
+    }
+
     suspend fun loadCompressedReceiptBytes(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
             val bitmap = decodeScaledBitmapFromUri(uri, maxDimension = 1280)

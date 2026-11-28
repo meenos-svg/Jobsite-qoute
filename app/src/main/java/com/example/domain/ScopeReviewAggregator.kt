@@ -36,7 +36,9 @@ data class PendingScopeReviewSession(
     val commitMode: ScopeCommitMode = ScopeCommitMode.APPEND,
     val quickNoteIdsToMarkConverted: List<Long> = emptyList(),
     val appendToScopeNotesText: String? = null,
-    val openEstimateTabOnCommit: Boolean = true
+    val openEstimateTabOnCommit: Boolean = true,
+    /** Questions the AI asked about missing details; answering them re-runs the takeoff. */
+    val clarifyingQuestions: List<String> = emptyList()
 )
 
 data class CalculatedStagedScopeItem(

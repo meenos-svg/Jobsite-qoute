@@ -2489,7 +2489,7 @@ class JobSiteViewModel(
         }
     }
 
-    fun generateScopeFromPhotosAndNotes() {
+    fun generateScopeFromPhotosAndNotes(extraAnswers: String = "") {
         val state = uiState.value
         val current = state.activeEstimate ?: return
         val galleryPhotos = state.projectPhotos
@@ -2521,6 +2521,10 @@ class JobSiteViewModel(
                 if (isNotEmpty()) appendLine()
                 appendLine("Offline Quick Notes:")
                 pendingNotes.forEach { appendLine("- ${it.noteText}") }
+            }
+            if (extraAnswers.isNotBlank()) {
+                if (isNotEmpty()) appendLine()
+                appendLine(extraAnswers.trim())
             }
         }.trim()
 
@@ -2563,13 +2567,15 @@ class JobSiteViewModel(
                         "Extracting structured scope with Gemini Flash…"
                     }
                 )
+                var clarifyingQuestions = emptyList<String>()
                 val extracted = aiService.extractScopeFromPhotosAndNotes(
                     photoJpegBytes = photoBytes,
                     projectTitle = current.projectTitle,
                     scopeNotes = combinedNotes,
                     priceBook = priceBook,
                     photoCaptions = photoCaptions.take(photoBytes.size),
-                    onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) }
+                    onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) },
+                    onClarifyingQuestions = { clarifyingQuestions = it }
                 )
                 if (extracted.isEmpty()) {
                     _scopeAiState.value = AiTaskState.Error("No scope line items were detected. Try adding clearer notes or photos.")
@@ -2596,7 +2602,8 @@ class JobSiteViewModel(
                     commitMode = ScopeCommitMode.APPEND,
                     quickNoteIdsToMarkConverted = pendingNotes.map { it.id },
                     appendToScopeNotesText = null,
-                    openEstimateTabOnCommit = true
+                    openEstimateTabOnCommit = true,
+                    clarifyingQuestions = clarifyingQuestions
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -2728,6 +2735,104 @@ class JobSiteViewModel(
 
     fun dismissStagedScopeReview() {
         _pendingScopeReview.value = null
+    }
+
+    /**
+     * Saves the contractor's answers to the AI's questions into the estimate's scope notes
+     * (so they're kept for next time) and re-runs the photo/notes takeoff with them.
+     */
+    fun answerScopeQuestionsAndRerun(answers: List<Pair<String, String>>) {
+        val answered = answers.filter { it.second.isNotBlank() }
+        if (answered.isEmpty()) {
+            _snackbarEvents.tryEmit("Type at least one answer first.")
+            return
+        }
+        val current = uiState.value.activeEstimate ?: return
+        val answersText = buildString {
+            appendLine("Takeoff details:")
+            answered.forEach { (q, a) -> appendLine("- ${q.trim()} ${a.trim()}") }
+        }.trim()
+        _pendingScopeReview.value = null
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            val newNotes = listOf(current.scopeNotes.trim(), answersText)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+            repository.updateEstimate(
+                current.copy(scopeNotes = newNotes, lastUpdatedByName = actorName, lastUpdatedByUid = actorUid)
+            )
+        }
+        // Pass the answers directly too, so the re-run doesn't depend on the notes update landing first
+        generateScopeFromPhotosAndNotes(extraAnswers = answersText)
+    }
+
+    /** Reads a supplier material list / quote PDF (e.g. from Lowe's) and stages its items for review. */
+    fun importMaterialListPdf(uri: Uri) {
+        val current = uiState.value.activeEstimate ?: return
+        if (!uiState.value.priceBookSync.isOnline) {
+            _scopeAiState.value = AiTaskState.Error("Importing a PDF needs an internet connection.")
+            return
+        }
+        viewModelScope.launch {
+            _scopeAiState.value = AiTaskState.Loading("Reading material list PDF…")
+            val pdfBytes = repository.loadPdfBytes(uri)
+            if (pdfBytes == null) {
+                _scopeAiState.value = AiTaskState.Error("Couldn't open that PDF. It may be too large (15 MB max) or not a PDF.")
+                return@launch
+            }
+            try {
+                _scopeAiState.value = AiTaskState.Loading("Pulling items and prices from the PDF…")
+                val outcome = aiService.scanReceiptOrQuote(pdfBytes, mimeType = "application/pdf")
+                if (outcome.items.isEmpty()) {
+                    _scopeAiState.value = AiTaskState.Error("No priced items were found in that PDF.")
+                    return@launch
+                }
+                val priceBook = repository.getPriceBookSnapshot()
+                val staged = outcome.items.map { scanned ->
+                    val match = PriceBookMatcher.findBestMatch(
+                        itemName = scanned.itemName,
+                        category = scanned.category,
+                        skuHint = scanned.lowesItemNumber,
+                        priceBook = priceBook
+                    )
+                    StagedScopeReviewItem(
+                        draftId = UUID.randomUUID().toString(),
+                        isIncluded = true,
+                        category = scanned.category.ifBlank { "General" },
+                        itemName = scanned.itemName,
+                        qty = scanned.qty.coerceAtLeast(0.0),
+                        unit = scanned.unit.ifBlank { "each" },
+                        // Supplier lists already have the quantities you plan to buy
+                        wastePct = 0.0,
+                        // Price from the PDF wins; fall back to the Price Book
+                        unitMaterialCost = scanned.unitCost.takeIf { it > 0.0 } ?: (match?.unitCost ?: 0.0),
+                        laborHours = ((match?.defaultLaborHrs ?: 0.0) * scanned.qty).coerceAtLeast(0.0),
+                        confidence = ConfidenceLevel.HIGH,
+                        needsVerification = false,
+                        verificationNote = "",
+                        matchedSkuCode = match?.lowes_item_number ?: scanned.lowesItemNumber.takeIf { it.isNotBlank() },
+                        matchedPriceBookName = match?.itemName
+                    )
+                }
+                val existingLines = repository.getLineItemsSnapshot(current.id)
+                _scopeAiState.value = AiTaskState.Idle
+                _pendingScopeReview.value = PendingScopeReviewSession(
+                    targetEstimateId = current.id,
+                    targetEstimateTitle = current.projectTitle.ifBlank { current.clientName.ifBlank { "Active Estimate" } },
+                    sourceLabel = "${outcome.vendorName.ifBlank { "Supplier" }} material list (PDF, ${staged.size} items)",
+                    existingLineCount = existingLines.size,
+                    items = staged,
+                    commitMode = ScopeCommitMode.APPEND,
+                    openEstimateTabOnCommit = true
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Material list PDF import error", e)
+                _scopeAiState.value = AiTaskState.Error(e.message ?: "Couldn't read that PDF.")
+            }
+        }
     }
 
     fun commitStagedScopeReview() {

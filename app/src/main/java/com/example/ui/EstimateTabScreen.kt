@@ -89,6 +89,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -282,6 +283,12 @@ fun EstimateTabScreen(
 
     var pendingReceiptCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingReceiptCameraFile by remember { mutableStateOf<File?>(null) }
+
+    val materialListPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importMaterialListPdf(uri)
+    }
 
     val takeReceiptPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -617,6 +624,61 @@ fun EstimateTabScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    }
+
+                                    // Supplier material list / quote PDF (e.g. Lowe's) -> staged line items
+                                    val aiBusy = state.scopeAiState is AiTaskState.Loading
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = { materialListPdfLauncher.launch(arrayOf("application/pdf")) },
+                                            enabled = !aiBusy,
+                                            shape = MaterialTheme.shapes.medium,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("quote_import_material_pdf_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PictureAsPdf,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Import Lowe's list (PDF)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        InfoTip(HelpTopics.MaterialListPdf)
+                                    }
+                                    when (val aiState = state.scopeAiState) {
+                                        is AiTaskState.Loading -> Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Text(
+                                                text = aiState.statusMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        is AiTaskState.Error -> Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(start = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = aiState.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(onClick = { viewModel.dismissScopeError() }) { Text("OK") }
+                                            }
+                                        }
+                                        else -> Unit
                                     }
                                 }
                             }
