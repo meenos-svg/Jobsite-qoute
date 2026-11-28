@@ -14,7 +14,11 @@ data class CalculatedLineItem(
     val lineMaterialCost: BigDecimal,
     val lineLaborCost: BigDecimal,
     val lineTotal: BigDecimal,
-    val clientLineTotal: BigDecimal = lineTotal
+    val clientLineTotal: BigDecimal = lineTotal,
+    /** Client-facing labor price for this line (labor cost + labor markup). */
+    val clientLaborTotal: BigDecimal = BigDecimal.ZERO,
+    /** Client-facing materials price; always clientLineTotal - clientLaborTotal so the two add up exactly. */
+    val clientMaterialTotal: BigDecimal = clientLineTotal.subtract(clientLaborTotal)
 )
 
 data class CategoryGroupSummary(
@@ -24,7 +28,8 @@ data class CategoryGroupSummary(
     val materialSubtotal: BigDecimal,
     val laborSubtotal: BigDecimal,
     val groupTotal: BigDecimal,
-    val clientGroupTotal: BigDecimal = groupTotal
+    val clientGroupTotal: BigDecimal = groupTotal,
+    val clientLaborTotal: BigDecimal = BigDecimal.ZERO
 )
 
 sealed interface ClientProposalRow {
@@ -49,7 +54,9 @@ data class EstimateCalculation(
     val subtotalBeforeTax: BigDecimal,
     val taxAmount: BigDecimal,
     val grandTotal: BigDecimal,
-    val unpricedCount: Int
+    val unpricedCount: Int,
+    /** Sum of every line's client-facing labor price (included in subtotalBeforeTax). */
+    val clientLaborTotal: BigDecimal = BigDecimal.ZERO
 )
 
 /**
@@ -121,7 +128,9 @@ object EstimateCalculator {
                 lineMaterialCost = lineMat,
                 lineLaborCost = lineLab,
                 lineTotal = lineTot,
-                clientLineTotal = clientLineTot
+                clientLineTotal = clientLineTot,
+                clientLaborTotal = clientLineLab,
+                clientMaterialTotal = clientLineMat
             )
         }
 
@@ -158,7 +167,17 @@ object EstimateCalculator {
                 rawCalculatedLines.mapIndexed { idx, line ->
                     if (idx == targetIdx) {
                         val adjusted = line.clientLineTotal.add(residual).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
-                        line.copy(clientLineTotal = adjusted)
+                        // Absorb the penny residual in materials; if that would go negative, take it from labor
+                        val reconciledMaterial = adjusted.subtract(line.clientLaborTotal)
+                        if (reconciledMaterial.signum() >= 0) {
+                            line.copy(clientLineTotal = adjusted, clientMaterialTotal = reconciledMaterial)
+                        } else {
+                            line.copy(
+                                clientLineTotal = adjusted,
+                                clientLaborTotal = adjusted,
+                                clientMaterialTotal = BigDecimal.ZERO.setScale(2)
+                            )
+                        }
                     } else {
                         line
                     }
@@ -179,6 +198,8 @@ object EstimateCalculator {
                     .setScale(2, RoundingMode.HALF_UP)
                 val gClient = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLineTotal) }
                     .setScale(2, RoundingMode.HALF_UP)
+                val gClientLabor = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
+                    .setScale(2, RoundingMode.HALF_UP)
                 CategoryGroupSummary(
                     category = cat,
                     itemCount = linesInCat.size,
@@ -186,7 +207,8 @@ object EstimateCalculator {
                     materialSubtotal = gMat,
                     laborSubtotal = gLab,
                     groupTotal = gMat.add(gLab).setScale(2, RoundingMode.HALF_UP),
-                    clientGroupTotal = gClient
+                    clientGroupTotal = gClient,
+                    clientLaborTotal = gClientLabor
                 )
             }
 
@@ -201,6 +223,8 @@ object EstimateCalculator {
                     .setScale(2, RoundingMode.HALF_UP)
                 val gClient = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLineTotal) }
                     .setScale(2, RoundingMode.HALF_UP)
+                val gClientLabor = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
+                    .setScale(2, RoundingMode.HALF_UP)
                 ClientProposalRow.GroupedRollupRow(
                     CategoryGroupSummary(
                         category = cat,
@@ -209,7 +233,8 @@ object EstimateCalculator {
                         materialSubtotal = gMat,
                         laborSubtotal = gLab,
                         groupTotal = gMat.add(gLab).setScale(2, RoundingMode.HALF_UP),
-                        clientGroupTotal = gClient
+                        clientGroupTotal = gClient,
+                        clientLaborTotal = gClientLabor
                     )
                 )
             }
@@ -235,7 +260,9 @@ object EstimateCalculator {
             subtotalBeforeTax = subtotalBeforeTax,
             taxAmount = taxAmount,
             grandTotal = grandTotal,
-            unpricedCount = unpriced
+            unpricedCount = unpriced,
+            clientLaborTotal = calculatedLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
+                .setScale(2, RoundingMode.HALF_UP)
         )
     }
 

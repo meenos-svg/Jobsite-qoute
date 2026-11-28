@@ -720,4 +720,37 @@ class EstimateCalculatorTest {
         assertEquals(BigDecimal("10.00"), calc.materialSubtotal)
         assertEquals(1, calc.unpricedCount)
     }
+
+    @Test
+    fun clientLaborAndMaterial_addUpExactlyToEachLineAndToSubtotal() {
+        val items = listOf(
+            EstimateLineItemEntity(id = 1, estimateId = 1, category = "Framing", itemName = "Studs",
+                qty = 13.0, unit = "board", wastePct = 10.0, unitMaterialCost = 3.37, laborHours = 2.33),
+            EstimateLineItemEntity(id = 2, estimateId = 1, category = "Framing", itemName = "Labor only",
+                qty = 1.0, unit = "ea", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = 1.17),
+            EstimateLineItemEntity(id = 3, estimateId = 1, category = "Paint", itemName = "Primer",
+                qty = 3.0, unit = "gal", wastePct = 0.0, unitMaterialCost = 21.99, laborHours = 0.0)
+        )
+        val settings = GlobalSettings(
+            hourlyLaborRate = 67.5,
+            materialMarkupPct = 17.5,
+            laborMarkupPct = 12.5,
+            taxRatePct = 6.0
+        )
+        val calc = EstimateCalculator.calculate(items, settings)
+
+        calc.lines.forEach { line ->
+            assertEquals(line.clientLineTotal, line.clientMaterialTotal.add(line.clientLaborTotal))
+            assertTrue(line.clientMaterialTotal.signum() >= 0)
+            assertTrue(line.clientLaborTotal.signum() >= 0)
+        }
+        val summed = calc.lines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLineTotal) }
+        assertEquals(calc.subtotalBeforeTax, summed)
+        assertEquals(calc.clientLaborTotal, calc.lines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) })
+
+        // Primer has no labor, labor-only line has no materials
+        assertEquals(0, calc.lines.first { it.item.id == 3L }.clientLaborTotal.signum())
+        // 1.17 hrs x $67.50 = $78.98 cost, +12.5% markup = $88.85
+        assertEquals(BigDecimal("88.85"), calc.lines.first { it.item.id == 2L }.clientLaborTotal)
+    }
 }

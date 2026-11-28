@@ -46,6 +46,12 @@ object ProposalExporter {
     private const val MARGIN = 40f
     private const val CONTENT_WIDTH = PAGE_WIDTH - (MARGIN * 2)
 
+    // Itemized scope table columns (right edges); item title wraps before the QTY column
+    private const val ITEM_TITLE_WIDTH = 205f
+    private const val COL_QTY_RIGHT = MARGIN + 292f
+    private const val COL_LABOR_HRS_RIGHT = MARGIN + 352f
+    private const val COL_LABOR_USD_RIGHT = MARGIN + 440f
+
     const val STANDARD_PAYMENT_TERMS =
         "Proposal valid for 30 days. Work begins upon signed acceptance and initial deposit. Any scope additions or unforeseen site conditions will be documented in a written Change Order prior to execution."
 
@@ -234,7 +240,7 @@ object ProposalExporter {
                 }
             }
         } else {
-            sb.appendLine("Category,Item Name,Quantity,Unit,Notes")
+            sb.appendLine("Category,Item Name,Quantity,Unit,Materials (USD),Labor Hours,Labor (USD),Line Total (USD),Notes")
             val rows = calculation.clientProposalRows.ifEmpty {
                 calculation.lines.map { ClientProposalRow.ItemizedRow(it) }
             }
@@ -249,6 +255,10 @@ object ProposalExporter {
                                 csvEscape(i.itemName),
                                 line.billedQty.toString(),
                                 csvEscape(i.unit),
+                                line.clientMaterialTotal.toPlainString(),
+                                EstimateCalculator.formatDecimal(i.laborHours),
+                                line.clientLaborTotal.toPlainString(),
+                                line.clientLineTotal.toPlainString(),
                                 csvEscape(if (i.needsVerification) i.verificationNote.ifBlank { "Subject to site verification" } else "")
                             ).joinToString(",")
                         )
@@ -261,12 +271,20 @@ object ProposalExporter {
                                 csvEscape("${g.category} (Grouped Scope)"),
                                 "1",
                                 "package",
+                                g.clientGroupTotal.subtract(g.clientLaborTotal).toPlainString(),
+                                EstimateCalculator.formatDecimal(g.totalLaborHours),
+                                g.clientLaborTotal.toPlainString(),
+                                g.clientGroupTotal.toPlainString(),
                                 csvEscape("Grouped scope package")
                             ).joinToString(",")
                         )
                     }
                 }
             }
+            sb.appendLine(
+                "Labor Total,,,,,${EstimateCalculator.formatDecimal(calculation.totalLaborHours)}," +
+                    "${calculation.clientLaborTotal.toPlainString()},,Included in project subtotal"
+            )
         }
 
         val hasApprovedCos = changeOrdersSummary?.hasApprovedChangeOrders == true
@@ -645,8 +663,10 @@ object ProposalExporter {
                 canvas.drawText("SUBTOTAL", PAGE_WIDTH - MARGIN - 8f, y + 13.5f, thRight)
             } else {
                 canvas.drawText("SCOPE ITEM", MARGIN + 8f, y + 13.5f, thPaint)
-                canvas.drawText("QUANTITY", MARGIN + 390f, y + 13.5f, thRight)
-                canvas.drawText("UNIT", PAGE_WIDTH - MARGIN - 8f, y + 13.5f, thRight)
+                canvas.drawText("QTY", COL_QTY_RIGHT, y + 13.5f, thRight)
+                canvas.drawText("LABOR HRS", COL_LABOR_HRS_RIGHT, y + 13.5f, thRight)
+                canvas.drawText("LABOR", COL_LABOR_USD_RIGHT, y + 13.5f, thRight)
+                canvas.drawText("TOTAL", PAGE_WIDTH - MARGIN - 8f, y + 13.5f, thRight)
             }
             y += 24f
         }
@@ -701,7 +721,7 @@ object ProposalExporter {
                     is ClientProposalRow.ItemizedRow -> {
                         val line = row.line
                         val item = line.item
-                        val titleLines = wrapText(item.itemName, boldBodyPaint, 320f).take(2)
+                        val titleLines = wrapText(item.itemName, boldBodyPaint, ITEM_TITLE_WIDTH).take(2)
                         val rowHeight = 14f + (titleLines.size * 11f)
                         ensureSpace(rowHeight + 6f)
 
@@ -713,8 +733,10 @@ object ProposalExporter {
                         val subTag = "${item.category}${if (item.needsVerification) "  •  Subject to Site Verification" else ""}"
                         canvas.drawText(subTag, MARGIN + 8f, textY, mutedPaint)
 
-                        canvas.drawText(line.billedQty.toString(), MARGIN + 390f, y + 11f, monoBoldPaint)
-                        canvas.drawText(item.unit, PAGE_WIDTH - MARGIN - 8f, y + 11f, monoPaint)
+                        canvas.drawText("${line.billedQty} ${item.unit}", COL_QTY_RIGHT, y + 11f, monoPaint)
+                        canvas.drawText(EstimateCalculator.formatDecimal(item.laborHours), COL_LABOR_HRS_RIGHT, y + 11f, monoPaint)
+                        canvas.drawText(EstimateCalculator.formatCurrency(line.clientLaborTotal), COL_LABOR_USD_RIGHT, y + 11f, monoPaint)
+                        canvas.drawText(EstimateCalculator.formatCurrency(line.clientLineTotal), PAGE_WIDTH - MARGIN - 8f, y + 11f, monoBoldPaint)
 
                         y += rowHeight
                         canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
@@ -728,8 +750,10 @@ object ProposalExporter {
                         canvas.drawText("${group.category} (Grouped Scope)", MARGIN + 8f, y + 10f, boldBodyPaint)
                         canvas.drawText("Complete category scope package", MARGIN + 8f, y + 20f, mutedPaint)
 
-                        canvas.drawText("1", MARGIN + 390f, y + 11f, monoBoldPaint)
-                        canvas.drawText("package", PAGE_WIDTH - MARGIN - 8f, y + 11f, monoPaint)
+                        canvas.drawText("1 package", COL_QTY_RIGHT, y + 11f, monoPaint)
+                        canvas.drawText(EstimateCalculator.formatDecimal(group.totalLaborHours), COL_LABOR_HRS_RIGHT, y + 11f, monoPaint)
+                        canvas.drawText(EstimateCalculator.formatCurrency(group.clientLaborTotal), COL_LABOR_USD_RIGHT, y + 11f, monoPaint)
+                        canvas.drawText(EstimateCalculator.formatCurrency(group.clientGroupTotal), PAGE_WIDTH - MARGIN - 8f, y + 11f, monoBoldPaint)
 
                         y += rowHeight
                         canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
@@ -737,6 +761,19 @@ object ProposalExporter {
                     }
                 }
             }
+            ensureSpace(22f)
+            canvas.drawText("Labor total (included above)", MARGIN + 8f, y + 11f, boldBodyPaint)
+            canvas.drawText(
+                "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs",
+                COL_LABOR_HRS_RIGHT, y + 11f, monoBoldPaint
+            )
+            canvas.drawText(
+                EstimateCalculator.formatCurrency(calculation.clientLaborTotal),
+                COL_LABOR_USD_RIGHT, y + 11f, monoBoldPaint
+            )
+            y += 18f
+            canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
+            y += 4f
         }
 
         // Approved Change Orders Section (only Approved COs; zero labor hours or internal rates)
