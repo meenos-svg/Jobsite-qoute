@@ -4207,6 +4207,51 @@ class JobSiteViewModel(
         }
     }
 
+    /** Reads a supplier price list / quote PDF (e.g. Lowe's) and opens it for review to add items to the Price Book. */
+    fun importPriceBookPdf(uri: Uri) {
+        if (!uiState.value.priceBookSync.isOnline) {
+            _receiptScanAiState.value = AiTaskState.Error("Importing a PDF needs an internet connection.")
+            return
+        }
+        viewModelScope.launch {
+            _receiptScanAiState.value = AiTaskState.Loading("Reading price list PDF…")
+            val pdfBytes = repository.loadPdfBytes(uri)
+            if (pdfBytes == null) {
+                _receiptScanAiState.value = AiTaskState.Error("Couldn't open that PDF. It may be too large (15 MB max) or not a PDF.")
+                return@launch
+            }
+            try {
+                _receiptScanAiState.value = AiTaskState.Loading("Pulling items, Lowe's #s and prices from the PDF…")
+                val rawOutcome = aiService.scanReceiptOrQuote(pdfBytes, mimeType = "application/pdf")
+                if (rawOutcome.items.isEmpty()) {
+                    _receiptScanAiState.value = AiTaskState.Error("No priced items were found in that PDF.")
+                    return@launch
+                }
+                val priceBook = repository.getPriceBookSnapshot()
+                val enrichedItems = rawOutcome.items.map { scanned ->
+                    val existing = PriceBookMatcher.findBestMatch(
+                        itemName = scanned.itemName,
+                        category = scanned.category,
+                        skuHint = scanned.lowesItemNumber,
+                        priceBook = priceBook
+                    )
+                    scanned.copy(
+                        lowesItemNumber = existing?.lowes_item_number ?: scanned.lowesItemNumber,
+                        matchedExistingItemId = existing?.lowes_item_number
+                    )
+                }
+                _receiptScanAiState.value = AiTaskState.Idle
+                _receiptSyncStatus.value = ReceiptSyncStatus.Ready
+                _pendingReceipt.value = rawOutcome.copy(items = enrichedItems, isPriceList = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Price list PDF import error", e)
+                _receiptScanAiState.value = AiTaskState.Error(userFacingAiError(e, "Couldn't read that PDF."))
+            }
+        }
+    }
+
     fun toggleScannedReceiptItem(index: Int) {
         if (_receiptSyncStatus.value !is ReceiptSyncStatus.Ready) return
         val current = _pendingReceipt.value ?: return
@@ -4253,7 +4298,7 @@ class JobSiteViewModel(
 
             val priceBook = repository.getPriceBookSnapshot()
             val now = System.currentTimeMillis()
-            val sourceLabel = "Receipt: $vendorLabel" +
+            val sourceLabel = (if (outcome.isPriceList) "Price list PDF: $vendorLabel" else "Receipt: $vendorLabel") +
                 if (outcome.receiptDate.isNotBlank()) " (${outcome.receiptDate})" else ""
 
             val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
@@ -4525,7 +4570,7 @@ class JobSiteViewModel(
             )
             val priceBook = repository.getPriceBookSnapshot()
             val now = System.currentTimeMillis()
-            val sourceLabel = "Receipt: $vendorLabel" +
+            val sourceLabel = (if (outcome.isPriceList) "Price list PDF: $vendorLabel" else "Receipt: $vendorLabel") +
                 if (outcome.receiptDate.isNotBlank()) " (${outcome.receiptDate})" else ""
 
             val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
@@ -4636,7 +4681,7 @@ class JobSiteViewModel(
             )
             val priceBook = repository.getPriceBookSnapshot()
             val now = System.currentTimeMillis()
-            val sourceLabel = "Receipt: $vendorLabel" +
+            val sourceLabel = (if (outcome.isPriceList) "Price list PDF: $vendorLabel" else "Receipt: $vendorLabel") +
                 if (outcome.receiptDate.isNotBlank()) " (${outcome.receiptDate})" else ""
 
             val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
