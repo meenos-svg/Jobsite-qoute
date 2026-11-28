@@ -163,7 +163,8 @@ fun JobSiteApp(
             onCompile = { viewModel.commitStagedScopeReview() },
             onDismiss = { viewModel.dismissStagedScopeReview() },
             onAnswerQuestions = { answers -> viewModel.answerScopeQuestionsAndRerun(answers) },
-            onAddSuggestion = { index -> viewModel.addSuggestedAddOn(index) }
+            onAddSuggestion = { index -> viewModel.addSuggestedAddOn(index) },
+            onToggleSaveToPriceBook = { enabled -> viewModel.setSaveNewItemsToPriceBook(enabled) }
         )
         return
     }

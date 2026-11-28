@@ -259,10 +259,12 @@ internal fun AiScopeReviewItemCard(
                         )
                         Text(
                             text = when {
-                                isMatched && item.priceSource == ScopePriceSource.SUPPLIER_LIST ->
-                                    "Supplier list #${item.matchedSkuCode} • Swap"
                                 isMatched -> "Price Book #${item.matchedSkuCode} • Swap"
                                 item.isLaborOnly -> "Labor only • Match Price Book"
+                                !item.lowesItemNumber.isNullOrBlank() && item.priceSource == ScopePriceSource.SUPPLIER_LIST ->
+                                    "Lowe's #${item.lowesItemNumber} • supplier list"
+                                !item.lowesItemNumber.isNullOrBlank() ->
+                                    "Lowe's #${item.lowesItemNumber} • local price"
                                 item.priceSource == ScopePriceSource.LOCAL_WEB -> "Local store price • Match Price Book"
                                 item.priceSource == ScopePriceSource.AI_ESTIMATE -> "AI price estimate • Match Price Book"
                                 item.priceSource == ScopePriceSource.SUPPLIER_LIST -> "Supplier list price • Match Price Book"

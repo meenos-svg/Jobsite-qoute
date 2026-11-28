@@ -1159,7 +1159,8 @@ class GeminiAiService {
             Look up the current ballpark US retail building-supply price (preferring Lowe's by lowes_item_number when numeric, otherwise Home Depot or Menards) and standard spec for ONLY this construction material.
             $locationClause
             Return one JSON item in the `items` array preserving the exact input lowes_item_number (including any leading zeros or CUSTOM-XXXX prefix).
-            Provide unit_cost as a positive numeric USD price per requested unit, and if the input uses a CUSTOM-XXXX ID and you find its exact Lowe's numeric Item #, put it in discovered_lowes_item_number (otherwise empty string).
+            Provide unit_cost as a positive numeric USD price per requested unit.
+            If the input uses a CUSTOM-XXXX ID, search Lowe's (lowes.com) FIRST for this exact item or its closest standard equivalent and put its numeric Lowe's Item # in discovered_lowes_item_number, pricing that same Lowe's product. Only if Lowe's doesn't carry it, use Home Depot or Menards and leave discovered_lowes_item_number empty.
 
             Item to price:
             lowes_item_number="${req.lowesItemNumber}", item_name="${req.itemName}", category="${req.category}", unit="${req.unit}"
