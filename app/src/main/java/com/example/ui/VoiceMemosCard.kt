@@ -98,6 +98,8 @@ fun VoiceMemosCard(
     onSaveRecording: (filePath: String, durationMs: Long) -> Unit,
     onRenameMemo: (memoId: Long, newTitle: String) -> Unit,
     onDeleteMemo: (VoiceMemoEntity) -> Unit,
+    /** Only admins can delete memos; crew can record and play them. */
+    canDelete: Boolean = true,
     onTranscribeMemo: (Long) -> Unit,
     onTranscribeAllPending: () -> Unit,
     onAddTranscriptToScope: (VoiceMemoEntity) -> Unit,
@@ -458,6 +460,7 @@ fun VoiceMemosCard(
                                 isPlaybackActive = nowPlaying
                             },
                             onRename = { renamingMemo = memo },
+                            canDelete = canDelete,
                             onDelete = {
                                 if (activePlaybackMemoId == memo.id) {
                                     audioController.stopPlayback()
@@ -639,6 +642,7 @@ private fun VoiceMemoRow(
     onTogglePlay: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    canDelete: Boolean = true,
     onTranscribe: () -> Unit,
     onAddToScope: () -> Unit
 ) {
@@ -721,7 +725,7 @@ private fun VoiceMemoRow(
                     )
                 }
 
-                IconButton(
+                if (canDelete) IconButton(
                     onClick = onDelete,
                     modifier = Modifier
                         .size(48.dp)
