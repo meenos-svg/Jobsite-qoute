@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.material.icons.filled.PictureAsPdf
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -231,6 +232,12 @@ fun PriceBookTabScreen(
         }
     }
 
+    val pricePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importPriceBookPdf(uri)
+    }
+
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
@@ -318,7 +325,6 @@ fun PriceBookTabScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    InfoTip(HelpTopics.PriceBook)
                                 }
                                 val infoCd = stringResource(R.string.pricebook_info_cd)
                                 Surface(
@@ -568,10 +574,23 @@ fun PriceBookTabScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
+                            onClick = { pricePdfLauncher.launch(arrayOf("application/pdf")) },
+                            enabled = state.receiptScanAiState !is AiTaskState.Loading,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("import_pricebook_pdf_button")
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("PDF Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
                             onClick = { viewModel.openPriceBookCsvImportModal() },
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
-                                .weight(1.25f)
+                                .weight(1f)
                                 .height(48.dp)
                                 .testTag("import_pricebook_csv_button")
                         ) {
@@ -583,6 +602,26 @@ fun PriceBookTabScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    val receiptAiState = state.receiptScanAiState
+                    if (receiptAiState is AiTaskState.Loading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = receiptAiState.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
                             onClick = { showAddDialog = true },
                             shape = MaterialTheme.shapes.medium,
@@ -599,6 +638,18 @@ fun PriceBookTabScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        OutlinedButton(
+                            onClick = { exportCsvLauncher.launch("jobsite_price_book.csv") },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_pricebook_csv_button")
+                        ) {
+                            Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Export CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
 
                     Row(
@@ -606,22 +657,8 @@ fun PriceBookTabScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { exportCsvLauncher.launch("jobsite_price_book.csv") },
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .height(48.dp)
-                                .testTag("export_pricebook_csv_button")
-                        ) {
-                            Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.pricebook_csv_export),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
                             onClick = { exportJsonLauncher.launch("jobsite_price_book.json") },
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -629,10 +666,11 @@ fun PriceBookTabScreen(
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("JSON", maxLines = 1)
+                            Text("Back up (JSON)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { importJsonLauncher.launch(arrayOf("application/json", "text/plain")) },
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -640,7 +678,7 @@ fun PriceBookTabScreen(
                         ) {
                             Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("JSON", maxLines = 1)
+                            Text("Restore (JSON)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1227,7 +1265,7 @@ internal fun ReceiptScanReviewDialog(
 
     val selectedCount = outcome.items.count { it.selected }
     val selectedTotal = outcome.selectedTotalAmount
-    val hasJobs = availableEstimates.isNotEmpty() || activeEstimateId != null
+    val hasJobs = !outcome.isPriceList && (availableEstimates.isNotEmpty() || activeEstimateId != null)
     var selectedEstimateId by remember(outcome, activeEstimateId, availableEstimates) {
         mutableStateOf(activeEstimateId ?: availableEstimates.firstOrNull()?.estimate?.id)
     }
@@ -1245,7 +1283,7 @@ internal fun ReceiptScanReviewDialog(
     val workspaceLabel = cloudSyncState.companyName.trim().ifBlank { "Company" }
 
     val dialogTitle = when (syncStatus) {
-        is ReceiptSyncStatus.Ready -> "Review Receipt: ${outcome.vendorName}"
+        is ReceiptSyncStatus.Ready -> if (outcome.isPriceList) "Price List: ${outcome.vendorName}" else "Review Receipt: ${outcome.vendorName}"
         is ReceiptSyncStatus.Syncing -> "Syncing Receipt…"
         is ReceiptSyncStatus.SyncedToCloud -> "Receipt Synced"
         is ReceiptSyncStatus.SavedOffline -> "Receipt Saved Offline"
@@ -1362,7 +1400,7 @@ internal fun ReceiptScanReviewDialog(
                             }
                         }
 
-                        if (availableEstimates.isNotEmpty()) {
+                        if (!outcome.isPriceList && availableEstimates.isNotEmpty()) {
                             ExposedDropdownMenuBox(
                                 expanded = jobPickerExpanded,
                                 onExpandedChange = { jobPickerExpanded = it }
@@ -1410,7 +1448,7 @@ internal fun ReceiptScanReviewDialog(
                             )
                         }
 
-                        Text(
+                        if (!outcome.isPriceList) Text(
                             text = "Tip: \"Log as Job Expense\" records actual spend and updates your Price Book without changing the client Proposal.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

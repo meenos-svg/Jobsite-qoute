@@ -674,7 +674,9 @@ data class ReceiptScanOutcome(
     val vendorName: String,
     val receiptDate: String,
     val items: List<ScannedReceiptItem>,
-    val photoPath: String = ""
+    val photoPath: String = "",
+    /** True for a supplier price list / quote PDF: items go to the Price Book only, never a job expense. */
+    val isPriceList: Boolean = false
 ) {
     val selectedTotalAmount: Double
         get() = items.filter { it.selected }.sumOf { (it.qty.coerceAtLeast(0.0) * it.unitCost.coerceAtLeast(0.0)) }
