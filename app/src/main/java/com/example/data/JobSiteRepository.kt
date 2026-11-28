@@ -128,6 +128,7 @@ class JobSiteRepository(
         if (count == 0) {
             val starterId = estimateDao.insertEstimate(
                 EstimateEntity(
+                    id = UniqueIds.next(),
                     clientName = "",
                     jobAddress = "",
                     projectTitle = "New Field Walkthrough",
@@ -304,6 +305,7 @@ class JobSiteRepository(
         val now = System.currentTimeMillis()
         val id = jobReceiptDao.insertReceipt(
             receipt.copy(
+                id = UniqueIds.orNew(receipt.id),
                 createdAt = if (receipt.createdAt > 0L) receipt.createdAt else now,
                 updatedAt = now
             )
@@ -340,6 +342,7 @@ class JobSiteRepository(
         val created = if (changeOrder.createdAt > 0L) changeOrder.createdAt else now
         val approvedAt = if (changeOrder.isApproved) (changeOrder.approvedAt ?: now) else null
         val toInsert = changeOrder.copy(
+            id = UniqueIds.orNew(changeOrder.id),
             createdAt = created,
             approvedAt = approvedAt,
             updatedAt = now
@@ -389,6 +392,7 @@ class JobSiteRepository(
         val now = System.currentTimeMillis()
         val id = estimateDao.insertEstimate(
             EstimateEntity(
+                id = UniqueIds.next(),
                 clientId = clientId,
                 clientName = clientName,
                 jobAddress = jobAddress,
@@ -416,7 +420,7 @@ class JobSiteRepository(
         val newTitle = if (source.projectTitle.isBlank()) "Copied Estimate" else "${source.projectTitle} (Copy)"
         val newId = estimateDao.insertEstimate(
             source.copy(
-                id = 0,
+                id = UniqueIds.next(),
                 projectTitle = newTitle,
                 isArchived = false,
                 archivedAt = null,
@@ -433,7 +437,7 @@ class JobSiteRepository(
         )
         if (sourceLines.isNotEmpty()) {
             estimateDao.insertLineItems(
-                sourceLines.map { it.copy(id = 0, estimateId = newId) }
+                sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
             )
         }
         settingsStore.setActiveEstimateId(newId)
@@ -603,9 +607,11 @@ class JobSiteRepository(
         }
     }
 
-    suspend fun addLineItem(item: EstimateLineItemEntity): Long = estimateDao.insertLineItem(item)
+    suspend fun addLineItem(item: EstimateLineItemEntity): Long =
+        estimateDao.insertLineItem(item.copy(id = UniqueIds.orNew(item.id)))
 
-    suspend fun addLineItems(items: List<EstimateLineItemEntity>) = estimateDao.insertLineItems(items)
+    suspend fun addLineItems(items: List<EstimateLineItemEntity>) =
+        estimateDao.insertLineItems(items.map { it.copy(id = UniqueIds.orNew(it.id)) })
 
     suspend fun updateLineItem(item: EstimateLineItemEntity) = estimateDao.updateLineItem(item)
 
@@ -622,7 +628,7 @@ class JobSiteRepository(
     suspend fun replaceEstimateLineItems(estimateId: Long, newItems: List<EstimateLineItemEntity>) {
         estimateDao.deleteAllLineItemsForEstimate(estimateId)
         if (newItems.isNotEmpty()) {
-            estimateDao.insertLineItems(newItems)
+            estimateDao.insertLineItems(newItems.map { it.copy(id = UniqueIds.orNew(it.id)) })
         }
     }
 
@@ -868,6 +874,7 @@ class JobSiteRepository(
         return if (client.id == 0L) {
             val newId = clientDao.insertClient(
                 client.copy(
+                    id = UniqueIds.next(),
                     name = trimmedName,
                     companyName = client.companyName.trim(),
                     phone = client.phone.trim(),
@@ -945,6 +952,7 @@ class JobSiteRepository(
                     val bestAddress = matchingEstimates.firstOrNull { it.jobAddress.isNotBlank() }?.jobAddress.orEmpty()
                     val newClientId = clientDao.insertClient(
                         ClientEntity(
+                            id = UniqueIds.next(),
                             name = cleanName,
                             address = bestAddress,
                             createdAt = now,

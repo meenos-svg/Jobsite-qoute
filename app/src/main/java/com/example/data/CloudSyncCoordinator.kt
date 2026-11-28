@@ -570,6 +570,44 @@ class CloudSyncCoordinator(
         Result.success(Unit)
     }
 
+    /**
+     * Re-files an uploaded photo under another estimate. Firestore rules keep a photo's estimate fixed,
+     * so this creates a new photo doc (same stored image) for the target estimate and then removes the
+     * old doc only — the image file is kept because the new doc points at it.
+     * Returns the moved local photo; photos never uploaded are just re-pointed locally.
+     */
+    suspend fun moveJobPhotoNow(photo: ProjectPhotoEntity, targetEstimateId: Long): Result<ProjectPhotoEntity> = syncMutex.withLock {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val oldDocId = photo.remotePhotoId
+        val hasCloudCopy = oldDocId.isNotBlank() && (photo.downloadUrl.isNotBlank() || photo.storagePath.isNotBlank())
+        val moved = photo.copy(
+            estimateId = targetEstimateId,
+            lineItemId = null,
+            lineItemName = "",
+            remotePhotoId = if (hasCloudCopy) CloudDocIds.generateRemotePhotoId() else ""
+        )
+        if (!hasCloudCopy) {
+            localRepository.updateProjectPhoto(moved)
+            return Result.success(moved)
+        }
+        val createRes = cloudRepository.upsertJobPhoto(currentUserId, companyId, moved)
+        if (createRes.isFailure) {
+            val err = createRes.exceptionOrNull()!!
+            reportPushFailure(err)
+            return Result.failure(err)
+        }
+        localRepository.updateProjectPhoto(moved)
+        syncedJobPhotoIds = syncedJobPhotoIds + moved.remotePhotoId
+        val deleteRes = cloudRepository.deleteJobPhoto(currentUserId, companyId, oldDocId)
+        if (deleteRes.isFailure) {
+            Log.w(SYNC_TAG, "Moved photo but couldn't remove old cloud entry $oldDocId: ${deleteRes.exceptionOrNull()?.message}")
+        } else {
+            syncedJobPhotoIds = syncedJobPhotoIds - oldDocId
+        }
+        markSyncedNow()
+        Result.success(moved)
+    }
+
     suspend fun deleteJobPhotoNow(photo: ProjectPhotoEntity): Result<Unit> = syncMutex.withLock {
         if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
         val docId = photo.remotePhotoId.ifBlank { CloudDocIds.jobPhotoDocId("", photo.id) }

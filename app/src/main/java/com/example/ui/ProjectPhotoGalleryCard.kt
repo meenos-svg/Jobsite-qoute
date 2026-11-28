@@ -1,5 +1,9 @@
 package com.example.ui
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Folder
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -127,6 +131,11 @@ fun ProjectPhotoGalleryCard(
     legacyPhotoCount: Int = 0,
     onGenerateScope: (() -> Unit)? = null,
     onDismissScopeError: (() -> Unit)? = null,
+    /** Name of the estimate new photos are saved to, shown so it's never a guess. */
+    estimateTitle: String = "",
+    /** Other estimates a photo can be moved to (id to display name). */
+    moveTargets: List<Pair<Long, String>> = emptyList(),
+    onMovePhoto: ((ProjectPhotoEntity, Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -327,6 +336,27 @@ fun ProjectPhotoGalleryCard(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (estimateTitle.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("gallery_saving_to_label")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Saving to: $estimateTitle",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -637,6 +667,11 @@ fun ProjectPhotoGalleryCard(
             onDelete = if (isAdmin) {
                 { photoPendingDelete = latestPhoto }
             } else null,
+            moveTargets = if (isAdmin && onMovePhoto != null) moveTargets else emptyList(),
+            onMove = { targetId ->
+                onMovePhoto?.invoke(latestPhoto, targetId)
+                activePhotoForViewer = null
+            },
             onOpenZoom = onOpenZoomViewer?.let { openZoom ->
                 {
                     activePhotoForViewer = null
@@ -1005,8 +1040,11 @@ private fun ProjectPhotoDetailDialog(
     onSave: (category: ProjectPhotoCategory, caption: String) -> Unit,
     onDelete: (() -> Unit)?,
     onOpenZoom: (() -> Unit)? = null,
+    moveTargets: List<Pair<Long, String>> = emptyList(),
+    onMove: (Long) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var showMoveMenu by remember(photo.id) { mutableStateOf(false) }
     var selectedCategory by remember(photo.id, photo.category) { mutableStateOf(photo.photoCategory()) }
     var captionText by remember(photo.id, photo.caption) { mutableStateOf(photo.caption) }
     val timestamp = remember(photo.takenAt) { formatPhotoTimestamp(photo.takenAt) }
@@ -1160,6 +1198,39 @@ private fun ProjectPhotoDetailDialog(
                         .fillMaxWidth()
                         .testTag("gallery_caption_input")
                 )
+
+                if (moveTargets.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Box {
+                        TextButton(
+                            onClick = { showMoveMenu = true },
+                            modifier = Modifier.testTag("gallery_move_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Move to another estimate")
+                        }
+                        DropdownMenu(
+                            expanded = showMoveMenu,
+                            onDismissRequest = { showMoveMenu = false }
+                        ) {
+                            moveTargets.forEach { (targetId, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    onClick = {
+                                        showMoveMenu = false
+                                        onMove(targetId)
+                                    },
+                                    modifier = Modifier.testTag("gallery_move_target_$targetId")
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (onDelete != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

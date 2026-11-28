@@ -864,7 +864,19 @@ fun EstimateTabScreen(
                                         viewModel.deleteProjectPhoto(photo)
                                     },
                                     onOpenZoomViewer = { photo -> zoomViewerPhotoId = photo.id },
-                                    onNotify = { viewModel.notifyMessage(it) }
+                                    onNotify = { viewModel.notifyMessage(it) },
+                                    estimateTitle = activeEstimate?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "This estimate" } } }.orEmpty(),
+                                    moveTargets = state.allEstimateSummaries
+                                        .map { it.estimate }
+                                        .filter { it.id != activeEstimate?.id }
+                                        .map { est ->
+                                            est.id to buildString {
+                                                append(est.projectTitle.ifBlank { "Untitled estimate" })
+                                                if (est.jobAddress.isNotBlank() && est.jobAddress != est.projectTitle) append(" • ${est.jobAddress}")
+                                                if (est.isArchived) append(" (archived)")
+                                            }
+                                        },
+                                    onMovePhoto = { photo, targetId -> viewModel.moveProjectPhotoToEstimate(photo, targetId) }
                                 )
                             }
 
@@ -1423,6 +1435,7 @@ fun EstimateTabScreen(
 
     if (showAiEstimateSheet && activeEstimate != null) {
         AiEstimateSheet(
+            estimateTitle = activeEstimate.projectTitle.ifBlank { activeEstimate.jobAddress.ifBlank { "This estimate" } },
             initialDescription = activeEstimate.scopeNotes,
             photoCount = state.projectPhotos.size,
             onAddPhotos = { uris ->
@@ -1583,6 +1596,7 @@ fun EstimateTabScreen(
     addPhotoTarget?.let { target ->
         AddJobPhotoDialog(
             target = target,
+            estimateTitle = activeEstimate?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "This estimate" } } }.orEmpty(),
             onConfirmPhoto = { uri, category, caption, confirmedTarget, tempCameraFile ->
                 viewModel.addProjectGalleryPhotos(
                     uris = listOf(uri),
