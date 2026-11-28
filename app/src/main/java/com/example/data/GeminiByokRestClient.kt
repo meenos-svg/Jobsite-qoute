@@ -371,7 +371,9 @@ internal object GeminiByokRestClient {
                         "confidence" to enumSchema(listOf("high", "medium", "low"), "Estimator confidence based on clarity of photos and notes"),
                         "needs_verification" to boolSchema("True if dimensions, hidden conditions, permits, or finishes must be verified on site before finalizing"),
                         "verification_note" to stringSchema("Short field verification note if needs_verification is true; empty string otherwise"),
-                        "matched_lowes_item_number" to stringSchema("Exact lowes_item_number (preserving leading zeros) from Company Price Book if matched; empty string otherwise")
+                        "matched_lowes_item_number" to stringSchema("Exact lowes_item_number (preserving leading zeros) from Company Price Book if matched; empty string otherwise"),
+                        "estimated_unit_cost" to numberSchema("Typical current US big-box retail price in USD for ONE unit; 0 for labor-only lines"),
+                        "is_labor_only" to boolSchema("True for pure labor lines with nothing to buy (demo, removal, haul-away, install labor)")
                     ),
                     required = listOf(
                         "category", "item_name", "qty", "unit", "waste_pct",
@@ -379,6 +381,21 @@ internal object GeminiByokRestClient {
                     )
                 ),
                 description = "Proposed construction estimate line items extracted from jobsite photos and notes"
+            ),
+            "add_on_suggestions" to arraySchema(
+                items = objSchema(
+                    properties = mapOf(
+                        "item_name" to stringSchema("Optional upgrade or commonly-missed add-on"),
+                        "category" to stringSchema("Trade category"),
+                        "qty" to numberSchema("Quantity"),
+                        "unit" to stringSchema("Unit of measure"),
+                        "labor_hours" to numberSchema("Total labor hours to install"),
+                        "estimated_unit_cost" to numberSchema("Typical US retail price per unit in USD"),
+                        "reason" to stringSchema("One short sentence on why the client may want it")
+                    ),
+                    required = listOf("item_name", "qty", "unit")
+                ),
+                description = "3 to 5 optional upgrades the contractor could offer the client; NOT part of the required scope"
             ),
             "clarifying_questions" to arraySchema(
                 items = stringSchema("One short question for the contractor"),

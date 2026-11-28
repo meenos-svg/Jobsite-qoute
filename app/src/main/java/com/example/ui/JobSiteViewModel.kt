@@ -1,5 +1,7 @@
 package com.example.ui
 
+import kotlinx.coroutines.withTimeoutOrNull
+import com.example.domain.ScopePriceSource
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -319,6 +321,9 @@ data class JobSiteUiState(
             .filter { it.estimate.isArchived }
             .sortedByDescending { it.estimate.archivedAt ?: it.estimate.updatedAt }
 }
+
+private const val MAX_TAKEOFF_LIVE_PRICE_ITEMS = 12
+private const val TAKEOFF_LIVE_PRICE_BUDGET_MS = 75_000L
 
 class JobSiteViewModel(
     private val repository: JobSiteRepository,
@@ -2489,9 +2494,10 @@ class JobSiteViewModel(
         }
     }
 
-    fun generateScopeFromPhotosAndNotes(extraAnswers: String = "") {
+    fun generateScopeFromPhotosAndNotes(extraAnswers: String = "", notesOverride: String? = null) {
         val state = uiState.value
         val current = state.activeEstimate ?: return
+        val baseNotes = notesOverride ?: current.scopeNotes
         val galleryPhotos = state.projectPhotos
         val legacyPhotoPaths = current.photoPaths()
         val totalAvailablePhotos = galleryPhotos.size + legacyPhotoPaths.count { legacyPath ->
@@ -2506,7 +2512,7 @@ class JobSiteViewModel(
             return
         }
 
-        if (totalAvailablePhotos == 0 && current.scopeNotes.isBlank() && pendingNotes.isEmpty()) {
+        if (totalAvailablePhotos == 0 && baseNotes.isBlank() && pendingNotes.isEmpty()) {
             _scopeAiState.value = AiTaskState.Error(
                 "Add at least 1 photo to the gallery, field scope notes, or an offline quick note first."
             )
@@ -2514,8 +2520,8 @@ class JobSiteViewModel(
         }
 
         val combinedNotes = buildString {
-            if (current.scopeNotes.isNotBlank()) {
-                appendLine(current.scopeNotes.trim())
+            if (baseNotes.isNotBlank()) {
+                appendLine(baseNotes.trim())
             }
             if (pendingNotes.isNotEmpty()) {
                 if (isNotEmpty()) appendLine()
@@ -2568,6 +2574,7 @@ class JobSiteViewModel(
                     }
                 )
                 var clarifyingQuestions = emptyList<String>()
+                var addOnSuggestions = emptyList<com.example.data.AddOnSuggestion>()
                 val extracted = aiService.extractScopeFromPhotosAndNotes(
                     photoJpegBytes = photoBytes,
                     projectTitle = current.projectTitle,
@@ -2575,7 +2582,8 @@ class JobSiteViewModel(
                     priceBook = priceBook,
                     photoCaptions = photoCaptions.take(photoBytes.size),
                     onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) },
-                    onClarifyingQuestions = { clarifyingQuestions = it }
+                    onClarifyingQuestions = { clarifyingQuestions = it },
+                    onAddOnSuggestions = { addOnSuggestions = it }
                 )
                 if (extracted.isEmpty()) {
                     _scopeAiState.value = AiTaskState.Error("No scope line items were detected. Try adding clearer notes or photos.")
@@ -2584,7 +2592,10 @@ class JobSiteViewModel(
 
                 _scopeAiState.value = AiTaskState.Loading("Matching against Company Price Book…")
                 val existingLines = repository.getLineItemsSnapshot(current.id)
-                val stagedItems = buildStagedScopeItems(extracted = extracted, priceBook = priceBook)
+                val stagedItems = priceStagedItemsLocally(
+                    items = buildStagedScopeItems(extracted = extracted, priceBook = priceBook),
+                    jobAddress = current.jobAddress
+                )
                 val targetTitle = current.projectTitle.ifBlank { current.clientName.ifBlank { "Active Estimate" } }
                 val sourceLabel = if (photoBytes.isNotEmpty()) {
                     "Photo Scope Analysis (${photoBytes.size} photo${if (photoBytes.size == 1) "" else "s"})"
@@ -2603,7 +2614,8 @@ class JobSiteViewModel(
                     quickNoteIdsToMarkConverted = pendingNotes.map { it.id },
                     appendToScopeNotesText = null,
                     openEstimateTabOnCommit = true,
-                    clarifyingQuestions = clarifyingQuestions
+                    clarifyingQuestions = clarifyingQuestions,
+                    addOnSuggestions = addOnSuggestions
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -2632,7 +2644,11 @@ class JobSiteViewModel(
             qty = ext.qty.coerceAtLeast(0.0),
             unit = ext.unit.ifBlank { match?.unit ?: "each" },
             wastePct = ext.wastePct.coerceIn(0.0, 50.0),
-            unitMaterialCost = (match?.unitCost ?: 0.0).coerceAtLeast(0.0),
+            unitMaterialCost = when {
+                ext.isLaborOnly -> 0.0
+                match != null && match.unitCost > 0.0 -> match.unitCost
+                else -> ext.estimatedUnitCost
+            }.coerceAtLeast(0.0),
             laborHours = if (ext.laborHours > 0.0) {
                 ext.laborHours
             } else {
@@ -2642,8 +2658,116 @@ class JobSiteViewModel(
             needsVerification = ext.needsVerification,
             verificationNote = ext.verificationNote,
             matchedSkuCode = match?.lowes_item_number,
-            matchedPriceBookName = match?.itemName
+            matchedPriceBookName = match?.itemName,
+            priceSource = when {
+                ext.isLaborOnly -> ScopePriceSource.NONE
+                match != null && match.unitCost > 0.0 -> ScopePriceSource.PRICE_BOOK
+                ext.estimatedUnitCost > 0.0 -> ScopePriceSource.AI_ESTIMATE
+                else -> ScopePriceSource.NONE
+            },
+            isLaborOnly = ext.isLaborOnly
         )
+    }
+
+    /**
+     * Looks up live local store prices for staged materials that aren't in the Price Book,
+     * using the job's ZIP (or the company ZIP). Keeps the AI estimate if a lookup fails or runs long.
+     */
+    private suspend fun priceStagedItemsLocally(
+        items: List<StagedScopeReviewItem>,
+        jobAddress: String
+    ): List<StagedScopeReviewItem> {
+        val toPrice = items.filter { !it.isLaborOnly && it.priceSource != ScopePriceSource.PRICE_BOOK }
+            .take(MAX_TAKEOFF_LIVE_PRICE_ITEMS)
+        if (toPrice.isEmpty() || !uiState.value.priceBookSync.isOnline) return items
+        val settings = uiState.value.settings
+        val jobZip = Regex("\\b\\d{5}\\b").findAll(jobAddress).lastOrNull()?.value.orEmpty()
+        val zip = jobZip.ifBlank { settings.cleanZipCode }
+        val region = if (jobZip.isNotBlank()) "" else settings.formattedCityStateZip
+        val idToDraft = toPrice.mapIndexed { index, item ->
+            PriceBookIdNormalizer.normalize("CUSTOM-${index + 1}") to item.draftId
+        }.toMap()
+        val requests = toPrice.mapIndexed { index, item ->
+            PriceLookupRequest(
+                lowesItemNumber = "CUSTOM-${index + 1}",
+                itemName = item.itemName,
+                category = item.category,
+                unit = item.unit
+            )
+        }
+        val livePrices = java.util.concurrent.ConcurrentHashMap<String, Double>()
+        _scopeAiState.value = AiTaskState.Loading(
+            if (zip.isNotBlank()) "Checking local prices near $zip (0/${requests.size})…" else "Checking store prices (0/${requests.size})…"
+        )
+        try {
+            withTimeoutOrNull(TAKEOFF_LIVE_PRICE_BUDGET_MS) {
+                aiService.batchLookupPrices(
+                    requests = requests,
+                    localZipCode = zip,
+                    localRegionHint = region,
+                    perItemTimeoutMs = 12_000L,
+                    onProgress = { done, total, _ ->
+                        _scopeAiState.value = AiTaskState.Loading(
+                            if (zip.isNotBlank()) "Checking local prices near $zip ($done/$total)…" else "Checking store prices ($done/$total)…"
+                        )
+                    },
+                    onItemRefreshed = { results, _, _ ->
+                        results.forEach { r ->
+                            val draftId = idToDraft[PriceBookIdNormalizer.normalize(r.lowesItemNumber)]
+                            if (draftId != null && r.unitCost > 0.0) livePrices[draftId] = r.unitCost
+                        }
+                    }
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Takeoff live pricing skipped: ${e.message}")
+        }
+        if (livePrices.isEmpty()) return items
+        return items.map { item ->
+            val live = livePrices[item.draftId]
+            if (live != null) item.copy(unitMaterialCost = live, priceSource = ScopePriceSource.LOCAL_WEB) else item
+        }
+    }
+
+    /** Moves one AI add-on suggestion into the staged review list (included). */
+    fun addSuggestedAddOn(index: Int) {
+        val session = _pendingScopeReview.value ?: return
+        val suggestion = session.addOnSuggestions.getOrNull(index) ?: return
+        val match = PriceBookMatcher.findBestMatch(
+            itemName = suggestion.itemName,
+            category = suggestion.category,
+            skuHint = null,
+            priceBook = uiState.value.priceBook
+        )
+        val pbMatch = match?.takeIf { it.unitCost > 0.0 }
+        val staged = StagedScopeReviewItem(
+            draftId = UUID.randomUUID().toString(),
+            isIncluded = true,
+            category = suggestion.category,
+            itemName = suggestion.itemName,
+            qty = suggestion.qty,
+            unit = suggestion.unit,
+            wastePct = 0.0,
+            unitMaterialCost = pbMatch?.unitCost ?: suggestion.estimatedUnitCost,
+            laborHours = suggestion.laborHours,
+            confidence = ConfidenceLevel.MEDIUM,
+            needsVerification = false,
+            verificationNote = suggestion.reason,
+            matchedSkuCode = pbMatch?.lowes_item_number,
+            matchedPriceBookName = pbMatch?.itemName,
+            priceSource = when {
+                pbMatch != null -> ScopePriceSource.PRICE_BOOK
+                suggestion.estimatedUnitCost > 0.0 -> ScopePriceSource.AI_ESTIMATE
+                else -> ScopePriceSource.NONE
+            }
+        )
+        _pendingScopeReview.value = session.copy(
+            items = session.items + staged,
+            addOnSuggestions = session.addOnSuggestions.filterIndexed { i, _ -> i != index }
+        )
+        _snackbarEvents.tryEmit("Added \"${suggestion.itemName}\" to the list.")
     }
 
     fun toggleStagedScopeItem(draftId: String) {
@@ -2767,6 +2891,22 @@ class JobSiteViewModel(
         generateScopeFromPhotosAndNotes(extraAnswers = answersText)
     }
 
+    /** One-tap AI Estimate: saves the job description as the scope notes and runs the takeoff on it. */
+    fun generateAiEstimate(description: String) {
+        val current = uiState.value.activeEstimate ?: return
+        val cleaned = description.trim()
+        if (cleaned.isNotBlank() && cleaned != current.scopeNotes.trim()) {
+            val actorName = resolveCurrentUserDisplayLabel()
+            val actorUid = resolveCurrentActorUid()
+            viewModelScope.launch {
+                repository.updateEstimate(
+                    current.copy(scopeNotes = cleaned, lastUpdatedByName = actorName, lastUpdatedByUid = actorUid)
+                )
+            }
+        }
+        generateScopeFromPhotosAndNotes(notesOverride = cleaned.ifBlank { current.scopeNotes })
+    }
+
     /** Reads a supplier material list / quote PDF (e.g. from Lowe's) and stages its items for review. */
     fun importMaterialListPdf(uri: Uri) {
         val current = uiState.value.activeEstimate ?: return
@@ -2812,7 +2952,8 @@ class JobSiteViewModel(
                         needsVerification = false,
                         verificationNote = "",
                         matchedSkuCode = match?.lowes_item_number ?: scanned.lowesItemNumber.takeIf { it.isNotBlank() },
-                        matchedPriceBookName = match?.itemName
+                        matchedPriceBookName = match?.itemName,
+                        priceSource = if (scanned.unitCost > 0.0) ScopePriceSource.SUPPLIER_LIST else ScopePriceSource.PRICE_BOOK
                     )
                 }
                 val existingLines = repository.getLineItemsSnapshot(current.id)

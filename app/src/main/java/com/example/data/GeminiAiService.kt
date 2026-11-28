@@ -351,11 +351,17 @@ class GeminiAiService {
             "verification_note" to Schema.string(
                 description = "Short field verification note if needs_verification is true; empty string otherwise"
             ),
+            "estimated_unit_cost" to Schema.double(
+                description = "Typical current US big-box retail price in USD for ONE unit of this material; 0 for labor-only lines"
+            ),
+            "is_labor_only" to Schema.boolean(
+                description = "True for pure labor lines with nothing to buy (demo, removal, haul-away, install labor)"
+            ),
             "matched_lowes_item_number" to Schema.string(
                 description = "Exact lowes_item_number (preserving leading zeros) from the provided Company Price Book if this item matches a saved catalog material; empty string otherwise"
             )
         ),
-        optionalProperties = listOf("matched_lowes_item_number")
+        optionalProperties = listOf("matched_lowes_item_number", "estimated_unit_cost", "is_labor_only")
     )
 
     private val scopeResponseSchema = Schema.obj(
@@ -367,9 +373,23 @@ class GeminiAiService {
             "clarifying_questions" to Schema.array(
                 items = Schema.string(),
                 description = "Up to 5 short questions for the contractor about missing details that would change materials or quantities"
+            ),
+            "add_on_suggestions" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "item_name" to Schema.string(description = "Optional upgrade or commonly-missed add-on"),
+                        "category" to Schema.string(description = "Trade category"),
+                        "qty" to Schema.double(description = "Quantity"),
+                        "unit" to Schema.string(description = "Unit of measure"),
+                        "labor_hours" to Schema.double(description = "Total labor hours to install"),
+                        "estimated_unit_cost" to Schema.double(description = "Typical US retail price per unit in USD"),
+                        "reason" to Schema.string(description = "One short sentence on why the client may want it")
+                    )
+                ),
+                description = "3 to 5 optional upgrades the contractor could offer the client; NOT part of the required scope"
             )
         ),
-        optionalProperties = listOf("clarifying_questions")
+        optionalProperties = listOf("clarifying_questions", "add_on_suggestions")
     )
 
     private val scopeModificationResponseSchema = Schema.obj(
@@ -680,7 +700,8 @@ class GeminiAiService {
         priceBook: List<PriceBookItemEntity> = emptyList(),
         photoCaptions: List<String> = emptyList(),
         onProgress: (String) -> Unit = {},
-        onClarifyingQuestions: (List<String>) -> Unit = {}
+        onClarifyingQuestions: (List<String>) -> Unit = {},
+        onAddOnSuggestions: (List<AddOnSuggestion>) -> Unit = {}
     ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
         val promptText = buildString {
             appendLine("You are a senior residential construction estimator performing a fast field walkthrough takeoff.")
@@ -697,6 +718,8 @@ class GeminiAiService {
             appendLine("- Set needs_verification = true with a brief verification_note whenever hidden framing, footing depth, exact dimensions, permits, or finishes must be confirmed on site.")
             appendLine("- When a size, model, or finish is unknown, still add the line item with a typical standard choice (e.g., 60 in alcove tub), mark needs_verification, and ask about it in clarifying_questions.")
             appendLine("- clarifying_questions: up to 5 short, specific questions whose answers would change materials or quantities (e.g., tub size and drain side, surround type, wall dimensions). Leave empty if nothing important is missing.")
+            appendLine("- estimated_unit_cost: for every material line give a realistic current US big-box retail price per ONE unit (USD). Set is_labor_only = true and estimated_unit_cost = 0 for pure labor lines like demo, removal, haul-away, or install labor.")
+            appendLine("- add_on_suggestions: 3 to 5 optional upgrades or commonly forgotten extras the contractor could offer (e.g., shower niche, grab bar, new exhaust fan, upgraded trim kit). Keep these OUT of line_items.")
             if (priceBook.isNotEmpty()) {
                 appendLine("- Match detected materials against the active Company Price Book below when a listed item truly fits and copy the exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`; otherwise leave it empty. Unmatched items are fine — never skip a needed item because it is not in the Price Book.")
             }
@@ -849,6 +872,7 @@ class GeminiAiService {
             val array = root.optJSONArray("line_items")
                 ?: throw IllegalStateException("Missing line_items array in Gemini JSON response.")
             onClarifyingQuestions(parseClarifyingQuestions(root))
+            onAddOnSuggestions(parseAddOnSuggestions(root))
 
             buildList {
                 for (i in 0 until array.length()) {
@@ -870,6 +894,9 @@ class GeminiAiService {
                     val matchedLowes = PriceBookIdNormalizer.normalize(
                         obj.optString("matched_lowes_item_number", "").trim()
                     ).takeIf { it.isNotBlank() }
+                    val estimatedUnitCost = obj.optDouble("estimated_unit_cost", 0.0)
+                        .let { if (it.isNaN() || it < 0.0) 0.0 else it }
+                    val isLaborOnly = obj.optBoolean("is_labor_only", false)
 
                     add(
                         ExtractedLineItem(
@@ -886,7 +913,9 @@ class GeminiAiService {
                             } else {
                                 note
                             },
-                            matchedLowesItemNumber = matchedLowes
+                            matchedLowesItemNumber = matchedLowes,
+                            estimatedUnitCost = estimatedUnitCost,
+                            isLaborOnly = isLaborOnly
                         )
                     )
                 }
@@ -1196,6 +1225,28 @@ class GeminiAiService {
             queries = queries,
             sources = sources
         )
+    }
+
+    private fun parseAddOnSuggestions(root: JSONObject): List<AddOnSuggestion> {
+        val arr = root.optJSONArray("add_on_suggestions") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("item_name", "").trim()
+                if (name.isBlank()) continue
+                add(
+                    AddOnSuggestion(
+                        itemName = name,
+                        category = obj.optString("category", "General").ifBlank { "General" },
+                        qty = obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it },
+                        unit = obj.optString("unit", "each").ifBlank { "each" },
+                        laborHours = obj.optDouble("labor_hours", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
+                        estimatedUnitCost = obj.optDouble("estimated_unit_cost", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
+                        reason = obj.optString("reason", "").trim()
+                    )
+                )
+            }
+        }.distinctBy { it.itemName.lowercase() }.take(5)
     }
 
     private fun parseClarifyingQuestions(root: JSONObject): List<String> {

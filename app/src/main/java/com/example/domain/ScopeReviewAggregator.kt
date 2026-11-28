@@ -24,8 +24,20 @@ data class StagedScopeReviewItem(
     val needsVerification: Boolean = false,
     val verificationNote: String = "",
     val matchedSkuCode: String? = null,
-    val matchedPriceBookName: String? = null
+    val matchedPriceBookName: String? = null,
+    val priceSource: ScopePriceSource = ScopePriceSource.NONE,
+    /** Labor-only lines (demo, install, haul-away) are expected to have no material cost. */
+    val isLaborOnly: Boolean = false
 )
+
+/** Where a staged item's unit price came from, shown on the review card. */
+enum class ScopePriceSource(val label: String) {
+    PRICE_BOOK("Price Book"),
+    SUPPLIER_LIST("Supplier list"),
+    LOCAL_WEB("Local store price"),
+    AI_ESTIMATE("AI price estimate"),
+    NONE("No price")
+}
 
 data class PendingScopeReviewSession(
     val targetEstimateId: Long,
@@ -38,7 +50,9 @@ data class PendingScopeReviewSession(
     val appendToScopeNotesText: String? = null,
     val openEstimateTabOnCommit: Boolean = true,
     /** Questions the AI asked about missing details; answering them re-runs the takeoff. */
-    val clarifyingQuestions: List<String> = emptyList()
+    val clarifyingQuestions: List<String> = emptyList(),
+    /** Optional upgrades the AI suggests; each can be added to the list with one tap. */
+    val addOnSuggestions: List<com.example.data.AddOnSuggestion> = emptyList()
 )
 
 data class CalculatedStagedScopeItem(

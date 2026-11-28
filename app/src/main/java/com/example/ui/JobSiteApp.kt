@@ -162,7 +162,8 @@ fun JobSiteApp(
             onSelectCommitMode = { mode -> viewModel.setStagedScopeCommitMode(mode) },
             onCompile = { viewModel.commitStagedScopeReview() },
             onDismiss = { viewModel.dismissStagedScopeReview() },
-            onAnswerQuestions = { answers -> viewModel.answerScopeQuestionsAndRerun(answers) }
+            onAnswerQuestions = { answers -> viewModel.answerScopeQuestionsAndRerun(answers) },
+            onAddSuggestion = { index -> viewModel.addSuggestedAddOn(index) }
         )
         return
     }
