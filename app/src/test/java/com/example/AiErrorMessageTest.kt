@@ -22,4 +22,10 @@ class AiErrorMessageTest {
         assertEquals("No scope found", userFacingAiError(IllegalStateException("No scope found"), "fallback"))
         assertEquals("fallback", userFacingAiError(IllegalStateException(), "fallback"))
     }
+
+    @Test
+    fun appCheckFailure_explainsHowToApproveThePhone() {
+        val msg = userFacingAiError(IllegalStateException("Firebase App Check token is invalid."), "fallback")
+        assertTrue(msg.contains("Manage debug tokens"))
+    }
 }
