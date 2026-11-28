@@ -32,8 +32,6 @@ private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
 private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val SCOPE_EXTRACTION_TIMEOUT_MS = 45_000L
-private const val BYOK_HOST = "generativelanguage.googleapis.com"
-private const val BYOK_HOST_CHECK_TTL_MS = 60_000L
 private const val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS = 25_000L
 private const val PRIMARY_STREAM_TIMEOUT_MS = 45_000L
 private const val FALLBACK_STREAM_TIMEOUT_MS = 20_000L
@@ -260,29 +258,13 @@ class GeminiAiService {
 
     fun hasActiveCustomApiKey(): Boolean = getActiveCustomApiKey() != null
 
-    @Volatile private var byokHostCheckedAtMs = 0L
-    @Volatile private var byokHostReachable = true
-
     /**
-     * The custom key to use for a request, or null to use the built-in Firebase AI.
-     * The custom key talks to generativelanguage.googleapis.com directly; if this phone can't
-     * resolve that host (Private DNS/ad blocker/VPN/filtered Wi-Fi), fall back to the built-in AI
-     * instead of failing. The check is cached for a minute.
+     * The saved custom Gemini key, used for every AI request when present (the owner's choice).
+     * Null only when no key is saved, in which case the built-in Firebase AI is used.
+     * No silent fallback: if the key's server can't be reached, the request fails with a clear
+     * network message instead of switching to the built-in AI (which needs App Check approval).
      */
-    private fun requestApiKeyIfReachable(): String? {
-        val key = getActiveCustomApiKey() ?: return null
-        val now = System.currentTimeMillis()
-        if (now - byokHostCheckedAtMs > BYOK_HOST_CHECK_TTL_MS) {
-            byokHostReachable = runCatching {
-                java.net.InetAddress.getAllByName(BYOK_HOST).isNotEmpty()
-            }.getOrDefault(false)
-            byokHostCheckedAtMs = now
-            if (!byokHostReachable) {
-                Log.w(TAG, "Custom Gemini key host $BYOK_HOST not resolvable; using built-in Firebase AI for this request")
-            }
-        }
-        return if (byokHostReachable) key else null
-    }
+    private fun requestApiKeyIfReachable(): String? = getActiveCustomApiKey()
 
     /**
      * Tests either a candidate BYOK key (when supplied), the currently active Admin custom key,
