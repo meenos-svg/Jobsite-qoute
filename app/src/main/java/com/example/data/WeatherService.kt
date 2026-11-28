@@ -164,11 +164,12 @@ class WeatherService(
 
     suspend fun fetchCurrentWeatherForLocationQuery(
         query: String,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        areaHint: String = ""
     ): HubCurrentWeather = withContext(Dispatchers.IO) {
         val clean = query.trim()
         require(clean.isNotEmpty()) { "Enter a city, state, or ZIP code." }
-        val point = geocodeAddress(clean)
+        val point = geocodeAddress(clean, areaHint)
             ?: throw IllegalStateException("Could not locate \"$clean\". Try a city, state, or ZIP.")
         fetchCurrentWeatherByCoordinates(
             latitude = point.latitude,
@@ -314,18 +315,19 @@ class WeatherService(
 
     suspend fun fetch7DayForecastForAddress(
         address: String,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        areaHint: String = ""
     ): ProjectWeatherReport = withContext(Dispatchers.IO) {
         val cleanAddress = address.trim()
         require(cleanAddress.isNotEmpty()) { "Enter a project address to check weather." }
 
-        val cacheKey = cleanAddress.lowercase(Locale.US)
+        val cacheKey = "${cleanAddress.lowercase(Locale.US)}|${areaHint.trim().lowercase(Locale.US)}"
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             cache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let { return@withContext it.report }
         }
 
-        val location = geocodeAddress(cleanAddress)
+        val location = geocodeAddress(cleanAddress, areaHint)
             ?: throw IllegalStateException(
                 "Could not locate \"$cleanAddress\". Include a city, state, or ZIP code."
             )
@@ -361,25 +363,48 @@ class WeatherService(
         report
     }
 
-    private fun geocodeAddress(address: String): GeocodedPoint? {
+    /**
+     * Resolves a job address to coordinates. [areaHint] is the company's city/state/ZIP: when the
+     * address has no town, state or ZIP (e.g. "7 orman"), it's searched within the company's area
+     * first, and searches stay in the company's country, so a bare street name can't land overseas.
+     */
+    private fun geocodeAddress(address: String, areaHint: String = ""): GeocodedPoint? {
+        val hint = areaHint.trim().trim(',').trim()
+        val countryCode = if (Regex("\\b\\d{5}(-\\d{4})?\\b").containsMatchIn(hint)) "us" else ""
+        val complete = looksLikeCompleteAddress(address)
+
+        // 0. Incomplete address: search it within the company's area, else use the company's area itself.
+        //    (A nationwide search for a bare street name could land in the wrong state.)
+        if (hint.isNotBlank() && !complete) {
+            geocodeViaNominatim("$address, $hint", countryCode)?.let { return it }
+            geocodeViaNominatim(hint, countryCode)?.let { return it.copy(displayName = "Near ${it.displayName}") }
+        }
+
         // 1. OpenStreetMap Nominatim handles full street addresses, city/state, and ZIP codes.
-        geocodeViaNominatim(address)?.let { return it }
+        geocodeViaNominatim(address, countryCode)?.let { return it }
 
         // 2. Open-Meteo Geocoding API using extracted ZIP / City+State / City fallback tokens.
         val fallbacks = ExteriorWeatherRiskAnalyzer.extractGeocodeFallbackQueries(address)
         for (query in fallbacks) {
-            geocodeViaOpenMeteo(query)?.let { return it }
+            geocodeViaOpenMeteo(query, countryCode)?.let { return it }
         }
 
-        // 3. Device Android Geocoder fallback if available.
-        geocodeViaAndroidGeocoder(address)?.let { return it }
+        // 3. Device Android Geocoder (worldwide) only when there's no area hint to fall back on.
+        if (hint.isBlank() || complete) {
+            geocodeViaAndroidGeocoder(address)?.let { return it }
+        }
 
+        // 4. Last resort: the company's own area, labeled so it's clear it's approximate.
+        if (hint.isNotBlank()) {
+            geocodeViaNominatim(hint, countryCode)?.let { return it.copy(displayName = "Near ${it.displayName}") }
+        }
         return null
     }
 
-    private fun geocodeViaNominatim(query: String): GeocodedPoint? = runCatching {
+    private fun geocodeViaNominatim(query: String, countryCode: String = ""): GeocodedPoint? = runCatching {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=$encoded"
+        val country = if (countryCode.isNotBlank()) "&countrycodes=$countryCode" else ""
+        val url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1$country&q=$encoded"
         val body = httpGet(url) ?: return@runCatching null
         val arr = JSONArray(body)
         if (arr.length() == 0) return@runCatching null
@@ -397,9 +422,10 @@ class WeatherService(
         GeocodedPoint(lat, lon, shortName.ifBlank { query })
     }.getOrNull()
 
-    private fun geocodeViaOpenMeteo(query: String): GeocodedPoint? = runCatching {
+    private fun geocodeViaOpenMeteo(query: String, countryCode: String = ""): GeocodedPoint? = runCatching {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json"
+        val countryFilter = if (countryCode.isNotBlank()) "&countryCode=${countryCode.uppercase(Locale.US)}" else ""
+        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json$countryFilter"
         val body = httpGet(url) ?: return@runCatching null
         val root = JSONObject(body)
         val results = root.optJSONArray("results") ?: return@runCatching null
@@ -500,6 +526,22 @@ class WeatherService(
     }
 
     companion object {
+        private val US_STATE_CODES = setOf(
+            "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA",
+            "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM",
+            "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA",
+            "WV", "WI", "WY"
+        )
+
+        /** True when the address includes a ZIP, a town (comma-separated part), or ends in a state code. */
+        fun looksLikeCompleteAddress(address: String): Boolean {
+            val a = address.trim()
+            if (Regex("\\b\\d{5}(-\\d{4})?\\b").containsMatchIn(a)) return true
+            if (a.contains(',')) return true
+            val words = a.split(Regex("\\s+"))
+            return words.size >= 3 && words.last().uppercase(Locale.US) in US_STATE_CODES && words.last().length == 2
+        }
+
         private const val CACHE_TTL_MS = 30L * 60L * 1000L
         private const val HUB_CACHE_TTL_MS = 15L * 60L * 1000L
     }
