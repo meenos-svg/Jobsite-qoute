@@ -324,7 +324,7 @@ class GeminiAiService {
     private val scopeItemSchema = Schema.obj(
         properties = mapOf(
             "category" to Schema.string(
-                description = "Trade category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, or General"
+                description = "Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"
             ),
             "item_name" to Schema.string(
                 description = "Specific construction material or scope description including standard dimensions"
@@ -363,8 +363,13 @@ class GeminiAiService {
             "line_items" to Schema.array(
                 items = scopeItemSchema,
                 description = "Proposed construction estimate line items extracted from jobsite photos and notes"
+            ),
+            "clarifying_questions" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 5 short questions for the contractor about missing details that would change materials or quantities"
             )
-        )
+        ),
+        optionalProperties = listOf("clarifying_questions")
     )
 
     private val scopeModificationResponseSchema = Schema.obj(
@@ -428,7 +433,7 @@ class GeminiAiService {
                     properties = mapOf(
                         "lowes_item_number" to Schema.string(description = "Lowe's item number printed on a Lowe's receipt or quote (preserving leading zeros, e.g., 00142891), or empty string if not from Lowe's or absent"),
                         "item_name" to Schema.string(description = "Clean material description from receipt line"),
-                        "category" to Schema.string(description = "Construction category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, or General"),
+                        "category" to Schema.string(description = "Construction category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"),
                         "qty" to Schema.double(description = "Quantity purchased or quoted"),
                         "unit" to Schema.string(description = "Unit of measure (board, sheet, box, bag, bucket, ln ft, sq ft, each)"),
                         "unit_cost" to Schema.double(description = "Exact unit price in USD for one unit")
@@ -505,7 +510,7 @@ class GeminiAiService {
                 description = "Specific building material or hardware product name including dimensions or pack size"
             ),
             "category" to Schema.string(
-                description = "Trade category: Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, or General"
+                description = "Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"
             ),
             "unit" to Schema.string(
                 description = "Pricing unit such as board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each"
@@ -674,19 +679,26 @@ class GeminiAiService {
         scopeNotes: String,
         priceBook: List<PriceBookItemEntity> = emptyList(),
         photoCaptions: List<String> = emptyList(),
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        onClarifyingQuestions: (List<String>) -> Unit = {}
     ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
         val promptText = buildString {
             appendLine("You are a senior residential construction estimator performing a fast field walkthrough takeoff.")
-            appendLine("Analyze the attached jobsite photos and field notes and return a practical, concise JSON scope of 5 to 15 essential line items.")
+            appendLine("Analyze the attached jobsite photos and field notes and return a practical JSON scope of 5 to 25 line items.")
             appendLine("Rules:")
+            appendLine("- The Field Scope Notes are the contractor's explicit scope and take priority over the photos. EVERY fixture, material, and task named in the notes MUST appear as its own line item(s). Never drop something the notes mention, even if it is not visible in a photo or not in the Price Book.")
+            appendLine("- For each thing being replaced, include removal/demo and disposal of the existing item as well as the new item and its installation (e.g., tear out old tub, haul away, install new tub).")
+            appendLine("- Include the supporting materials a pro would need: backer board/substrate, waterproofing, drywall/patch, adhesives, sealant, drain/trap parts, valves and trim kits, as applicable.")
+            appendLine("- Use the trade that fits the job (bathroom, kitchen, flooring, roofing, decking, etc.); do not default to framing items.")
             appendLine("- Break the work into clear material and trade line items with realistic quantities and units (board, sheet, sq ft, ln ft, box, bag, bucket, roll, each).")
             appendLine("- Set waste_pct = 10 for lumber, decking boards, drywall sheets, plywood/OSB, sheathing, and trim; set waste_pct = 0 for fasteners, screws, nails, hangers, brackets, boxes, and hardware.")
             appendLine("- Provide realistic total labor_hours for installing each line item.")
             appendLine("- Set confidence to 'high' when clearly visible or stated, 'medium' when inferred from standard code, and 'low' when uncertain.")
             appendLine("- Set needs_verification = true with a brief verification_note whenever hidden framing, footing depth, exact dimensions, permits, or finishes must be confirmed on site.")
+            appendLine("- When a size, model, or finish is unknown, still add the line item with a typical standard choice (e.g., 60 in alcove tub), mark needs_verification, and ask about it in clarifying_questions.")
+            appendLine("- clarifying_questions: up to 5 short, specific questions whose answers would change materials or quantities (e.g., tub size and drain side, surround type, wall dimensions). Leave empty if nothing important is missing.")
             if (priceBook.isNotEmpty()) {
-                appendLine("- Match detected materials against the active Company Price Book below whenever possible and copy the exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number` (otherwise leave empty string).")
+                appendLine("- Match detected materials against the active Company Price Book below when a listed item truly fits and copy the exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`; otherwise leave it empty. Unmatched items are fine — never skip a needed item because it is not in the Price Book.")
             }
             if (projectTitle.isNotBlank()) {
                 appendLine("Project Title: $projectTitle")
@@ -836,6 +848,7 @@ class GeminiAiService {
             val root = JSONObject(jsonString)
             val array = root.optJSONArray("line_items")
                 ?: throw IllegalStateException("Missing line_items array in Gemini JSON response.")
+            onClarifyingQuestions(parseClarifyingQuestions(root))
 
             buildList {
                 for (i in 0 until array.length()) {
@@ -1185,14 +1198,27 @@ class GeminiAiService {
         )
     }
 
-    suspend fun scanReceiptOrQuote(receiptJpegBytes: ByteArray): ReceiptScanOutcome =
+    private fun parseClarifyingQuestions(root: JSONObject): List<String> {
+        val arr = root.optJSONArray("clarifying_questions") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val q = arr.optString(i, "").trim()
+                if (q.isNotBlank()) add(q)
+            }
+        }.distinct().take(5)
+    }
+
+    suspend fun scanReceiptOrQuote(
+        receiptJpegBytes: ByteArray,
+        mimeType: String = "image/jpeg"
+    ): ReceiptScanOutcome =
         withContext(Dispatchers.IO) {
             val promptText = """
-                Extract all construction material line items from this hardware store receipt or pro desk quote image.
+                Extract all construction material line items from this hardware store receipt, pro desk quote, or material list (photo or PDF, possibly several pages).
                 For each item, extract:
                 - lowes_item_number (if this is a Lowe's receipt or quote, extract the exact printed Lowe's Item # preserving leading zeros; otherwise empty string)
                 - item_name (clean readable material description)
-                - category (Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, or General)
+                - category (Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General)
                 - qty (numeric quantity)
                 - unit (board, sheet, box, bag, bucket, ln ft, sq ft, each)
                 - unit_cost (exact price per SINGLE unit in USD, not the extended line total)
@@ -1206,7 +1232,7 @@ class GeminiAiService {
                         apiKey = customApiKey,
                         modelName = PRIMARY_MODEL_NAME,
                         parts = listOf(
-                            GeminiRestPart(inlineDataBytes = receiptJpegBytes, mimeType = "image/jpeg"),
+                            GeminiRestPart(inlineDataBytes = receiptJpegBytes, mimeType = mimeType),
                             GeminiRestPart(text = promptText)
                         ),
                         responseSchema = GeminiByokRestClient.receiptResponseSchemaJson(),
@@ -1219,7 +1245,7 @@ class GeminiAiService {
                     collectStreamText(
                         model = receiptModel,
                         request = content {
-                            inlineData(receiptJpegBytes, "image/jpeg")
+                            inlineData(receiptJpegBytes, mimeType)
                             text(promptText)
                         },
                         timeoutMs = AI_TIMEOUT_MS
@@ -1274,7 +1300,7 @@ class GeminiAiService {
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Receipt scan timed out", e)
-                throw IllegalStateException("Receipt scan timed out after 60 seconds. Please retry.", e)
+                throw IllegalStateException("Scan timed out. Please retry.", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

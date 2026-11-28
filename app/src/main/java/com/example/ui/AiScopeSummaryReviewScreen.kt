@@ -1,5 +1,9 @@
 package com.example.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.runtime.mutableStateListOf
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -100,7 +104,8 @@ fun AiScopeSummaryReviewScreen(
     onSwapPriceBookMatch: (String, PriceBookItemEntity) -> Unit,
     onSelectCommitMode: (ScopeCommitMode) -> Unit,
     onCompile: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAnswerQuestions: (List<Pair<String, String>>) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -193,6 +198,16 @@ fun AiScopeSummaryReviewScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // 0. Questions from the AI about missing details (answer + re-run)
+                if (session.clarifyingQuestions.isNotEmpty()) {
+                    item(key = "ai_clarifying_questions") {
+                        ClarifyingQuestionsCard(
+                            questions = session.clarifyingQuestions,
+                            onSubmit = onAnswerQuestions
+                        )
+                    }
+                }
+
                 // 1. Hero Aggregated Totals Banner
                 item(key = "hero_totals") {
                     HeroTotalsBanner(
@@ -824,6 +839,66 @@ private fun CompileBottomBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClarifyingQuestionsCard(
+    questions: List<String>,
+    onSubmit: (List<Pair<String, String>>) -> Unit
+) {
+    val answers = remember(questions) { mutableStateListOf(*Array(questions.size) { "" }) }
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_clarifying_questions_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "A few questions to sharpen this list",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                text = "Answer what you know and the AI will redo the takeoff. Your answers are saved to the job's scope notes. Skip any you don't know.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+            questions.forEachIndexed { index, question ->
+                OutlinedTextField(
+                    value = answers[index],
+                    onValueChange = { answers[index] = it },
+                    label = { Text(question) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_question_answer_$index")
+                )
+            }
+            Button(
+                onClick = { onSubmit(questions.zip(answers.toList())) },
+                enabled = answers.any { it.isNotBlank() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("ai_questions_rerun_button")
+            ) {
+                Text("Answer & redo takeoff")
             }
         }
     }

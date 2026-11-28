@@ -162,6 +162,11 @@ object HelpTopics {
         "Once a quote is marked Sent, its line items and rates are locked so they match the client's copy. Start a new estimate for the next job, or tap Unlock to edit if you need to revise this one and re-send it."
     )
 
+    val MaterialListPdf = HelpTopic(
+        "material_list_pdf", "Import a material list",
+        "Pick a Lowe's quote, cart or order PDF (or any supplier's). AI reads each item, its quantity and price, then shows them for review before adding to this estimate. Prices from the PDF are used; labor comes from your Price Book when there's a match."
+    )
+
     // --- Scope / field ---
     val FieldScopeSummary = HelpTopic(
         "field_scope_summary", "Field scope summary",
