@@ -2811,7 +2811,6 @@ class JobSiteViewModel(
             it.matchedSkuCode.isNullOrBlank() && !it.isLaborOnly && it.unitMaterialCost > 0.0 &&
                 it.priceSource in setOf(ScopePriceSource.LOCAL_WEB, ScopePriceSource.AI_ESTIMATE, ScopePriceSource.SUPPLIER_LIST)
         }
-        if (candidates.isEmpty()) return emptyMap()
         val priceBook = repository.getPriceBookSnapshot()
         val byId = priceBook.associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
         val usedIds = byId.keys.toMutableSet()
@@ -2847,11 +2846,18 @@ class JobSiteViewModel(
                 }
             }
         }
+        // Fill in labor on matched Price Book items that don't have any yet (keeps contractor-set labor)
+        items.forEach { item ->
+            val pb = item.matchedSkuCode?.let { byId[PriceBookIdNormalizer.normalize(it)] } ?: return@forEach
+            if (pb.defaultLaborHrs <= 0.0 && item.laborHours > 0.0 && item.qty > 0.0 && toSave.none { it.lowes_item_number == pb.lowes_item_number }) {
+                toSave += pb.copy(defaultLaborHrs = item.laborHours / item.qty)
+            }
+        }
         if (toSave.isNotEmpty()) {
             repository.upsertPriceBookItems(toSave)
             runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(toSave) }
                 .onFailure { Log.w(TAG, "Deferred Price Book push for AI estimate items: ${it.message}") }
-            _snackbarEvents.tryEmit("Added ${toSave.size} new item(s) to your Price Book.")
+            _snackbarEvents.tryEmit("Updated ${toSave.size} Price Book item(s) with prices and labor.")
         }
         return links
     }
@@ -3072,7 +3078,8 @@ class JobSiteViewModel(
                         wastePct = 0.0,
                         // Price from the PDF wins; fall back to the Price Book
                         unitMaterialCost = scanned.unitCost.takeIf { it > 0.0 } ?: (match?.unitCost ?: 0.0),
-                        laborHours = ((match?.defaultLaborHrs ?: 0.0) * scanned.qty).coerceAtLeast(0.0),
+                        laborHours = ((match?.defaultLaborHrs?.takeIf { it > 0.0 } ?: scanned.laborHoursPerUnit) * scanned.qty)
+                            .coerceAtLeast(0.0),
                         confidence = ConfidenceLevel.HIGH,
                         needsVerification = false,
                         verificationNote = "",
@@ -3988,7 +3995,7 @@ class JobSiteViewModel(
                         }
                     }
 
-                // 2. Then add unpriced or stale (>30 days) Price Book items up to 15 total
+                // 2. Then add unpriced or stale (>14 days) Price Book items up to 15 total
                 priceBookSnapshot
                     .filter { it.isStale(now) }
                     .forEach { pb ->
@@ -4004,7 +4011,7 @@ class JobSiteViewModel(
                     }
 
                 if (requests.isEmpty()) {
-                    _snackbarEvents.tryEmit("All Price Book and estimate items have fresh prices (<30 days old).")
+                    _snackbarEvents.tryEmit("All Price Book and estimate items have fresh prices (<14 days old).")
                     return@launch
                 }
 
@@ -4324,7 +4331,8 @@ class JobSiteViewModel(
                     category = existing?.category ?: item.category,
                     unit = existing?.unit ?: item.unit,
                     unitCost = item.unitCost,
-                    defaultLaborHrs = existing?.defaultLaborHrs ?: 0.0,
+                    // Keep the contractor's own labor; otherwise use the AI's per-unit labor estimate
+                    defaultLaborHrs = existing?.defaultLaborHrs?.takeIf { it > 0.0 } ?: item.laborHoursPerUnit,
                     lastUpdated = now,
                     sourceNote = sourceLabel
                 )
@@ -4596,7 +4604,8 @@ class JobSiteViewModel(
                     category = existing?.category ?: item.category,
                     unit = existing?.unit ?: item.unit,
                     unitCost = item.unitCost,
-                    defaultLaborHrs = existing?.defaultLaborHrs ?: 0.0,
+                    // Keep the contractor's own labor; otherwise use the AI's per-unit labor estimate
+                    defaultLaborHrs = existing?.defaultLaborHrs?.takeIf { it > 0.0 } ?: item.laborHoursPerUnit,
                     lastUpdated = now,
                     sourceNote = sourceLabel
                 )
@@ -4707,7 +4716,8 @@ class JobSiteViewModel(
                     category = existing?.category ?: item.category,
                     unit = existing?.unit ?: item.unit,
                     unitCost = item.unitCost,
-                    defaultLaborHrs = existing?.defaultLaborHrs ?: 0.0,
+                    // Keep the contractor's own labor; otherwise use the AI's per-unit labor estimate
+                    defaultLaborHrs = existing?.defaultLaborHrs?.takeIf { it > 0.0 } ?: item.laborHoursPerUnit,
                     lastUpdated = now,
                     sourceNote = sourceLabel
                 )
@@ -4723,7 +4733,7 @@ class JobSiteViewModel(
                 val qty = item.qty.coerceAtLeast(1.0)
                 val unit = (existingPb?.unit ?: item.unit).ifBlank { "each" }
                 val category = (existingPb?.category ?: item.category).ifBlank { "General" }
-                val laborPerUnit = existingPb?.defaultLaborHrs ?: 0.0
+                val laborPerUnit = pbEntity.defaultLaborHrs
                 EstimateLineItemEntity(
                     estimateId = activeEst.id,
                     category = category,
@@ -5524,7 +5534,7 @@ class JobSiteViewModel(
             needsWorkCount > 0 -> {
                 val parts = buildList {
                     if (unpricedEstimateCount > 0) add("$unpricedEstimateCount unpriced in quote")
-                    if (staleCount > 0) add("$staleCount stale (>30d)")
+                    if (staleCount > 0) add("$staleCount stale (>${PriceBookItemEntity.PRICE_FRESH_DAYS}d)")
                 }.joinToString(" • ")
                 PriceBookSyncSummary(
                     state = PriceBookSyncState.NEEDS_REFRESH,

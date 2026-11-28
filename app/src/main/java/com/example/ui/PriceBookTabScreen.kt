@@ -351,7 +351,7 @@ fun PriceBookTabScreen(
                                 }
                             }
                             Text(
-                                text = "${state.priceBook.size} saved items • $unpricedEstimateCount unpriced in quote • $staleBookCount stale (>30d)",
+                                text = "${state.priceBook.size} saved items • $unpricedEstimateCount unpriced in quote • $staleBookCount stale (>${com.example.data.PriceBookItemEntity.PRICE_FRESH_DAYS}d)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

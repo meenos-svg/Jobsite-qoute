@@ -464,9 +464,10 @@ class GeminiAiService {
                         "category" to Schema.string(description = "Construction category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"),
                         "qty" to Schema.double(description = "Quantity purchased or quoted"),
                         "unit" to Schema.string(description = "Unit of measure (board, sheet, box, bag, bucket, ln ft, sq ft, each)"),
-                        "unit_cost" to Schema.double(description = "Exact unit price in USD for one unit")
+                        "unit_cost" to Schema.double(description = "Exact unit price in USD for one unit"),
+                        "labor_hours_per_unit" to Schema.double(description = "Typical professional install labor hours for ONE unit of this item; 0 for consumables or supplies used within another item's install")
                     ),
-                    optionalProperties = listOf("lowes_item_number")
+                    optionalProperties = listOf("lowes_item_number", "labor_hours_per_unit")
                 ),
                 description = "Line items extracted from the store receipt or pro desk quote"
             )
@@ -1282,6 +1283,7 @@ class GeminiAiService {
                 - qty (numeric quantity)
                 - unit (board, sheet, box, bag, bucket, ln ft, sq ft, each)
                 - unit_cost (exact price per SINGLE unit in USD, not the extended line total)
+                - labor_hours_per_unit (typical residential contractor install labor hours for ONE unit, e.g. 0.25 for a sheet of drywall hung, 6 for a bathtub set; use 0 for fasteners, adhesives, caulk and other supplies used within another item's install)
                 Ignore sales tax, subtotals, change due, and payment lines.
             """.trimIndent()
 
@@ -1339,6 +1341,8 @@ class GeminiAiService {
                         usedIds.add(resolvedId)
                         val qty = obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it }
                         val unit = obj.optString("unit", "each").ifBlank { "each" }
+                        val laborPerUnit = obj.optDouble("labor_hours_per_unit", 0.0)
+                            .let { if (it.isNaN() || it < 0.0) 0.0 else it.coerceAtMost(80.0) }
 
                         add(
                             ScannedReceiptItem(
@@ -1347,7 +1351,8 @@ class GeminiAiService {
                                 category = category,
                                 qty = qty,
                                 unit = unit,
-                                unitCost = unitCost
+                                unitCost = unitCost,
+                                laborHoursPerUnit = laborPerUnit
                             )
                         )
                     }

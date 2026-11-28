@@ -470,9 +470,15 @@ data class PriceBookItemEntity(
     val displayBadge: String
         get() = PriceBookIdNormalizer.displayBadge(lowes_item_number)
 
+    /** Prices are trusted for [PRICE_FRESH_DAYS] days, then flagged for a refresh. */
     fun isStale(nowMs: Long = System.currentTimeMillis()): Boolean {
-        val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
-        return unitCost <= 0.0 || (nowMs - lastUpdated) > thirtyDaysMs
+        val freshWindowMs = PRICE_FRESH_DAYS * 24L * 60L * 60L * 1000L
+        return unitCost <= 0.0 || (nowMs - lastUpdated) > freshWindowMs
+    }
+
+    companion object {
+        /** How long a Price Book price is considered current before the app asks for a refresh. */
+        const val PRICE_FRESH_DAYS = 14L
     }
 }
 
@@ -667,7 +673,9 @@ data class ScannedReceiptItem(
     val unit: String,
     val unitCost: Double,
     val matchedExistingItemId: String? = null,
-    val selected: Boolean = true
+    val selected: Boolean = true,
+    /** AI estimate of professional install labor hours for ONE unit (0 for consumables/unknown). */
+    val laborHoursPerUnit: Double = 0.0
 )
 
 data class ReceiptScanOutcome(

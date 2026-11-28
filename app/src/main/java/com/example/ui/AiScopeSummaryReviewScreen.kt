@@ -246,7 +246,7 @@ fun AiScopeSummaryReviewScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Save $newCount new item(s) to my Price Book",
+                                    text = "Save $newCount new item(s) and labor to my Price Book",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
