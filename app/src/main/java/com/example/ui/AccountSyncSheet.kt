@@ -1,5 +1,12 @@
 package com.example.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.foundation.layout.heightIn
@@ -347,6 +354,54 @@ fun AccountSyncSheet(
             }
 
             HorizontalDivider()
+
+            // App Check debug token (debug builds only): lets the owner approve this phone for the built-in AI
+            val ctx = LocalContext.current
+            val appCheckToken = remember { com.example.data.appCheckDebugToken(ctx) }
+            if (appCheckToken != null && syncState.isAdmin) {
+                val clipboard = LocalClipboardManager.current
+                var tokenCopied by remember { mutableStateOf(false) }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("appcheck_debug_token_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "AI access for this phone",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "If AI features say \"App Check token is invalid\", copy this token and add it in " +
+                                "Firebase Console → App Check → Apps → ⋮ → Manage debug tokens. Do it once per phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = appCheckToken,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(appCheckToken))
+                                tokenCopied = true
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("appcheck_copy_token_button")
+                        ) {
+                            Text(if (tokenCopied) "Copied ✓" else "Copy token")
+                        }
+                    }
+                }
+            }
 
             // Device display setting: high-contrast colors for reading in direct sunlight
             val outdoorMode = LocalOutdoorMode.current

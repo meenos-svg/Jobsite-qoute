@@ -38,7 +38,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
+                // No harness-provided token: make sure this phone has a stable debug secret the
+                // user can see (Account sheet) and add to Firebase Console > App Check > debug tokens.
+                ensureDebugSecret(context)
             }
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
@@ -68,4 +70,32 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
+}
+
+private fun debugStorePrefs(context: Context) =
+    context.getSharedPreferences(
+        "$DEBUG_STORE_PREFIX${FirebaseApp.getInstance().persistenceKey}",
+        Context.MODE_PRIVATE
+    )
+
+private fun ensureDebugSecret(context: Context) {
+    val prefs = debugStorePrefs(context)
+    if (prefs.getString(DEBUG_SECRET_KEY, null).isNullOrBlank()) {
+        prefs.edit().putString(DEBUG_SECRET_KEY, java.util.UUID.randomUUID().toString()).commit()
+        Log.i(TAG, "Generated App Check debug secret for this device.")
+    }
+}
+
+/**
+ * This phone's App Check debug token (debug builds only), or null for release builds.
+ * It must be added in Firebase Console > App Check > Apps > Manage debug tokens before
+ * the built-in AI will accept requests from a sideloaded debug APK.
+ */
+fun appCheckDebugToken(context: Context): String? {
+    if (!BuildConfig.DEBUG) return null
+    return runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) return null
+        ensureDebugSecret(context)
+        debugStorePrefs(context).getString(DEBUG_SECRET_KEY, null)
+    }.getOrNull()
 }

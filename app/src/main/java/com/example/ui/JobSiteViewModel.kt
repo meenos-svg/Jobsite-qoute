@@ -332,6 +332,11 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
             return "Can't reach the AI servers. Check your signal or Wi-Fi, turn off any VPN or ad-blocking " +
                 "Private DNS, then try again."
         }
+        if (cause.message?.contains("App Check", ignoreCase = true) == true) {
+            return "This phone isn't approved for the built-in AI yet. Open your profile (top right) → " +
+                "AI access, copy the token and add it in Firebase Console → App Check → Manage debug tokens. " +
+                "Or use your own Gemini key."
+        }
         if (cause is java.net.SocketTimeoutException || cause is java.net.ConnectException) {
             return "The connection to the AI servers dropped. Move to better signal and try again."
         }
