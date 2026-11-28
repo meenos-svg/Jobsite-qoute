@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -109,7 +112,8 @@ fun AiScopeSummaryReviewScreen(
     onCompile: () -> Unit,
     onDismiss: () -> Unit,
     onAnswerQuestions: (List<Pair<String, String>>) -> Unit = {},
-    onAddSuggestion: (Int) -> Unit = {}
+    onAddSuggestion: (Int) -> Unit = {},
+    onToggleSaveToPriceBook: (Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -219,6 +223,40 @@ fun AiScopeSummaryReviewScreen(
                             suggestions = session.addOnSuggestions,
                             onAdd = onAddSuggestion
                         )
+                    }
+                }
+
+                // 0c. Save new priced items to the Price Book (keeps Lowe's #s for next time)
+                item(key = "save_to_price_book_toggle") {
+                    val newCount = session.items.count {
+                        it.isIncluded && it.matchedSkuCode.isNullOrBlank() && !it.isLaborOnly && it.unitMaterialCost > 0.0
+                    }
+                    if (newCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .toggleable(
+                                    value = session.saveNewItemsToPriceBook,
+                                    role = Role.Switch,
+                                    onValueChange = onToggleSaveToPriceBook
+                                )
+                                .heightIn(min = 56.dp)
+                                .testTag("scope_review_save_to_price_book"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Save $newCount new item(s) to my Price Book",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "Keeps their Lowe's # and price so next estimate matches them automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = session.saveNewItemsToPriceBook, onCheckedChange = null)
+                        }
                     }
                 }
 

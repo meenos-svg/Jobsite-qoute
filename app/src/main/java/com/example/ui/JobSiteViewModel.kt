@@ -2746,6 +2746,7 @@ class JobSiteViewModel(
             )
         }
         val livePrices = java.util.concurrent.ConcurrentHashMap<String, Double>()
+        val liveLowesNumbers = java.util.concurrent.ConcurrentHashMap<String, String>()
         _scopeAiState.value = AiTaskState.Loading(
             if (zip.isNotBlank()) "Checking local prices near $zip (0/${requests.size})…" else "Checking store prices (0/${requests.size})…"
         )
@@ -2765,6 +2766,11 @@ class JobSiteViewModel(
                         results.forEach { r ->
                             val draftId = idToDraft[PriceBookIdNormalizer.normalize(r.lowesItemNumber)]
                             if (draftId != null && r.unitCost > 0.0) livePrices[draftId] = r.unitCost
+                            val lowes = r.discoveredLowesItemNumber.trim()
+                                .ifBlank { r.lowesItemNumber.trim().takeIf { id -> id.all { it.isDigit() } }.orEmpty() }
+                            if (draftId != null && lowes.isNotBlank() && lowes.all { it.isDigit() }) {
+                                liveLowesNumbers[draftId] = lowes
+                            }
                         }
                     }
                 )
@@ -2777,8 +2783,72 @@ class JobSiteViewModel(
         if (livePrices.isEmpty()) return items
         return items.map { item ->
             val live = livePrices[item.draftId]
-            if (live != null) item.copy(unitMaterialCost = live, priceSource = ScopePriceSource.LOCAL_WEB) else item
+            if (live != null) {
+                item.copy(
+                    unitMaterialCost = live,
+                    priceSource = ScopePriceSource.LOCAL_WEB,
+                    lowesItemNumber = liveLowesNumbers[item.draftId]
+                )
+            } else item
         }
+    }
+
+    fun setSaveNewItemsToPriceBook(enabled: Boolean) {
+        _pendingScopeReview.update { it?.copy(saveNewItemsToPriceBook = enabled) }
+    }
+
+    /**
+     * Adds staged items that have a real price but no Price Book entry to the company Price Book,
+     * using the Lowe's Item # when one was found. Returns draftId -> Price Book id to link line items.
+     */
+    private suspend fun savePricedItemsToPriceBook(items: List<StagedScopeReviewItem>): Map<String, String> {
+        val candidates = items.filter {
+            it.matchedSkuCode.isNullOrBlank() && !it.isLaborOnly && it.unitMaterialCost > 0.0 &&
+                it.priceSource in setOf(ScopePriceSource.LOCAL_WEB, ScopePriceSource.AI_ESTIMATE, ScopePriceSource.SUPPLIER_LIST)
+        }
+        if (candidates.isEmpty()) return emptyMap()
+        val priceBook = repository.getPriceBookSnapshot()
+        val byId = priceBook.associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
+        val usedIds = byId.keys.toMutableSet()
+        val links = mutableMapOf<String, String>()
+        val toSave = mutableListOf<PriceBookItemEntity>()
+        candidates.forEach { item ->
+            val lowes = item.lowesItemNumber?.let { PriceBookIdNormalizer.normalize(it) }.orEmpty()
+            val sameName = priceBook.firstOrNull {
+                it.itemName.equals(item.itemName.trim(), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true)
+            }
+            when {
+                lowes.isNotBlank() && byId.containsKey(lowes) -> links[item.draftId] = byId.getValue(lowes).lowes_item_number
+                sameName != null -> links[item.draftId] = sameName.lowes_item_number
+                else -> {
+                    val id = lowes.takeIf { it.isNotBlank() && it !in usedIds }
+                        ?: PriceBookIdNormalizer.generateCustomId(seed = "${item.category}|${item.itemName}", existingIds = usedIds)
+                    usedIds += id
+                    toSave += PriceBookItemEntity(
+                        lowes_item_number = id,
+                        itemName = item.itemName.trim(),
+                        category = item.category.ifBlank { "General" },
+                        unit = item.unit.ifBlank { "each" },
+                        unitCost = item.unitMaterialCost,
+                        defaultLaborHrs = if (item.qty > 0.0) item.laborHours / item.qty else 0.0,
+                        lastUpdated = System.currentTimeMillis(),
+                        sourceNote = when (item.priceSource) {
+                            ScopePriceSource.LOCAL_WEB -> "AI Estimate • local store price"
+                            ScopePriceSource.SUPPLIER_LIST -> "Supplier list PDF"
+                            else -> "AI Estimate • AI price estimate"
+                        }
+                    )
+                    links[item.draftId] = id
+                }
+            }
+        }
+        if (toSave.isNotEmpty()) {
+            repository.upsertPriceBookItems(toSave)
+            runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(toSave) }
+                .onFailure { Log.w(TAG, "Deferred Price Book push for AI estimate items: ${it.message}") }
+            _snackbarEvents.tryEmit("Added ${toSave.size} new item(s) to your Price Book.")
+        }
+        return links
     }
 
     /** Moves one AI add-on suggestion into the staged review list (included). */
@@ -3001,8 +3071,9 @@ class JobSiteViewModel(
                         confidence = ConfidenceLevel.HIGH,
                         needsVerification = false,
                         verificationNote = "",
-                        matchedSkuCode = match?.lowes_item_number ?: scanned.lowesItemNumber.takeIf { it.isNotBlank() },
+                        matchedSkuCode = match?.lowes_item_number,
                         matchedPriceBookName = match?.itemName,
+                        lowesItemNumber = scanned.lowesItemNumber.takeIf { id -> id.isNotBlank() && id.all { it.isDigit() } },
                         priceSource = if (scanned.unitCost > 0.0) ScopePriceSource.SUPPLIER_LIST else ScopePriceSource.PRICE_BOOK
                     )
                 }
@@ -3043,6 +3114,11 @@ class JobSiteViewModel(
             val useReplace = session.commitMode == ScopeCommitMode.REPLACE && existingLines.isNotEmpty()
             var nextOrder = if (useReplace) 0 else (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
 
+            // Add priced items that aren't in the Price Book yet (with their Lowe's #) so future estimates match them
+            val newPriceBookLinks = if (session.saveNewItemsToPriceBook) {
+                savePricedItemsToPriceBook(includedItems)
+            } else emptyMap()
+
             val entities = includedItems.map { staged ->
                 EstimateLineItemEntity(
                     estimateId = targetId,
@@ -3056,7 +3132,9 @@ class JobSiteViewModel(
                     confidence = staged.confidence.wireValue,
                     needsVerification = staged.needsVerification,
                     verificationNote = staged.verificationNote,
-                    matchedSkuCode = staged.matchedSkuCode,
+                    matchedSkuCode = staged.matchedSkuCode
+                        ?: newPriceBookLinks[staged.draftId]
+                        ?: staged.lowesItemNumber,
                     sortOrder = nextOrder++
                 )
             }
