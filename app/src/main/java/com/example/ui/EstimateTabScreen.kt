@@ -221,7 +221,7 @@ fun EstimateTabScreen(
     // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
     var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
     val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
-    val isSentLocked = isSentStatus && unlockedSentEstimateId != activeEstimate?.id
+    val isSentLocked = isSentStatus && unlockedSentEstimateId != activeEstimate.id
     val isEditingSentEstimate = isSentStatus && !isSentLocked
     // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
     val jobExtrasExpanded = showJobExtras ||
@@ -417,7 +417,7 @@ fun EstimateTabScreen(
                             }
                         }
 
-                        if (isSentLocked && activeEstimate != null) {
+                        if (isSentLocked) {
                             item(key = "sent_estimate_locked_banner") {
                                 SentEstimateLockedBanner(
                                     onStartNewEstimate = { viewModel.createNewEstimate() },
