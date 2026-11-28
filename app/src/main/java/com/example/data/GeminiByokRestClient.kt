@@ -478,7 +478,8 @@ internal object GeminiByokRestClient {
                         "category" to stringSchema("Construction category"),
                         "qty" to numberSchema("Quantity purchased or quoted"),
                         "unit" to stringSchema("Unit of measure"),
-                        "unit_cost" to numberSchema("Exact unit price in USD for one unit")
+                        "unit_cost" to numberSchema("Exact unit price in USD for one unit"),
+                        "labor_hours_per_unit" to numberSchema("Typical professional install labor hours for ONE unit; 0 for consumables")
                     ),
                     required = listOf("item_name", "category", "qty", "unit", "unit_cost")
                 ),
