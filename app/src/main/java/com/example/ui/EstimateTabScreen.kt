@@ -90,6 +90,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureAsPdf
+import com.example.data.ProjectPhotoCategory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -219,6 +220,7 @@ fun EstimateTabScreen(
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
     var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
+    var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
     // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
     var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
     val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
@@ -566,6 +568,23 @@ fun EstimateTabScreen(
                                 }
 
                                 if (isAdmin && !isSentLocked) {
+                                    Button(
+                                        onClick = { showAiEstimateSheet = true },
+                                        enabled = state.scopeAiState !is AiTaskState.Loading,
+                                        shape = MaterialTheme.shapes.medium,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondary,
+                                            contentColor = MaterialTheme.colorScheme.onSecondary
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("quote_ai_estimate_button")
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("AI Estimate • describe or photograph the job", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                     val isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -690,10 +709,7 @@ fun EstimateTabScreen(
                                 EstimateQuickStartGrid(
                                     templateCount = state.estimateTemplates.size,
                                     onOpenTemplates = { showTemplatesLibrary = true },
-                                    onOpenAiTakeoff = {
-                                        showJobExtras = true
-                                        coroutineScope.launch { listState.animateScrollToItem(quoteExtrasHeaderIndex() + 1) }
-                                    },
+                                    onOpenAiTakeoff = { showAiEstimateSheet = true },
                                     onOpenBarcodeScanner = {
                                         viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
                                     },
@@ -1403,6 +1419,26 @@ fun EstimateTabScreen(
                 }
             }
         }
+    }
+
+    if (showAiEstimateSheet && activeEstimate != null) {
+        AiEstimateSheet(
+            initialDescription = activeEstimate.scopeNotes,
+            photoCount = state.projectPhotos.size,
+            onAddPhotos = { uris ->
+                viewModel.addProjectGalleryPhotos(uris = uris, category = ProjectPhotoCategory.BEFORE)
+            },
+            onImportPdf = {
+                showAiEstimateSheet = false
+                materialListPdfLauncher.launch(arrayOf("application/pdf"))
+            },
+            onGenerate = { description ->
+                showAiEstimateSheet = false
+                viewModel.generateAiEstimate(description)
+            },
+            onNotify = { viewModel.notifyMessage(it) },
+            onDismiss = { showAiEstimateSheet = false }
+        )
     }
 
     if (showAddLineDialog) {

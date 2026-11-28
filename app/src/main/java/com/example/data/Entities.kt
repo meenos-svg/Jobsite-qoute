@@ -600,7 +600,22 @@ data class ExtractedLineItem(
     val confidence: ConfidenceLevel,
     val needsVerification: Boolean,
     val verificationNote: String,
-    val matchedLowesItemNumber: String? = null
+    val matchedLowesItemNumber: String? = null,
+    /** AI's typical US retail price per unit (fallback when not in the Price Book). */
+    val estimatedUnitCost: Double = 0.0,
+    /** True for pure labor lines (demo, install, haul-away) with no material to buy. */
+    val isLaborOnly: Boolean = false
+)
+
+/** Optional upgrade the AI suggests after a takeoff (e.g. shower niche, grab bar). */
+data class AddOnSuggestion(
+    val itemName: String,
+    val category: String,
+    val qty: Double,
+    val unit: String,
+    val laborHours: Double,
+    val estimatedUnitCost: Double,
+    val reason: String
 )
 
 data class PriceLookupRequest(

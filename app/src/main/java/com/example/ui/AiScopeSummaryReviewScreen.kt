@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
@@ -105,7 +108,8 @@ fun AiScopeSummaryReviewScreen(
     onSelectCommitMode: (ScopeCommitMode) -> Unit,
     onCompile: () -> Unit,
     onDismiss: () -> Unit,
-    onAnswerQuestions: (List<Pair<String, String>>) -> Unit = {}
+    onAnswerQuestions: (List<Pair<String, String>>) -> Unit = {},
+    onAddSuggestion: (Int) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -204,6 +208,16 @@ fun AiScopeSummaryReviewScreen(
                         ClarifyingQuestionsCard(
                             questions = session.clarifyingQuestions,
                             onSubmit = onAnswerQuestions
+                        )
+                    }
+                }
+
+                // 0b. Optional upgrades the AI suggests
+                if (session.addOnSuggestions.isNotEmpty()) {
+                    item(key = "ai_add_on_suggestions") {
+                        AddOnSuggestionsCard(
+                            suggestions = session.addOnSuggestions,
+                            onAdd = onAddSuggestion
                         )
                     }
                 }
@@ -899,6 +913,71 @@ private fun ClarifyingQuestionsCard(
                     .testTag("ai_questions_rerun_button")
             ) {
                 Text("Answer & redo takeoff")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddOnSuggestionsCard(
+    suggestions: List<com.example.data.AddOnSuggestion>,
+    onAdd: (Int) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_add_on_suggestions_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Suggested add-ons",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                InfoTip(HelpTopics.AddOns)
+            }
+            suggestions.forEachIndexed { index, s ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = s.itemName,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        val priceText = if (s.estimatedUnitCost > 0.0) {
+                            " • about " + EstimateCalculator.formatCurrency(s.estimatedUnitCost * s.qty)
+                        } else ""
+                        Text(
+                            text = s.reason.ifBlank { "Optional upgrade" } + priceText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = { onAdd(index) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("ai_add_on_add_$index")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
+                }
             }
         }
     }

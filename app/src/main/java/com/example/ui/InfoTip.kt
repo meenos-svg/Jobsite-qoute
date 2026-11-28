@@ -167,6 +167,15 @@ object HelpTopics {
         "Pick a Lowe's quote, cart or order PDF (or any supplier's). AI reads each item, its quantity and price, then shows them for review before adding to this estimate. Prices from the PDF are used; labor comes from your Price Book when there's a match."
     )
 
+    val AddOns = HelpTopic(
+        "add_ons", "Suggested add-ons",
+        "Optional upgrades the AI thinks the client might want. They're not added unless you tap Add. Prices are AI estimates unless the item is in your Price Book."
+    )
+    val AiEstimate = HelpTopic(
+        "ai_estimate", "AI Estimate",
+        "Describe the job in your own words (or tap the mic), add photos, and tap Generate. The AI builds the line items, prices them from your Price Book or local store prices, asks about anything unclear, and suggests add-ons. You review everything before it's added."
+    )
+
     // --- Scope / field ---
     val FieldScopeSummary = HelpTopic(
         "field_scope_summary", "Field scope summary",
