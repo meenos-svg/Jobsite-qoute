@@ -1181,7 +1181,8 @@ class JobSiteViewModel(
             try {
                 val report = service.fetch7DayForecastForAddress(
                     address = address,
-                    forceRefresh = forceRefresh
+                    forceRefresh = forceRefresh,
+                    areaHint = uiState.value.settings.formattedCityStateZip
                 )
                 _rawWeatherState.value = RawWeatherState.Loaded(
                     report = report,
@@ -1266,7 +1267,8 @@ class JobSiteViewModel(
                     try {
                         val fallbackWeather = service.fetchCurrentWeatherForLocationQuery(
                             query = fallbackAddr,
-                            forceRefresh = forceRefresh
+                            forceRefresh = forceRefresh,
+                            areaHint = uiState.value.settings.formattedCityStateZip
                         )
                         _hubWeatherState.value = HubWeatherUiState.Loaded(fallbackWeather)
                         return@launch
@@ -1308,7 +1310,8 @@ class JobSiteViewModel(
             try {
                 val weather = service.fetchCurrentWeatherForLocationQuery(
                     query = clean,
-                    forceRefresh = forceRefresh
+                    forceRefresh = forceRefresh,
+                    areaHint = uiState.value.settings.formattedCityStateZip
                 )
                 _hubWeatherState.value = HubWeatherUiState.Loaded(weather)
             } catch (e: CancellationException) {
