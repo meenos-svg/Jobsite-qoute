@@ -424,8 +424,8 @@ class WeatherService(
 
     private fun geocodeViaOpenMeteo(query: String, countryCode: String = ""): GeocodedPoint? = runCatching {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val country = if (countryCode.isNotBlank()) "&countryCode=${countryCode.uppercase(Locale.US)}" else ""
-        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json$country"
+        val countryFilter = if (countryCode.isNotBlank()) "&countryCode=${countryCode.uppercase(Locale.US)}" else ""
+        val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json$countryFilter"
         val body = httpGet(url) ?: return@runCatching null
         val root = JSONObject(body)
         val results = root.optJSONArray("results") ?: return@runCatching null
