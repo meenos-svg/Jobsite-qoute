@@ -32,6 +32,8 @@ private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
 private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val SCOPE_EXTRACTION_TIMEOUT_MS = 45_000L
+private const val BYOK_HOST = "generativelanguage.googleapis.com"
+private const val BYOK_HOST_CHECK_TTL_MS = 60_000L
 private const val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS = 25_000L
 private const val PRIMARY_STREAM_TIMEOUT_MS = 45_000L
 private const val FALLBACK_STREAM_TIMEOUT_MS = 20_000L
@@ -257,6 +259,30 @@ class GeminiAiService {
         activeCustomApiKeyRef.get()?.takeIf { it.isNotBlank() }
 
     fun hasActiveCustomApiKey(): Boolean = getActiveCustomApiKey() != null
+
+    @Volatile private var byokHostCheckedAtMs = 0L
+    @Volatile private var byokHostReachable = true
+
+    /**
+     * The custom key to use for a request, or null to use the built-in Firebase AI.
+     * The custom key talks to generativelanguage.googleapis.com directly; if this phone can't
+     * resolve that host (Private DNS/ad blocker/VPN/filtered Wi-Fi), fall back to the built-in AI
+     * instead of failing. The check is cached for a minute.
+     */
+    private fun requestApiKeyIfReachable(): String? {
+        val key = getActiveCustomApiKey() ?: return null
+        val now = System.currentTimeMillis()
+        if (now - byokHostCheckedAtMs > BYOK_HOST_CHECK_TTL_MS) {
+            byokHostReachable = runCatching {
+                java.net.InetAddress.getAllByName(BYOK_HOST).isNotEmpty()
+            }.getOrDefault(false)
+            byokHostCheckedAtMs = now
+            if (!byokHostReachable) {
+                Log.w(TAG, "Custom Gemini key host $BYOK_HOST not resolvable; using built-in Firebase AI for this request")
+            }
+        }
+        return if (byokHostReachable) key else null
+    }
 
     /**
      * Tests either a candidate BYOK key (when supplied), the currently active Admin custom key,
@@ -750,7 +776,7 @@ class GeminiAiService {
             text(promptText)
         }
 
-        val customApiKey = getActiveCustomApiKey()
+        val customApiKey = requestApiKeyIfReachable()
         val totalKb = (photoJpegBytes.sumOf { it.size } / 1024).coerceAtLeast(if (photoJpegBytes.isEmpty()) 0 else 1)
         val startMs = System.currentTimeMillis()
         var chunksReceived = 0
@@ -1139,7 +1165,7 @@ class GeminiAiService {
             lowes_item_number="${req.lowesItemNumber}", item_name="${req.itemName}", category="${req.category}", unit="${req.unit}"
         """.trimIndent()
 
-        val customApiKey = getActiveCustomApiKey()
+        val customApiKey = requestApiKeyIfReachable()
         val jsonString: String
         val queries: List<String>
         val sources: List<GroundingSource>
@@ -1276,7 +1302,7 @@ class GeminiAiService {
                 Ignore sales tax, subtotals, change due, and payment lines.
             """.trimIndent()
 
-            val customApiKey = getActiveCustomApiKey()
+            val customApiKey = requestApiKeyIfReachable()
             try {
                 val jsonString = if (customApiKey != null) {
                     GeminiByokRestClient.generateContent(
@@ -1403,7 +1429,7 @@ class GeminiAiService {
             }
         }
 
-        val customApiKey = getActiveCustomApiKey()
+        val customApiKey = requestApiKeyIfReachable()
         val requestContent = content { text(promptText) }
         val startMs = System.currentTimeMillis()
         try {
@@ -1536,7 +1562,7 @@ class GeminiAiService {
             appendLine("- Also generate a concise 3–6 word suggested_title summarizing the verbal note.")
         }.trimIndent()
 
-        val customApiKey = getActiveCustomApiKey()
+        val customApiKey = requestApiKeyIfReachable()
         val requestContent = content {
             inlineData(audioBytes, "audio/mp4")
             text(promptText)
@@ -1646,7 +1672,7 @@ class GeminiAiService {
             appendLine("- standard_spec: brand/model/pack summary")
         }.trimIndent()
 
-        val customApiKey = getActiveCustomApiKey()
+        val customApiKey = requestApiKeyIfReachable()
         try {
             val jsonString: String
             val sources: List<GroundingSource>
@@ -1773,7 +1799,7 @@ class GeminiAiService {
             "$cleanInstruction"
         """.trimIndent()
 
-        val customApiKey = getActiveCustomApiKey()
+        val customApiKey = requestApiKeyIfReachable()
         val jsonString: String = try {
             if (customApiKey != null) {
                 try {
