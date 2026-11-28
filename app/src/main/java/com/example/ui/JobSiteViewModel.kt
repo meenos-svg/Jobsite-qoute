@@ -322,6 +322,24 @@ data class JobSiteUiState(
             .sortedByDescending { it.estimate.archivedAt ?: it.estimate.updatedAt }
 }
 
+/** Turns low-level network errors into a plain-English message for the field. */
+internal fun userFacingAiError(e: Throwable, fallback: String): String {
+    var cause: Throwable? = e
+    while (cause != null) {
+        if (cause is java.net.UnknownHostException ||
+            cause.message?.contains("Unable to resolve host", ignoreCase = true) == true
+        ) {
+            return "Can't reach the AI servers. Check your signal or Wi-Fi, turn off any VPN or ad-blocking " +
+                "Private DNS, then try again."
+        }
+        if (cause is java.net.SocketTimeoutException || cause is java.net.ConnectException) {
+            return "The connection to the AI servers dropped. Move to better signal and try again."
+        }
+        cause = cause.cause
+    }
+    return e.message?.takeIf { it.isNotBlank() } ?: fallback
+}
+
 private const val MAX_TAKEOFF_LIVE_PRICE_ITEMS = 12
 private const val TAKEOFF_LIVE_PRICE_BUDGET_MS = 75_000L
 
@@ -2621,7 +2639,7 @@ class JobSiteViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Scope generation error", e)
-                _scopeAiState.value = AiTaskState.Error(e.message ?: "Failed to generate scope.")
+                _scopeAiState.value = AiTaskState.Error(userFacingAiError(e, "Failed to generate scope."))
             }
         }
     }
@@ -2971,7 +2989,7 @@ class JobSiteViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Material list PDF import error", e)
-                _scopeAiState.value = AiTaskState.Error(e.message ?: "Couldn't read that PDF.")
+                _scopeAiState.value = AiTaskState.Error(userFacingAiError(e, "Couldn't read that PDF."))
             }
         }
     }
@@ -4074,7 +4092,7 @@ class JobSiteViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Receipt scan error", e)
-                _receiptScanAiState.value = AiTaskState.Error(e.message ?: "Receipt scan failed.")
+                _receiptScanAiState.value = AiTaskState.Error(userFacingAiError(e, "Receipt scan failed."))
             }
         }
     }
