@@ -2120,6 +2120,38 @@ class JobSiteViewModel(
         }
     }
 
+    /** Moves a photo from its estimate to another one (locally and in the shared cloud gallery). */
+    fun moveProjectPhotoToEstimate(photo: ProjectPhotoEntity, targetEstimateId: Long) {
+        if (photo.estimateId == targetEstimateId) return
+        val targetTitle = uiState.value.allEstimateSummaries.map { it.estimate }.firstOrNull { it.id == targetEstimateId }
+            ?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "the selected estimate" } } }
+            ?: "the selected estimate"
+        viewModelScope.launch {
+            val coordinator = cloudSyncCoordinator
+            if (coordinator == null) {
+                if (photo.remotePhotoId.isNotBlank()) {
+                    _snackbarEvents.tryEmit("Connect to sync before moving a photo that's already shared with your team.")
+                    return@launch
+                }
+                repository.updateProjectPhoto(
+                    photo.copy(estimateId = targetEstimateId, lineItemId = null, lineItemName = "")
+                )
+                _snackbarEvents.tryEmit("Moved photo to $targetTitle.")
+                return@launch
+            }
+            coordinator.moveJobPhotoNow(photo, targetEstimateId)
+                .onSuccess { moved ->
+                    if (moved.remotePhotoId.isBlank() && moved.filePath.isNotBlank()) {
+                        coordinator.uploadAndSyncJobPhotoNow(moved)
+                    }
+                    _snackbarEvents.tryEmit("Moved photo to $targetTitle.")
+                }
+                .onFailure { e ->
+                    _snackbarEvents.tryEmit(userFacingAiError(e, "Couldn't move that photo. Try again."))
+                }
+        }
+    }
+
     fun deleteProjectPhoto(photo: ProjectPhotoEntity) {
         if (!requireAdminPermission("delete job photos")) return
         viewModelScope.launch {

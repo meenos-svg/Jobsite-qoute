@@ -55,6 +55,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiEstimateSheet(
+    estimateTitle: String,
     initialDescription: String,
     photoCount: Int,
     onAddPhotos: (List<Uri>) -> Unit,
@@ -106,6 +107,11 @@ fun AiEstimateSheet(
                 )
                 InfoTip(HelpTopics.AiEstimate)
             }
+            Text(
+                text = "For: $estimateTitle",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
             Text(
                 text = "Describe the job like you'd tell a helper. Name every fixture and task. The more you say, the better the list.",
                 style = MaterialTheme.typography.bodyMedium,

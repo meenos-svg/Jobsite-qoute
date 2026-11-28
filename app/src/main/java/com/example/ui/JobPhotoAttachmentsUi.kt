@@ -142,7 +142,8 @@ fun AddJobPhotoDialog(
         tempCameraFile: File?
     ) -> Unit,
     onNotify: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    estimateTitle: String = ""
 ) {
     val context = LocalContext.current
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
@@ -231,6 +232,16 @@ fun AddJobPhotoDialog(
                     text = stringResource(R.string.job_photos_dialog_title),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
+                if (estimateTitle.isNotBlank()) {
+                    Text(
+                        text = "Saving to: $estimateTitle",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("add_photo_saving_to_label")
+                    )
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(6.dp)
