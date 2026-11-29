@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -711,62 +714,84 @@ private fun EstimateSwitcherCard(
                 }
 
                 if (isAdmin) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.Top) {
                         if (est.isArchived) {
-                            IconButton(
-                                onClick = { onUnarchive(est.id) },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("unarchive_estimate_${est.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Unarchive,
-                                    contentDescription = "Restore to active jobs",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            LabeledCardAction(
+                                icon = Icons.Default.Unarchive,
+                                label = "Restore",
+                                contentDescription = "Restore to active jobs",
+                                tint = MaterialTheme.colorScheme.primary,
+                                testTag = "unarchive_estimate_${est.id}",
+                                onClick = { onUnarchive(est.id) }
+                            )
                         } else {
-                            IconButton(
-                                onClick = { onArchive(est.id) },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("archive_estimate_${est.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Archive,
-                                    contentDescription = "Archive project",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            LabeledCardAction(
+                                icon = Icons.Default.Archive,
+                                label = "Archive",
+                                contentDescription = "Archive project",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                testTag = "archive_estimate_${est.id}",
+                                onClick = { onArchive(est.id) }
+                            )
                         }
-                        IconButton(
+                        LabeledCardAction(
+                            icon = Icons.Default.ContentCopy,
+                            label = "Copy",
+                            contentDescription = if (est.isArchived) "Duplicate as new active job" else "Duplicate estimate",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            testTag = "duplicate_estimate_${est.id}",
                             onClick = {
                                 onDuplicate(est.id)
                                 onDismiss()
-                            },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = if (est.isArchived) "Duplicate as new active job" else "Duplicate estimate",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onRequestDelete,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("delete_estimate_button_${est.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = "Delete job",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
+                            }
+                        )
+                        LabeledCardAction(
+                            icon = Icons.Default.DeleteOutline,
+                            label = "Delete",
+                            contentDescription = "Delete job",
+                            tint = MaterialTheme.colorScheme.error,
+                            testTag = "delete_estimate_button_${est.id}",
+                            onClick = onRequestDelete
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+/** Icon button with a short text label underneath, so card actions explain themselves. */
+@Composable
+private fun LabeledCardAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentDescription: String,
+    tint: androidx.compose.ui.graphics.Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+            .widthIn(min = 56.dp)
+            .heightIn(min = 52.dp)
+            .semantics(mergeDescendants = true) { this.contentDescription = contentDescription }
+            .testTag(testTag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                maxLines = 1
+            )
         }
     }
 }
