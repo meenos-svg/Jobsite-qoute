@@ -217,7 +217,12 @@ fun ScopeStatusDropdownChip(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = scopeStatus.label,
+                    // "Scope:" prefix tells it apart from the quote-status chip shown beside it
+                    text = "Scope: " + when (scopeStatus) {
+                        ScopeStatus.DRAFT -> "Draft"
+                        ScopeStatus.IN_PROGRESS -> "In Progress"
+                        ScopeStatus.FINALIZED -> "Finalized"
+                    },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = contentColor,
                     maxLines = 1,
