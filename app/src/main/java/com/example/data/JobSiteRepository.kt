@@ -1085,6 +1085,11 @@ class JobSiteRepository(
     }
 
     /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
+    // --- Once-a-day background price refresh marker (per device) ---
+    private val autoRefreshPrefs by lazy { context.getSharedPreferences("jobsite_auto_refresh", Context.MODE_PRIVATE) }
+    fun lastAutoPriceRefreshDay(): String = autoRefreshPrefs.getString("last_day", "").orEmpty()
+    fun markAutoPriceRefreshDay(day: String) { autoRefreshPrefs.edit().putString("last_day", day).apply() }
+
     // --- Labor time entries (actual hours on the job) ---
     fun observeLaborEntries(): Flow<List<LaborEntryEntity>> = laborEntryDao.observeAll()
     suspend fun getAllLaborEntriesSnapshot(): List<LaborEntryEntity> = laborEntryDao.getAllSnapshot()

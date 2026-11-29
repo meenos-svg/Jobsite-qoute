@@ -1,5 +1,8 @@
 package com.example.ui
 
+import kotlinx.coroutines.delay
+import com.example.domain.LaborInsightsSummary
+import com.example.domain.LaborInsightsCalculator
 import kotlinx.coroutines.flow.map
 import com.example.data.LaborEntryEntity
 import kotlinx.coroutines.withTimeoutOrNull
@@ -348,6 +351,7 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
 }
 
 private const val MAX_TAKEOFF_LIVE_PRICE_ITEMS = 12
+private const val AUTO_PRICE_REFRESH_DELAY_MS = 45_000L
 private const val TAKEOFF_LIVE_PRICE_BUDGET_MS = 75_000L
 
 class JobSiteViewModel(
@@ -2558,7 +2562,12 @@ class JobSiteViewModel(
         }
     }
 
-    fun generateScopeFromPhotosAndNotes(extraAnswers: String = "", notesOverride: String? = null) {
+    fun generateScopeFromPhotosAndNotes(
+        extraAnswers: String = "",
+        notesOverride: String? = null,
+        /** True on the redo after the contractor answered questions: build the final list, no new questions. */
+        finalPass: Boolean = false
+    ) {
         if (!requireAdminPermission("build the scope with AI")) return
         val state = uiState.value
         val current = state.activeEstimate ?: return
@@ -2679,7 +2688,7 @@ class JobSiteViewModel(
                     quickNoteIdsToMarkConverted = pendingNotes.map { it.id },
                     appendToScopeNotesText = null,
                     openEstimateTabOnCommit = true,
-                    clarifyingQuestions = clarifyingQuestions,
+                    clarifyingQuestions = if (finalPass) emptyList() else clarifyingQuestions,
                     addOnSuggestions = addOnSuggestions
                 )
             } catch (e: CancellationException) {
@@ -3030,7 +3039,7 @@ class JobSiteViewModel(
             )
         }
         // Pass the answers directly too, so the re-run doesn't depend on the notes update landing first
-        generateScopeFromPhotosAndNotes(extraAnswers = answersText)
+        generateScopeFromPhotosAndNotes(extraAnswers = answersText, finalPass = true)
     }
 
     /** One-tap AI Estimate: saves the job description as the scope notes and runs the takeoff on it. */
@@ -4591,6 +4600,65 @@ class JobSiteViewModel(
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Labor actual-vs-estimate patterns by trade category, from jobs marked Completed. */
+    val laborInsights: StateFlow<LaborInsightsSummary> = combine(
+        repository.allLineItems,
+        laborEntries,
+        uiState.map { st ->
+            st.allEstimateSummaries
+                .filter { it.estimate.estimateStatus() == EstimateStatus.COMPLETED }
+                .map { it.estimate.id }
+                .toSet()
+        }
+    ) { lines, entries, completedIds ->
+        val now = System.currentTimeMillis()
+        LaborInsightsCalculator.calculate(
+            completedJobIds = completedIds,
+            lines = lines.map { LaborInsightsCalculator.JobLine(it.estimateId, it.category, it.laborHours) },
+            actualHoursByJob = entries.filter { !it.isRunning }.groupBy { it.estimateId }
+                .mapValues { (_, list) -> list.sumOf { it.hours(now) } }
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LaborInsightsSummary(0, 0.0, 0.0, emptyList()))
+
+    /** Scales Price Book labor for every item in [category] by [ratio] (clamped 0.5x–2x). Admin only. */
+    fun applyLaborInsight(category: String, ratio: Double) {
+        if (!requireAdminPermission("adjust Price Book labor")) return
+        val factor = LaborInsightsCalculator.safeAdjustment(ratio)
+        viewModelScope.launch {
+            val updated = repository.getPriceBookSnapshot()
+                .filter { it.category.trim().equals(category.trim(), ignoreCase = true) && it.defaultLaborHrs > 0.0 }
+                .map { it.copy(defaultLaborHrs = it.defaultLaborHrs * factor) }
+            if (updated.isEmpty()) {
+                _snackbarEvents.tryEmit("No $category items with labor in your Price Book to adjust.")
+                return@launch
+            }
+            repository.upsertPriceBookItems(updated)
+            runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(updated) }
+            val pct = Math.round((factor - 1.0) * 100.0)
+            _snackbarEvents.tryEmit("Adjusted labor on ${updated.size} $category item(s) by ${if (pct >= 0) "+" else ""}$pct%.")
+        }
+    }
+
+    init {
+        // Once a day, quietly refresh stale/missing Price Book prices (admins, online, within the daily quota).
+        viewModelScope.launch {
+            delay(AUTO_PRICE_REFRESH_DELAY_MS)
+            autoRefreshStalePricesIfDue()
+        }
+    }
+
+    private fun autoRefreshStalePricesIfDue() {
+        val state = uiState.value
+        val today = todayIsoDate()
+        if (!state.cloudSyncState.isAdmin || !state.priceBookSync.isOnline) return
+        if (repository.lastAutoPriceRefreshDay() == today) return
+        if (batchRefreshJob?.isActive == true || _priceLookupAiState.value is AiTaskState.Loading) return
+        if (state.priceBook.none { it.isStale() }) return
+        repository.markAutoPriceRefreshDay(today)
+        Log.i(TAG, "Auto-refreshing stale Price Book prices for $today")
+        batchRefreshMissingOrStalePrices()
+    }
 
     /** Who is logging time on this phone ("local" when not signed in to a company). */
     fun currentLaborWorkerUid(): String = resolveCurrentActorUid().ifBlank { "local" }

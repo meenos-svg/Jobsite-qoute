@@ -185,6 +185,19 @@ object HelpTopics {
         "For each job with logged time: the labor hours you estimated versus the hours your team actually clocked. Over-estimate hours cost you money at your hourly rate; use this to tighten future bids."
     )
 
+    val WinRate = HelpTopic(
+        "win_rate", "Win rate",
+        "Quotes from the last 6 months by the month they were created. Close rate is won ÷ (won + denied), so quotes still waiting don't count against you. A very high close rate can mean you're priced too low; a low one can mean too high."
+    )
+    val LaborInsights = HelpTopic(
+        "labor_insights", "Labor insights",
+        "Compares clocked hours with estimated labor on jobs marked Completed. Time is clocked per job, so each job's hours are split across its trades by their estimated share. Adjust updates labor on that trade's Price Book items for future bids."
+    )
+    val DailyReport = HelpTopic(
+        "daily_report", "Daily job report",
+        "A quick end-of-day summary of this job: hours by person, photos taken, notes and voice memos, and checklist progress. Share it by text or email."
+    )
+
     // --- Scope / field ---
     val FieldScopeSummary = HelpTopic(
         "field_scope_summary", "Field scope summary",

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.domain.WinRateCalculator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
@@ -303,6 +304,28 @@ fun ProfitLossTabScreen(
                 hourlyRate = state.settings.hourlyLaborRate,
                 onOpenJob = onOpenEstimate
             )
+        }
+
+        // Labor insights by trade (from completed jobs with clocked time)
+        item(key = "pnl_labor_insights") {
+            val insights by viewModel.laborInsights.collectAsState()
+            LaborInsightsCard(
+                summary = insights,
+                isAdmin = state.cloudSyncState.isAdmin,
+                onApply = { viewModel.applyLaborInsight(it.category, it.ratio) }
+            )
+        }
+
+        // Win rate: quotes sent / won / denied by month
+        item(key = "pnl_win_rate") {
+            val winRate = remember(state.allEstimateSummaries) {
+                WinRateCalculator.calculate(
+                    state.allEstimateSummaries.map {
+                        WinRateCalculator.Quote(it.estimate.estimateStatus(), it.estimate.createdAt, it.grandTotal)
+                    }
+                )
+            }
+            WinRateCard(summary = winRate)
         }
 
         // 1a. Admin-Only Private Overhead & Financials Card with Live Break-Even Progress Bar & Tracking Graph
