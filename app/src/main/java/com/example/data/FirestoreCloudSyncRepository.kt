@@ -108,6 +108,9 @@ class FirestoreCloudSyncRepository(
     private fun receiptsCol(companyId: String) =
         companyDoc(companyId).collection("receipts")
 
+    private fun laborEntriesCol(companyId: String) =
+        companyDoc(companyId).collection("laborEntries")
+
     private fun jobsCol(companyId: String) =
         companyDoc(companyId).collection("jobs")
 
@@ -1385,6 +1388,55 @@ class FirestoreCloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeLaborEntries(userId: String, companyId: String): Flow<List<CloudLaborEntry>> = flow {
+        val uid = requireUserId(userId)
+        val path = "companies/$companyId/laborEntries"
+        emitAll(
+            laborEntriesCol(companyId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CloudLaborEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertLaborEntry(userId: String, companyId: String, entity: LaborEntryEntity): Result<Unit> {
+        val docId = CloudDocIds.laborEntryDocId(entity.id)
+        val path = "companies/$companyId/laborEntries/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            upsertPreservingCreatedAt(
+                docRef = laborEntriesCol(companyId).document(docId),
+                createPayload = CloudLaborEntry.createMap(companyId, uid, entity),
+                updatePayload = CloudLaborEntry.updateMap(uid, entity)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteLaborEntry(userId: String, companyId: String, localId: Long): Result<Unit> {
+        val docId = CloudDocIds.laborEntryDocId(localId)
+        val path = "companies/$companyId/laborEntries/$docId"
+        return try {
+            requireUserId(userId)
+            laborEntriesCol(companyId).document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

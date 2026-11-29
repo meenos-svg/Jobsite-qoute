@@ -608,6 +608,25 @@ class CloudSyncCoordinator(
         Result.success(moved)
     }
 
+    @Volatile private var syncedLaborIds: Set<Long> = emptySet()
+
+    /** Uploads a labor entry (start/stop/edit). Failures are logged quietly and retried on the next change. */
+    suspend fun pushLaborEntryNow(entry: LaborEntryEntity): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.upsertLaborEntry(currentUserId, companyId, entry)
+        if (res.isSuccess) syncedLaborIds = syncedLaborIds + entry.id
+        else Log.w(SYNC_TAG, "Labor entry ${entry.id} not synced yet: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
+    suspend fun deleteLaborEntryNow(entryId: Long): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.deleteLaborEntry(currentUserId, companyId, entryId)
+        if (res.isSuccess) syncedLaborIds = syncedLaborIds - entryId
+        else Log.w(SYNC_TAG, "Labor entry $entryId delete not synced: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
     suspend fun deleteJobPhotoNow(photo: ProjectPhotoEntity): Result<Unit> = syncMutex.withLock {
         if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
         val docId = photo.remotePhotoId.ifBlank { CloudDocIds.jobPhotoDocId("", photo.id) }
@@ -1842,6 +1861,39 @@ class CloudSyncCoordinator(
                             delay(150L)
                             applyingRemoteSnapshot = false
                         }
+                    }
+            }
+        )
+
+        // 6b. Labor time entries (actual hours). Errors are logged quietly: until the updated Firestore
+        //     rules are published, the collection is denied and this must not flag the whole sync as broken.
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeLaborEntries(currentUserId, companyId)
+                    .catch { error -> Log.w(SYNC_TAG, "Labor entries listener unavailable: ${error.message}") }
+                    .collectLatest { remote ->
+                        if (isStopped) return@collectLatest
+                        val localById = localRepository.getAllLaborEntriesSnapshot().associateBy { it.id }
+                        val remoteIds = remote.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        remote.forEach { cloud ->
+                            if (cloud.localId < 1L) return@forEach
+                            val local = localById[cloud.localId]
+                            if (local == null || cloud.clientUpdatedAtMs > local.updatedAt) {
+                                if (localRepository.upsertLaborEntryFromCloud(cloud.toLocalEntity())) {
+                                    syncedLaborIds = syncedLaborIds + cloud.localId
+                                }
+                            } else {
+                                syncedLaborIds = syncedLaborIds + cloud.localId
+                            }
+                        }
+                        (syncedLaborIds - remoteIds).forEach { removedId ->
+                            localRepository.deleteLaborEntry(removedId)
+                            syncedLaborIds = syncedLaborIds - removedId
+                        }
+                        // Catch up this user's entries logged while offline or before the rules were published
+                        localById.values
+                            .filter { it.id !in remoteIds && it.id !in syncedLaborIds && it.workerUid == currentUserId }
+                            .forEach { pushLaborEntryNow(it) }
                     }
             }
         )

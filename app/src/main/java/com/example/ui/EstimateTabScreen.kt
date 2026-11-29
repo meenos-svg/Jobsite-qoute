@@ -91,6 +91,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureAsPdf
 import com.example.data.ProjectPhotoCategory
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -221,6 +222,7 @@ fun EstimateTabScreen(
     var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
+    val laborEntries by viewModel.laborEntries.collectAsState()
     // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
     var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
     val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
@@ -1044,6 +1046,31 @@ fun EstimateTabScreen(
                                 onConvertAllPending = { viewModel.convertQuickNotesToScope() },
                                 onNotify = { viewModel.notifyMessage(it) }
                             )
+                        }
+
+                        // Actual hours on this job (start/stop clock); kept last so jump-pill positions don't shift
+                        if (activeEstimate != null) {
+                            item(key = "field_labor_time") {
+                                val myUid = viewModel.currentLaborWorkerUid()
+                                val myRunningElsewhere = laborEntries.firstOrNull {
+                                    it.isRunning && it.workerUid == myUid && it.estimateId != activeEstimate.id
+                                }
+                                LaborTimeCard(
+                                    entries = laborEntries.filter { it.estimateId == activeEstimate.id },
+                                    myUid = myUid,
+                                    myRunningElsewhereTitle = myRunningElsewhere?.let { r ->
+                                        state.allEstimateSummaries.firstOrNull { it.estimate.id == r.estimateId }
+                                            ?.estimate?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "another job" } } }
+                                            ?: "another job"
+                                    },
+                                    estimatedHours = state.calculation.totalLaborHours,
+                                    isAdmin = isAdmin,
+                                    onStart = { viewModel.clockIn(activeEstimate.id) },
+                                    onStop = { viewModel.clockOut() },
+                                    onAddManual = { hours, note -> viewModel.addManualLaborHours(activeEstimate.id, hours, note = note) },
+                                    onDelete = { viewModel.deleteLaborEntry(it) }
+                                )
+                            }
                         }
                     }
 

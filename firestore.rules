@@ -333,6 +333,21 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidLaborEntry(data, companyId) {
+      return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.localId is int && data.localId >= 1 &&
+             data.estimateLocalId is int && data.estimateLocalId >= 1 &&
+             data.workerUid is string && data.workerUid.size() >= 1 && data.workerUid.size() <= 128 &&
+             data.workerName is string && data.workerName.size() <= 120 &&
+             data.startedAtMs is int && data.startedAtMs >= 0 &&
+             data.endedAtMs is int && (data.endedAtMs == 0 || data.endedAtMs >= data.startedAtMs) &&
+             data.note is string && data.note.size() <= 500 &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidChangeOrder(data, companyId) {
       return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
@@ -1041,6 +1056,44 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isCompanyAdmin(companyId) && isValidId(receiptId);
+      }
+
+      // --- Labor time entries: crew log their own time; admins can fix or delete anyone's ---
+      match /laborEntries/{entryId} {
+        allow get: if isCompanyMember(companyId) && isValidId(entryId);
+        allow list: if isCompanyMember(companyId);
+
+        allow create: if isCompanyMember(companyId) &&
+                         isValidId(entryId) &&
+                         isValidLaborEntry(incoming(), companyId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         (incoming().workerUid == request.auth.uid || isCompanyAdmin(companyId)) &&
+                         incoming().keys().hasAll([
+                           'companyId', 'updatedByUid', 'localId', 'estimateLocalId', 'workerUid',
+                           'workerName', 'startedAtMs', 'endedAtMs', 'note', 'clientUpdatedAtMs',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'companyId', 'updatedByUid', 'localId', 'estimateLocalId', 'workerUid',
+                           'workerName', 'startedAtMs', 'endedAtMs', 'note', 'clientUpdatedAtMs',
+                           'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isCompanyMember(companyId) &&
+                         isValidId(entryId) &&
+                         isValidLaborEntry(incoming(), companyId) &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().localId == existing().localId &&
+                         incoming().workerUid == existing().workerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         (existing().workerUid == request.auth.uid || isCompanyAdmin(companyId)) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'updatedByUid', 'estimateLocalId', 'workerName', 'startedAtMs',
+                           'endedAtMs', 'note', 'clientUpdatedAtMs', 'updatedAt'
+                         ]);
+
+        allow delete: if isCompanyAdmin(companyId) && isValidId(entryId);
       }
 
       // --- Company Active Field Jobs & Locked Approved Scope Baselines ---

@@ -176,6 +176,15 @@ object HelpTopics {
         "Describe the job in your own words (or tap the mic), add photos, and tap Generate. The AI builds the line items, prices them from your Price Book or local store prices, asks about anything unclear, and suggests add-ons. You review everything before it's added."
     )
 
+    val LaborTime = HelpTopic(
+        "labor_time", "Time on this job",
+        "Tap Start when you begin work on this job and Stop when you leave. Forgot? Use Add hours. Everyone's time adds up here and is compared with the estimate's labor hours, so P&L shows which jobs ran over. Starting a clock on another job stops this one."
+    )
+    val LaborVsEstimate = HelpTopic(
+        "labor_vs_estimate", "Labor: estimated vs actual",
+        "For each job with logged time: the labor hours you estimated versus the hours your team actually clocked. Over-estimate hours cost you money at your hourly rate; use this to tighten future bids."
+    )
+
     // --- Scope / field ---
     val FieldScopeSummary = HelpTopic(
         "field_scope_summary", "Field scope summary",

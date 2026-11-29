@@ -50,6 +50,7 @@ object CloudDocIds {
     fun templateItemDocId(localId: Long): String = "tpli_${localId.coerceAtLeast(1L)}"
     fun receiptDocId(localId: Long): String = "rec_${localId.coerceAtLeast(1L)}"
     fun changeOrderDocId(localId: Long): String = "co_${localId.coerceAtLeast(1L)}"
+    fun laborEntryDocId(localId: Long): String = "lab_${localId.coerceAtLeast(1L)}"
 
     fun generateRemotePhotoId(): String {
         val raw = UUID.randomUUID().toString().replace("-", "").take(12)
@@ -1292,6 +1293,60 @@ data class CloudJobReceipt(
             "clientUpdatedAtMs" to entity.updatedAt.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()
         )
+    }
+}
+
+/**
+ * One stretch of work time on a job, stored under `/companies/{companyId}/laborEntries/{lab_<id>}`.
+ * `endedAtMs` is 0 while the worker is still on the clock.
+ */
+data class CloudLaborEntry(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val updatedByUid: String = "",
+    val localId: Long = 0L,
+    val estimateLocalId: Long = 0L,
+    val workerUid: String = "",
+    val workerName: String = "",
+    val startedAtMs: Long = 0L,
+    val endedAtMs: Long = 0L,
+    val note: String = "",
+    val clientUpdatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toLocalEntity(): LaborEntryEntity = LaborEntryEntity(
+        id = localId.coerceAtLeast(1L),
+        estimateId = estimateLocalId.coerceAtLeast(1L),
+        workerUid = workerUid,
+        workerName = workerName,
+        startedAt = startedAtMs,
+        endedAt = endedAtMs.takeIf { it > 0L },
+        note = note,
+        updatedAt = clientUpdatedAtMs.takeIf { it > 0L } ?: updatedAt?.toDate()?.time ?: startedAtMs
+    )
+
+    companion object {
+        private fun common(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> = mapOf(
+            "updatedByUid" to updatedByUid.clampStr(128),
+            "estimateLocalId" to e.estimateId.coerceAtLeast(1L),
+            "workerName" to e.workerName.trim().clampStr(120),
+            "startedAtMs" to e.startedAt.coerceAtLeast(0L),
+            "endedAtMs" to (e.endedAt ?: 0L).coerceAtLeast(0L),
+            "note" to e.note.trim().clampStr(500),
+            "clientUpdatedAtMs" to e.updatedAt.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        fun createMap(companyId: String, updatedByUid: String, e: LaborEntryEntity): Map<String, Any> =
+            common(updatedByUid, e) + mapOf(
+                "companyId" to companyId.clampStr(128),
+                "localId" to e.id.coerceAtLeast(1L),
+                "workerUid" to e.workerUid.clampStr(128),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+        fun updateMap(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> = common(updatedByUid, e)
     }
 }
 

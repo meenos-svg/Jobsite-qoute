@@ -32,6 +32,7 @@ class JobSiteRepository(
     private val templateDao = database.templateDao()
     private val projectPhotoDao = database.projectPhotoDao()
     private val jobReceiptDao = database.jobReceiptDao()
+    private val laborEntryDao = database.laborEntryDao()
     private val changeOrderDao = database.changeOrderDao()
 
     val allEstimates: Flow<List<EstimateEntity>> = estimateDao.observeAllEstimates()
@@ -148,6 +149,7 @@ class JobSiteRepository(
         projectPhotoDao.deleteAllPhotos()
         changeOrderDao.deleteAllChangeOrders()
         jobReceiptDao.deleteAllReceipts()
+        laborEntryDao.deleteAll()
         estimateDao.deleteAllEstimates()
         clientDao.deleteAllClients()
         priceBookDao.deleteAllPriceBookItems()
@@ -1083,6 +1085,20 @@ class JobSiteRepository(
     }
 
     /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
+    // --- Labor time entries (actual hours on the job) ---
+    fun observeLaborEntries(): Flow<List<LaborEntryEntity>> = laborEntryDao.observeAll()
+    suspend fun getAllLaborEntriesSnapshot(): List<LaborEntryEntity> = laborEntryDao.getAllSnapshot()
+    suspend fun getRunningLaborEntries(workerUid: String): List<LaborEntryEntity> = laborEntryDao.getRunningForWorker(workerUid)
+    suspend fun getLaborEntry(id: Long): LaborEntryEntity? = laborEntryDao.getById(id)
+    suspend fun upsertLaborEntry(entry: LaborEntryEntity) = laborEntryDao.upsert(entry)
+    suspend fun deleteLaborEntry(id: Long) = laborEntryDao.deleteById(id)
+
+    /** Remote entries can arrive before their estimate; skip those until the estimate syncs. */
+    suspend fun upsertLaborEntryFromCloud(entry: LaborEntryEntity): Boolean =
+        if (estimateDao.getEstimateById(entry.estimateId) != null) {
+            laborEntryDao.upsert(entry); true
+        } else false
+
     suspend fun loadPdfBytes(uri: Uri, maxBytes: Int = 15 * 1024 * 1024): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->

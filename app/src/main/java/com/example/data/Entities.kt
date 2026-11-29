@@ -312,6 +312,41 @@ data class ProjectPhotoEntity(
         get() = lineItemId != null
 }
 
+/**
+ * One stretch of time a team member worked on a job. [endedAt] is null while they're on the clock.
+ * Hours compare against the estimate's labor hours in P&L.
+ */
+@Entity(
+    tableName = "labor_entries",
+    foreignKeys = [
+        ForeignKey(
+            entity = EstimateEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["estimateId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["estimateId"]), Index(value = ["workerUid"])]
+)
+data class LaborEntryEntity(
+    @PrimaryKey val id: Long = UniqueIds.next(),
+    val estimateId: Long,
+    val workerUid: String,
+    val workerName: String,
+    val startedAt: Long,
+    val endedAt: Long? = null,
+    val note: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val isRunning: Boolean get() = endedAt == null
+
+    /** Hours worked; a running entry counts up to [nowMs]. Capped at 24h per entry. */
+    fun hours(nowMs: Long = System.currentTimeMillis()): Double {
+        val end = endedAt ?: nowMs
+        return ((end - startedAt).coerceAtLeast(0L) / 3_600_000.0).coerceAtMost(24.0)
+    }
+}
+
 @Entity(
     tableName = "job_receipts",
     foreignKeys = [

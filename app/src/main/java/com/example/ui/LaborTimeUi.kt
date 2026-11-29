@@ -1,0 +1,438 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.LaborEntryEntity
+import com.example.ui.theme.MonoNumberLarge
+import com.example.ui.theme.MonoNumberMedium
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Ticks once a second while [running] so on-the-clock timers stay live. */
+@Composable
+private fun rememberNow(running: Boolean): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(running) {
+        while (running) {
+            now = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    return now
+}
+
+internal fun formatClock(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    return String.format(Locale.US, "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+}
+
+internal fun formatHours(h: Double): String = String.format(Locale.US, "%.2f", h)
+
+/**
+ * Field tab card: start/stop the clock on this job, add forgotten hours, and see actual vs estimated hours.
+ */
+@Composable
+fun LaborTimeCard(
+    entries: List<LaborEntryEntity>,
+    myUid: String,
+    myRunningElsewhereTitle: String?,
+    estimatedHours: Double,
+    isAdmin: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onAddManual: (hours: Double, note: String) -> Unit,
+    onDelete: (LaborEntryEntity) -> Unit
+) {
+    val myRunningHere = entries.firstOrNull { it.isRunning && it.workerUid == myUid }
+    val anyRunning = entries.any { it.isRunning }
+    val now = rememberNow(anyRunning)
+    val actualHours = entries.sumOf { it.hours(now) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<LaborEntryEntity?>(null) }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("labor_time_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Time on this job",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                InfoTip(HelpTopics.LaborTime)
+            }
+
+            if (myRunningHere != null) {
+                Text(
+                    text = formatClock(now - myRunningHere.startedAt),
+                    style = MonoNumberLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("labor_running_timer")
+                )
+                Button(
+                    onClick = onStop,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("labor_stop_button")
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Stop clock", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                if (myRunningElsewhereTitle != null) {
+                    Text(
+                        text = "You're on the clock at \"$myRunningElsewhereTitle\". Starting here stops that one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onStart,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("labor_start_button")
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (myRunningElsewhereTitle != null) "Switch clock to this job" else "Start clock",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Actual vs estimated hours
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Actual", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${formatHours(actualHours)} hrs", style = MonoNumberMedium)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Estimated", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (estimatedHours > 0.0) "${formatHours(estimatedHours)} hrs" else "—",
+                        style = MonoNumberMedium
+                    )
+                }
+            }
+            if (estimatedHours > 0.0) {
+                val ratio = (actualHours / estimatedHours).toFloat()
+                LinearProgressIndicator(
+                    progress = { ratio.coerceIn(0f, 1f) },
+                    color = if (ratio > 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = if (ratio > 1f) {
+                        "${formatHours(actualHours - estimatedHours)} hrs over estimate"
+                    } else {
+                        "${formatHours(estimatedHours - actualHours)} hrs left in estimate"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ratio > 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            OutlinedButton(
+                onClick = { showAddDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("labor_add_hours_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Add hours (forgot to clock in)")
+            }
+
+            if (entries.isNotEmpty()) {
+                HorizontalDivider()
+                val dateFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
+                entries.take(10).forEach { e ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = e.workerName.ifBlank { "Crew" },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = dateFmt.format(Date(e.startedAt)) +
+                                    (if (e.isRunning) " • on the clock now" else "") +
+                                    (if (e.note.isNotBlank()) " • ${e.note}" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text("${formatHours(e.hours(now))} h", style = MonoNumberMedium)
+                        if (isAdmin && !e.isRunning) {
+                            IconButton(onClick = { pendingDelete = e }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete time entry",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+                if (entries.size > 10) {
+                    Text(
+                        text = "+ ${entries.size - 10} earlier entries",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        var hoursText by remember { mutableStateOf("") }
+        var note by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Add hours") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { v -> hoursText = v.filter { it.isDigit() || it == '.' } },
+                        label = { Text("Hours worked (e.g. 3.5)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.testTag("labor_add_hours_field")
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(200) },
+                        label = { Text("Note (optional)") },
+                        singleLine = true
+                    )
+                    Text(
+                        "Logged as ending now, under your name.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        hoursText.toDoubleOrNull()?.let { onAddManual(it, note) }
+                        showAddDialog = false
+                    },
+                    enabled = (hoursText.toDoubleOrNull() ?: 0.0) > 0.0
+                ) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingDelete?.let { e ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete time entry?") },
+            text = { Text("${e.workerName.ifBlank { "Crew" }} • ${formatHours(e.hours())} hrs. This removes it for the whole team.") },
+            confirmButton = {
+                TextButton(onClick = { onDelete(e); pendingDelete = null }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+/** Slim bar shown on every screen while this person is on the clock. */
+@Composable
+fun RunningClockBanner(
+    entry: LaborEntryEntity,
+    jobTitle: String,
+    onOpenJob: () -> Unit,
+    onStop: () -> Unit
+) {
+    val now = rememberNow(true)
+    Surface(
+        onClick = onOpenJob,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("running_clock_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Timer,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "On the clock: $jobTitle • ${formatClock(now - entry.startedAt)}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onStop) { Text("Stop") }
+        }
+    }
+}
+
+/** One job's estimated vs clocked hours, for the P&L card. */
+data class LaborVarianceRow(
+    val estimateId: Long,
+    val title: String,
+    val estimatedHours: Double,
+    val actualHours: Double
+) {
+    val varianceHours: Double get() = actualHours - estimatedHours
+}
+
+/** P&L: per-job estimated vs actual labor hours, with the dollar effect at the company hourly rate. */
+@Composable
+fun LaborVsEstimateCard(
+    rows: List<LaborVarianceRow>,
+    hourlyRate: Double,
+    onOpenJob: (Long) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pnl_labor_vs_estimate_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Labor: estimated vs actual",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                InfoTip(HelpTopics.LaborVsEstimate)
+            }
+            if (rows.isEmpty()) {
+                Text(
+                    text = "No time logged yet. Crew start the clock from a job's Field tab.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                return@Column
+            }
+            val totalEst = rows.sumOf { it.estimatedHours }
+            val totalAct = rows.sumOf { it.actualHours }
+            val totalVar = totalAct - totalEst
+            Text(
+                text = "${formatHours(totalAct)} hrs clocked vs ${formatHours(totalEst)} estimated • " +
+                    (if (totalVar > 0) "${formatHours(totalVar)} over" else "${formatHours(-totalVar)} under") +
+                    " (≈ ${String.format(Locale.US, "$%,.0f", kotlin.math.abs(totalVar) * hourlyRate)} at your rate)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (totalVar > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+            val maxHours = rows.maxOf { maxOf(it.estimatedHours, it.actualHours) }.coerceAtLeast(0.01)
+            rows.forEach { r ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pnl_labor_row_${r.estimateId}")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onOpenJob(r.estimateId) }, modifier = Modifier.weight(1f)) {
+                            Text(r.title, maxLines = 1, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            text = when {
+                                r.estimatedHours <= 0.0 -> "no estimate"
+                                r.varianceHours > 0.0 -> "+${formatHours(r.varianceHours)} h"
+                                else -> "−${formatHours(-r.varianceHours)} h"
+                            },
+                            style = MonoNumberMedium,
+                            color = if (r.varianceHours > 0.0 && r.estimatedHours > 0.0) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text("Estimated ${formatHours(r.estimatedHours)} h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { (r.estimatedHours / maxHours).toFloat().coerceIn(0f, 1f) },
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Actual ${formatHours(r.actualHours)} h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(
+                        progress = { (r.actualHours / maxHours).toFloat().coerceIn(0f, 1f) },
+                        color = if (r.actualHours > r.estimatedHours && r.estimatedHours > 0.0) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
