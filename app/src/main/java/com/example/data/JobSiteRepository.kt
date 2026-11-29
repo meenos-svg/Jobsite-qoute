@@ -1096,6 +1096,9 @@ class JobSiteRepository(
     suspend fun getRunningLaborEntries(workerUid: String): List<LaborEntryEntity> = laborEntryDao.getRunningForWorker(workerUid)
     suspend fun getLaborEntry(id: Long): LaborEntryEntity? = laborEntryDao.getById(id)
     suspend fun upsertLaborEntry(entry: LaborEntryEntity) = laborEntryDao.upsert(entry)
+    fun scheduleClockReminder(entry: LaborEntryEntity, jobTitle: String) =
+        ClockReminders.schedule(context, entry.id, jobTitle, entry.startedAt)
+    fun cancelClockReminder(entryId: Long) = ClockReminders.cancel(context, entryId)
     suspend fun deleteLaborEntry(id: Long) = laborEntryDao.deleteById(id)
 
     /** Remote entries can arrive before their estimate; skip those until the estimate syncs. */

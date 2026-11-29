@@ -4674,6 +4674,7 @@ class JobSiteViewModel(
             repository.getRunningLaborEntries(uid).forEach { running ->
                 val stopped = running.copy(endedAt = now, updatedAt = now)
                 repository.upsertLaborEntry(stopped)
+                repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)
             }
             val entry = LaborEntryEntity(
@@ -4684,6 +4685,9 @@ class JobSiteViewModel(
                 updatedAt = now
             )
             repository.upsertLaborEntry(entry)
+            val jobTitle = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }
+                ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
+            repository.scheduleClockReminder(entry, jobTitle)
             cloudSyncCoordinator?.pushLaborEntryNow(entry)
             _snackbarEvents.tryEmit("Clock started.")
         }
@@ -4699,6 +4703,7 @@ class JobSiteViewModel(
             running.forEach { r ->
                 val stopped = r.copy(endedAt = now, updatedAt = now)
                 repository.upsertLaborEntry(stopped)
+                repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)
             }
             val hrs = running.sumOf { it.copy(endedAt = now).hours(now) }
