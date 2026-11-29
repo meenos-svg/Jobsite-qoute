@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import kotlinx.coroutines.flow.collectLatest
@@ -532,6 +533,22 @@ fun JobSiteApp(
                                     }
                                 }
                             }
+                        }
+
+                        // On-the-clock bar (visible on every screen while this person's clock is running)
+                        val allLabor by viewModel.laborEntries.collectAsState()
+                        val myUid = viewModel.currentLaborWorkerUid()
+                        allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }?.let { running ->
+                            val job = state.allEstimateSummaries.firstOrNull { it.estimate.id == running.estimateId }?.estimate
+                            RunningClockBanner(
+                                entry = running,
+                                jobTitle = job?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "Job" } } } ?: "Job",
+                                onOpenJob = {
+                                    viewModel.switchEstimate(running.estimateId)
+                                    viewModel.selectTab(AppTab.ESTIMATE)
+                                },
+                                onStop = { viewModel.clockOut() }
+                            )
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

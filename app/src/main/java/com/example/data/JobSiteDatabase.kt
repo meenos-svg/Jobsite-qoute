@@ -364,6 +364,30 @@ interface JobReceiptDao {
 }
 
 @Dao
+interface LaborEntryDao {
+    @Query("SELECT * FROM labor_entries ORDER BY startedAt DESC")
+    fun observeAll(): Flow<List<LaborEntryEntity>>
+
+    @Query("SELECT * FROM labor_entries ORDER BY startedAt DESC")
+    suspend fun getAllSnapshot(): List<LaborEntryEntity>
+
+    @Query("SELECT * FROM labor_entries WHERE workerUid = :workerUid AND endedAt IS NULL ORDER BY startedAt DESC")
+    suspend fun getRunningForWorker(workerUid: String): List<LaborEntryEntity>
+
+    @Query("SELECT * FROM labor_entries WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): LaborEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: LaborEntryEntity)
+
+    @Query("DELETE FROM labor_entries WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM labor_entries")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface ChangeOrderDao {
     @Query("SELECT * FROM change_orders ORDER BY createdAt ASC, id ASC")
     fun observeAllChangeOrders(): Flow<List<ChangeOrderEntity>>
@@ -405,9 +429,10 @@ interface ChangeOrderDao {
         PriceBookItemEntity::class,
         ClientEntity::class,
         EstimateTemplateEntity::class,
-        EstimateTemplateItemEntity::class
+        EstimateTemplateItemEntity::class,
+        LaborEntryEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -418,6 +443,7 @@ abstract class JobSiteDatabase : RoomDatabase() {
     abstract fun projectPhotoDao(): ProjectPhotoDao
     abstract fun jobReceiptDao(): JobReceiptDao
     abstract fun changeOrderDao(): ChangeOrderDao
+    abstract fun laborEntryDao(): LaborEntryDao
 
     companion object {
         @Volatile
@@ -715,6 +741,29 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `labor_entries` (
+                        `id` INTEGER NOT NULL,
+                        `estimateId` INTEGER NOT NULL,
+                        `workerUid` TEXT NOT NULL,
+                        `workerName` TEXT NOT NULL,
+                        `startedAt` INTEGER NOT NULL,
+                        `endedAt` INTEGER,
+                        `note` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`estimateId`) REFERENCES `estimates`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_labor_entries_estimateId` ON `labor_entries` (`estimateId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_labor_entries_workerUid` ON `labor_entries` (`workerUid`)")
+            }
+        }
+
         val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -791,7 +840,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_16_17,
                         MIGRATION_17_18,
                         MIGRATION_18_19,
-                        MIGRATION_19_20
+                        MIGRATION_19_20,
+                        MIGRATION_20_21
                     )
                     .build()
                     .also { INSTANCE = it }

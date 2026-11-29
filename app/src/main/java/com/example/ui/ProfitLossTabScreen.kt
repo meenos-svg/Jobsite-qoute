@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -278,6 +280,29 @@ fun ProfitLossTabScreen(
                     darkTheme = darkTheme
                 )
             }
+        }
+
+        // Labor: estimated vs actual clocked hours per job
+        item(key = "pnl_labor_vs_estimate") {
+            val labor by viewModel.laborEntries.collectAsState()
+            val estHours by viewModel.estimatedLaborHoursByEstimate.collectAsState()
+            val rows = remember(labor, estHours, state.allEstimateSummaries) {
+                val now = System.currentTimeMillis()
+                labor.groupBy { it.estimateId }.mapNotNull { (estId, entries) ->
+                    val est = state.allEstimateSummaries.firstOrNull { it.estimate.id == estId }?.estimate ?: return@mapNotNull null
+                    LaborVarianceRow(
+                        estimateId = estId,
+                        title = est.projectTitle.ifBlank { est.jobAddress.ifBlank { "Untitled job" } },
+                        estimatedHours = estHours[estId] ?: 0.0,
+                        actualHours = entries.sumOf { it.hours(now) }
+                    )
+                }.sortedByDescending { it.varianceHours }
+            }
+            LaborVsEstimateCard(
+                rows = rows,
+                hourlyRate = state.settings.hourlyLaborRate,
+                onOpenJob = onOpenEstimate
+            )
         }
 
         // 1a. Admin-Only Private Overhead & Financials Card with Live Break-Even Progress Bar & Tracking Graph

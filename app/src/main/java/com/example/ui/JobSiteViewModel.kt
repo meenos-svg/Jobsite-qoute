@@ -1,5 +1,7 @@
 package com.example.ui
 
+import kotlinx.coroutines.flow.map
+import com.example.data.LaborEntryEntity
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.domain.ScopePriceSource
 import android.net.Uri
@@ -4572,6 +4574,101 @@ class JobSiteViewModel(
     }
 
     private fun resolveCurrentActorUid(): String = currentUserId?.trim().orEmpty()
+
+    // ------------------------------------------------------------------
+    // Labor time tracking (actual hours on the job)
+    // ------------------------------------------------------------------
+
+    /** Every labor entry in the company workspace, newest first. */
+    val laborEntries: StateFlow<List<LaborEntryEntity>> = repository.observeLaborEntries()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Estimated labor hours per estimate (sum of its line items' labor hours). */
+    val estimatedLaborHoursByEstimate: StateFlow<Map<Long, Double>> = repository.allLineItems
+        .map { lines ->
+            lines.groupBy { it.estimateId }.mapValues { (_, items) ->
+                items.sumOf { li -> li.laborHours.takeIf { h -> h.isFinite() && h > 0.0 } ?: 0.0 }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Who is logging time on this phone ("local" when not signed in to a company). */
+    fun currentLaborWorkerUid(): String = resolveCurrentActorUid().ifBlank { "local" }
+
+    private fun currentLaborWorkerName(): String =
+        resolveCurrentUserDisplayLabel().ifBlank { "Me" }
+
+    /** Starts the clock on [estimateId]; stops any other running entry for this person first. */
+    fun clockIn(estimateId: Long) {
+        val uid = currentLaborWorkerUid()
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            repository.getRunningLaborEntries(uid).forEach { running ->
+                val stopped = running.copy(endedAt = now, updatedAt = now)
+                repository.upsertLaborEntry(stopped)
+                cloudSyncCoordinator?.pushLaborEntryNow(stopped)
+            }
+            val entry = LaborEntryEntity(
+                estimateId = estimateId,
+                workerUid = uid,
+                workerName = currentLaborWorkerName(),
+                startedAt = now,
+                updatedAt = now
+            )
+            repository.upsertLaborEntry(entry)
+            cloudSyncCoordinator?.pushLaborEntryNow(entry)
+            _snackbarEvents.tryEmit("Clock started.")
+        }
+    }
+
+    /** Stops this person's running clock (on any job). */
+    fun clockOut() {
+        val uid = currentLaborWorkerUid()
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val running = repository.getRunningLaborEntries(uid)
+            if (running.isEmpty()) return@launch
+            running.forEach { r ->
+                val stopped = r.copy(endedAt = now, updatedAt = now)
+                repository.upsertLaborEntry(stopped)
+                cloudSyncCoordinator?.pushLaborEntryNow(stopped)
+            }
+            val hrs = running.sumOf { it.copy(endedAt = now).hours(now) }
+            _snackbarEvents.tryEmit("Clocked out • ${String.format(Locale.US, "%.2f", hrs)} hrs logged.")
+        }
+    }
+
+    /** Adds hours after the fact (forgot to clock in). Ends at [endMs], starting [hours] earlier. */
+    fun addManualLaborHours(estimateId: Long, hours: Double, endMs: Long = System.currentTimeMillis(), note: String = "") {
+        if (!hours.isFinite() || hours <= 0.0 || hours > 24.0) {
+            _snackbarEvents.tryEmit("Enter between 0 and 24 hours.")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val entry = LaborEntryEntity(
+                estimateId = estimateId,
+                workerUid = currentLaborWorkerUid(),
+                workerName = currentLaborWorkerName(),
+                startedAt = endMs - (hours * 3_600_000.0).toLong(),
+                endedAt = endMs,
+                note = note.trim().ifBlank { "Added manually" },
+                updatedAt = now
+            )
+            repository.upsertLaborEntry(entry)
+            cloudSyncCoordinator?.pushLaborEntryNow(entry)
+            _snackbarEvents.tryEmit("Added ${String.format(Locale.US, "%.2f", hours)} hrs.")
+        }
+    }
+
+    /** Admins can remove a mistaken time entry. */
+    fun deleteLaborEntry(entry: LaborEntryEntity) {
+        if (!requireAdminPermission("delete time entries")) return
+        viewModelScope.launch {
+            repository.deleteLaborEntry(entry.id)
+            cloudSyncCoordinator?.deleteLaborEntryNow(entry.id)
+        }
+    }
 
     private fun todayIsoDate(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
