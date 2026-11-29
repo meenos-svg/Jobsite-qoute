@@ -1085,12 +1085,20 @@ class JobSiteRepository(
     }
 
     /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
+    // --- Once-a-day background price refresh marker (per device) ---
+    private val autoRefreshPrefs by lazy { context.getSharedPreferences("jobsite_auto_refresh", Context.MODE_PRIVATE) }
+    fun lastAutoPriceRefreshDay(): String = autoRefreshPrefs.getString("last_day", "").orEmpty()
+    fun markAutoPriceRefreshDay(day: String) { autoRefreshPrefs.edit().putString("last_day", day).apply() }
+
     // --- Labor time entries (actual hours on the job) ---
     fun observeLaborEntries(): Flow<List<LaborEntryEntity>> = laborEntryDao.observeAll()
     suspend fun getAllLaborEntriesSnapshot(): List<LaborEntryEntity> = laborEntryDao.getAllSnapshot()
     suspend fun getRunningLaborEntries(workerUid: String): List<LaborEntryEntity> = laborEntryDao.getRunningForWorker(workerUid)
     suspend fun getLaborEntry(id: Long): LaborEntryEntity? = laborEntryDao.getById(id)
     suspend fun upsertLaborEntry(entry: LaborEntryEntity) = laborEntryDao.upsert(entry)
+    fun scheduleClockReminder(entry: LaborEntryEntity, jobTitle: String) =
+        ClockReminders.schedule(context, entry.id, jobTitle, entry.startedAt)
+    fun cancelClockReminder(entryId: Long) = ClockReminders.cancel(context, entryId)
     suspend fun deleteLaborEntry(id: Long) = laborEntryDao.deleteById(id)
 
     /** Remote entries can arrive before their estimate; skip those until the estimate syncs. */

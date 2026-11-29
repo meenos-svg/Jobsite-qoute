@@ -1,5 +1,9 @@
 package com.example.ui
 
+import com.example.domain.DailyJobReport
+import androidx.compose.material.icons.filled.Share
+import android.content.Intent
+import android.os.Build
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -223,6 +227,10 @@ fun EstimateTabScreen(
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
     val laborEntries by viewModel.laborEntries.collectAsState()
+    // Clock reminders need notification permission on Android 13+; asked the first time a clock starts.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
     // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
     var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
     val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
@@ -1065,11 +1073,63 @@ fun EstimateTabScreen(
                                     },
                                     estimatedHours = state.calculation.totalLaborHours,
                                     isAdmin = isAdmin,
-                                    onStart = { viewModel.clockIn(activeEstimate.id) },
+                                    onStart = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                            PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        viewModel.clockIn(activeEstimate.id)
+                                    },
                                     onStop = { viewModel.clockOut() },
                                     onAddManual = { hours, note -> viewModel.addManualLaborHours(activeEstimate.id, hours, note = note) },
                                     onDelete = { viewModel.deleteLaborEntry(it) }
                                 )
+                            }
+
+                            item(key = "field_daily_report") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = MaterialTheme.shapes.large,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val report = DailyJobReport.build(
+                                                    companyName = state.settings.contractorCompany,
+                                                    jobTitle = activeEstimate.projectTitle,
+                                                    jobAddress = activeEstimate.jobAddress,
+                                                    labor = laborEntries.filter { it.estimateId == activeEstimate.id },
+                                                    photos = state.projectPhotos,
+                                                    quickNotes = state.quickNotes,
+                                                    voiceMemos = state.voiceMemos,
+                                                    checklist = activeEstimate.checklistItems()
+                                                )
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, "Daily report: ${activeEstimate.projectTitle.ifBlank { "Job" }}")
+                                                    putExtra(Intent.EXTRA_TEXT, report)
+                                                }
+                                                runCatching { context.startActivity(Intent.createChooser(send, "Share daily report")) }
+                                                    .onFailure { viewModel.notifyMessage("No app available to share the report.") }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 52.dp)
+                                                .testTag("field_share_daily_report")
+                                        ) {
+                                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Share today's report")
+                                        }
+                                        InfoTip(HelpTopics.DailyReport)
+                                    }
+                                }
                             }
                         }
                     }
