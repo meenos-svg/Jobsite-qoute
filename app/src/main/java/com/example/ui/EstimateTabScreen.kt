@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.data.EstimateEntity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.DialogProperties
