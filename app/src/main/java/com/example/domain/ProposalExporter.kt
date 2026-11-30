@@ -56,13 +56,13 @@ object ProposalExporter {
         "Proposal valid for 30 days. Work begins upon signed acceptance and initial deposit. Any scope additions or unforeseen site conditions will be documented in a written Change Order prior to execution."
 
     /**
-     * Computes a clean 30% / 40% / 30% contractor payment schedule that reconciles
+     * Computes a clean 50% / 25% / 25% contractor payment schedule that reconciles
      * to the exact penny of [contractTotal].
      */
     fun buildPaymentSchedule(contractTotal: BigDecimal): List<PaymentScheduleMilestone> {
         val safeTotal = contractTotal.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
-        val deposit = safeTotal.multiply(BigDecimal("0.30")).setScale(2, RoundingMode.HALF_UP)
-        val progress = safeTotal.multiply(BigDecimal("0.40")).setScale(2, RoundingMode.HALF_UP)
+        val deposit = safeTotal.multiply(BigDecimal("0.50")).setScale(2, RoundingMode.HALF_UP)
+        val progress = safeTotal.multiply(BigDecimal("0.25")).setScale(2, RoundingMode.HALF_UP)
         val finalBalance = safeTotal.subtract(deposit).subtract(progress)
             .max(BigDecimal.ZERO)
             .setScale(2, RoundingMode.HALF_UP)
@@ -71,19 +71,19 @@ object ProposalExporter {
             PaymentScheduleMilestone(
                 title = "Initial Deposit",
                 detail = "Due upon proposal acceptance to schedule work & order materials",
-                percentLabel = "30%",
+                percentLabel = "50%",
                 amount = deposit
             ),
             PaymentScheduleMilestone(
                 title = "Progress Draw",
                 detail = "Due at material delivery / project midpoint",
-                percentLabel = "40%",
+                percentLabel = "25%",
                 amount = progress
             ),
             PaymentScheduleMilestone(
                 title = "Final Balance",
                 detail = "Due upon substantial completion & final walkthrough",
-                percentLabel = "30%",
+                percentLabel = "25%",
                 amount = finalBalance
             )
         )
