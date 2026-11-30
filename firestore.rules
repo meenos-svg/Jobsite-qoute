@@ -377,6 +377,7 @@ service cloud.firestore {
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
              data.estimateLocalId is int && data.estimateLocalId >= 0 &&
              data.timeAndMaterials is bool &&
+             (!('closedOut' in data) || data.closedOut is bool) &&
              data.crewCostPerHour is number && data.crewCostPerHour >= 0 && data.crewCostPerHour <= 100000 &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -1158,7 +1159,7 @@ service cloud.firestore {
         allow delete: if isCompanyAdmin(companyId) && isValidId(invoiceId);
       }
 
-      // --- Billing: which jobs are Time & Materials + crew cost per hour (admins only) ---
+      // --- Billing: which jobs are Time & Materials / closed out + crew cost per hour (admins only) ---
       match /billing/{billingId} {
         allow get: if isCompanyAdmin(companyId) && isValidId(billingId);
         allow list: if isCompanyAdmin(companyId);
@@ -1169,7 +1170,7 @@ service cloud.firestore {
                          incoming().updatedByUid == request.auth.uid &&
                          incoming().keys().hasOnly([
                            'companyId', 'updatedByUid', 'estimateLocalId', 'timeAndMaterials',
-                           'crewCostPerHour', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                           'closedOut', 'crewCostPerHour', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
                          ]);
 
         allow update: if isCompanyAdmin(companyId) &&

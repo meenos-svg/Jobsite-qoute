@@ -227,7 +227,8 @@ class JobSiteRepository(
                 approvedScopeJson = preservedApprovedJson,
                 approvedAtMs = preservedApprovedAt,
                 // Billing mode syncs separately (admin-only); never reset it from an estimate update
-                isTimeAndMaterials = existing.isTimeAndMaterials
+                isTimeAndMaterials = existing.isTimeAndMaterials,
+                isClosedOut = existing.isClosedOut
             )
         } else {
             entity
@@ -439,6 +440,8 @@ class JobSiteRepository(
                 approvedScopeJson = "",
                 approvedAtMs = null,
                 scheduledDateMs = null,
+                isClosedOut = false,
+                isTimeAndMaterials = false,
                 lastUpdatedByName = createdByName.trim(),
                 lastUpdatedByUid = createdByUid.trim(),
                 createdAt = now,
@@ -1130,6 +1133,11 @@ class JobSiteRepository(
 
     suspend fun setEstimateTimeAndMaterials(estimateId: Long, value: Boolean) =
         invoiceDao.setTimeAndMaterials(estimateId, value)
+
+    suspend fun setEstimateClosedOut(estimateId: Long, value: Boolean) =
+        invoiceDao.setClosedOut(estimateId, value)
+
+    suspend fun getEstimate(estimateId: Long): EstimateEntity? = estimateDao.getEstimateById(estimateId)
 
     val crewCostPerHourFlow: Flow<Double> = settingsStore.crewCostPerHourFlow
     suspend fun getCrewCost(): Pair<Double, Long> = settingsStore.getCrewCost()

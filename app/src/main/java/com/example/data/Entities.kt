@@ -109,7 +109,9 @@ data class EstimateEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /** Billed as Time & Materials: the P&L uses invoiced amounts and clocked hours instead of the quote. */
-    val isTimeAndMaterials: Boolean = false
+    val isTimeAndMaterials: Boolean = false,
+    /** Closed out = locked on purpose so nobody edits it by accident (admins can reopen). */
+    val isClosedOut: Boolean = false
 ) {
     val scheduled_date: Long?
         get() = scheduledDateMs

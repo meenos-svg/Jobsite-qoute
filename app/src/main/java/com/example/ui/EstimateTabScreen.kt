@@ -1,5 +1,9 @@
 package com.example.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import com.example.domain.InvoicePdfExporter
 import com.example.domain.DailyJobReport
 import androidx.compose.material.icons.filled.Share
@@ -237,7 +241,20 @@ fun EstimateTabScreen(
     // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
     var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
     val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
-    val isSentLocked = isSentStatus && unlockedSentEstimateId != activeEstimate.id
+    // Closed out = locked on purpose until an admin reopens it (any status, including drafts)
+    val isClosedOut = activeEstimate?.isClosedOut == true
+    val isSentLocked = (isSentStatus && unlockedSentEstimateId != activeEstimate.id) || isClosedOut
+    val canEditDetails = isAdmin && !isClosedOut
+    var showProjectDetails by rememberSaveable { mutableStateOf(false) }
+    var showWeatherDetails by rememberSaveable { mutableStateOf(false) }
+    val pendingDetailsEstimateId by viewModel.pendingProjectDetailsEstimateId.collectAsState()
+    LaunchedEffect(pendingDetailsEstimateId, activeEstimate?.id) {
+        val pending = pendingDetailsEstimateId
+        if (pending != null && pending == activeEstimate?.id) {
+            showProjectDetails = true
+            viewModel.consumePendingProjectDetails()
+        }
+    }
     val isEditingSentEstimate = isSentStatus && !isSentLocked
     // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
     val jobExtrasExpanded = showJobExtras ||
@@ -368,11 +385,9 @@ fun EstimateTabScreen(
     val unifiedPhotoCount = state.projectPhotos.size + legacyOnlyPhotoCount
     val fieldCaptureCount = unifiedPhotoCount + state.voiceMemos.size + state.quickNotes.size
     val loadedWeather = state.weatherUiState as? WeatherUiState.Loaded
-    val hasWeatherAlert = loadedWeather != null &&
-        loadedWeather.assessment.overallRisk != WeatherDelaySeverity.CLEAR
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Compact Sticky Active Job Header + 4-Section Workspace Switcher (Quote | Scope | Field | Details)
+        // Compact Sticky Active Job Header + Section Switcher (Quote | Scope | Field | Invoice)
         EstimateWorkspaceHeaderBar(
             projectTitle = projectTitle,
             clientName = clientName,
@@ -384,7 +399,6 @@ fun EstimateTabScreen(
             activeSection = activeSection,
             lineItemCount = state.calculation.lines.size,
             fieldCaptureCount = fieldCaptureCount,
-            hasWeatherAlert = hasWeatherAlert,
             onSelectSection = { nextSection ->
                 activeSection = nextSection
                 coroutineScope.launch { listState.scrollToItem(0) }
@@ -395,10 +409,7 @@ fun EstimateTabScreen(
             onUpdateScopeStatus = { newScopeStatus ->
                 activeEstimate?.let { viewModel.updateEstimateScopeStatus(it.id, newScopeStatus) }
             },
-            onTapEditDetails = {
-                activeSection = EstimateWorkspaceSection.DETAILS
-                coroutineScope.launch { listState.scrollToItem(0) }
-            },
+            onTapEditDetails = { showProjectDetails = true },
             isAdmin = isAdmin,
             photoCount = state.projectPhotos.size,
             onAddJobPhoto = { addPhotoTarget = PhotoAttachmentTarget() }
@@ -431,15 +442,23 @@ fun EstimateTabScreen(
                             item(key = "quote_weather_alert_strip") {
                                 WeatherRiskCompactStrip(
                                     weatherState = loadedWeather,
-                                    onViewForecast = {
-                                        activeSection = EstimateWorkspaceSection.DETAILS
-                                        coroutineScope.launch { listState.scrollToItem(1) }
-                                    }
+                                    onViewForecast = { showWeatherDetails = true }
                                 )
                             }
                         }
 
-                        if (isSentLocked) {
+                        if (isClosedOut) {
+                            item(key = "closed_out_banner") {
+                                ClosedOutEstimateBanner(
+                                    canReopen = isAdmin,
+                                    onReopen = { viewModel.setEstimateClosedOut(activeEstimate.id, false) },
+                                    onStartNewEstimate = { viewModel.createNewEstimate() }
+                                )
+                            }
+                            item(key = "sent_estimate_totals") {
+                                SentEstimateTotalsCard(calculation = state.calculation)
+                            }
+                        } else if (isSentLocked) {
                             item(key = "sent_estimate_locked_banner") {
                                 SentEstimateLockedBanner(
                                     onStartNewEstimate = { viewModel.createNewEstimate() },
@@ -944,6 +963,37 @@ fun EstimateTabScreen(
                                 }
                             }
                         }
+                        // Estimate Templates (moved here from the old Details tab)
+                        if (isAdmin && !isSentLocked) {
+                            item(key = "estimate_templates") {
+                                EstimateTemplatesStripCard(
+                                    templates = state.estimateTemplates,
+                                    canSaveCurrentEstimate = state.lineItems.isNotEmpty(),
+                                    onQuickApplyTemplate = { summary ->
+                                        if (state.lineItems.isEmpty()) {
+                                            viewModel.applyEstimateTemplate(
+                                                templateId = summary.template.id,
+                                                mode = TemplateApplyMode.APPEND_TO_CURRENT
+                                            )
+                                            activeSection = EstimateWorkspaceSection.QUOTE
+                                        } else {
+                                            pendingApplyTemplate = summary
+                                        }
+                                    },
+                                    onOpenLibrary = { showTemplatesLibrary = true },
+                                    onSaveCurrentAsTemplate = {
+                                        editingTemplate = null
+                                        showSaveTemplateDialog = true
+                                    }
+                                )
+                            }
+                        }
+                        // Close out: lock a finished draft so nobody changes it by accident
+                        if (isAdmin && activeEstimate != null && !isClosedOut) {
+                            item(key = "quote_close_out") {
+                                CloseOutEstimateCard(onCloseOut = { viewModel.setEstimateClosedOut(activeEstimate.id, true) })
+                            }
+                        }
                     }
 
                     EstimateWorkspaceSection.SCOPE -> {
@@ -1203,284 +1253,6 @@ fun EstimateTabScreen(
                         }
                     }
 
-                    EstimateWorkspaceSection.DETAILS -> {
-                        // 1. Full Project Details Card
-                        item(key = "project_header") {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                shape = MaterialTheme.shapes.large
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.estimate_project_details),
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            InfoTip(HelpTopics.ProjectDetails)
-                                        }
-                                        val savedClients = state.clientsSummary.profiles
-                                        val hasMatchingSavedClient = savedClients.any {
-                                            it.client.id == activeEstimate?.clientId ||
-                                                (clientName.isNotBlank() && it.client.name.equals(clientName.trim(), ignoreCase = true))
-                                        }
-                                        if (isAdmin) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (clientName.isNotBlank() && !hasMatchingSavedClient) {
-                                                TextButton(
-                                                    onClick = { viewModel.saveActiveEstimateClientToDirectory() },
-                                                    modifier = Modifier.testTag("save_estimate_client_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.PersonAdd,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Save Client")
-                                                }
-                                            }
-                                            if (savedClients.isNotEmpty()) {
-                                                Box {
-                                                    TextButton(
-                                                        onClick = { showClientPickerMenu = true },
-                                                        modifier = Modifier.testTag("pick_saved_client_button")
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Groups,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text(if (activeEstimate?.clientId != null) "Change Client" else "Pick Client")
-                                                    }
-                                                    DropdownMenu(
-                                                        expanded = showClientPickerMenu,
-                                                        onDismissRequest = { showClientPickerMenu = false }
-                                                    ) {
-                                                        savedClients.forEach { profile ->
-                                                            DropdownMenuItem(
-                                                                text = {
-                                                                    Column {
-                                                                        Text(
-                                                                            text = profile.client.name,
-                                                                            fontWeight = if (profile.client.id == activeEstimate?.clientId) {
-                                                                                FontWeight.Bold
-                                                                            } else {
-                                                                                FontWeight.Normal
-                                                                            }
-                                                                        )
-                                                                        if (profile.client.companyName.isNotBlank() || profile.client.address.isNotBlank()) {
-                                                                            Text(
-                                                                                text = listOf(
-                                                                                    profile.client.companyName,
-                                                                                    profile.client.address
-                                                                                ).filter { it.isNotBlank() }.joinToString(" • "),
-                                                                                style = MaterialTheme.typography.labelSmall,
-                                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                                maxLines = 1,
-                                                                                overflow = TextOverflow.Ellipsis
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                },
-                                                                onClick = {
-                                                                    showClientPickerMenu = false
-                                                                    clientName = profile.client.name
-                                                                    if (jobAddress.isBlank() && profile.client.address.isNotBlank()) {
-                                                                        jobAddress = profile.client.address
-                                                                    }
-                                                                    viewModel.linkActiveEstimateToClient(profile.client)
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        }
-                                    }
-                                    if (activeEstimate != null && isAdmin) {
-                                        val currentStatus = activeEstimate.estimateStatus()
-                                        SingleChoiceSegmentedButtonRow(
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            val primaryStatuses = EstimateStatus.LIFECYCLE_PRIMARY
-                                            primaryStatuses.forEachIndexed { idx, statusOption ->
-                                                SegmentedButton(
-                                                    selected = currentStatus == statusOption,
-                                                    onClick = {
-                                                        if (currentStatus != statusOption) {
-                                                            viewModel.updateEstimateStatus(activeEstimate.id, statusOption)
-                                                        }
-                                                    },
-                                                    shape = SegmentedButtonDefaults.itemShape(
-                                                        index = idx,
-                                                        count = primaryStatuses.size
-                                                    ),
-                                                    modifier = Modifier.testTag("estimate_status_${statusOption.wireValue}")
-                                                ) {
-                                                    Text(
-                                                        text = statusOption.shortLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        val daysLeft = activeEstimate.daysUntilPendingExpiry()
-                                        if (daysLeft != null) {
-                                            Text(
-                                                text = if (daysLeft <= 1) {
-                                                    "Pending quote expires within 24 hrs and will auto-archive as Denied."
-                                                } else {
-                                                    "Pending quotes auto-archive as Denied after 30 days ($daysLeft days left)."
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (daysLeft <= 7) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                }
-                                            )
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = projectTitle,
-                                        onValueChange = {
-                                            if (isAdmin) {
-                                                projectTitle = it
-                                                viewModel.updateEstimateHeader(clientName, jobAddress, it, scopeNotes)
-                                            }
-                                        },
-                                        readOnly = !isAdmin,
-                                        label = { Text(stringResource(R.string.estimate_project_title)) },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("project_title_input")
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = clientName,
-                                            onValueChange = {
-                                                if (isAdmin) {
-                                                    clientName = it
-                                                    viewModel.updateEstimateHeader(it, jobAddress, projectTitle, scopeNotes)
-                                                }
-                                            },
-                                            readOnly = !isAdmin,
-                                            label = { Text(stringResource(R.string.estimate_client_name)) },
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("client_name_input")
-                                        )
-                                        OutlinedTextField(
-                                            value = jobAddress,
-                                            onValueChange = {
-                                                if (isAdmin) {
-                                                    jobAddress = it
-                                                    viewModel.updateEstimateHeader(clientName, it, projectTitle, scopeNotes)
-                                                }
-                                            },
-                                            readOnly = !isAdmin,
-                                            label = { Text(stringResource(R.string.estimate_job_address)) },
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("job_address_input")
-                                        )
-                                    }
-                                    OutlinedTextField(
-                                        value = scopeNotes,
-                                        onValueChange = {
-                                            // Only admins can change the scope; crew add field notes instead
-                                            if (isAdmin) {
-                                                scopeNotes = it
-                                                viewModel.updateEstimateHeader(clientName, jobAddress, projectTitle, it)
-                                            }
-                                        },
-                                        readOnly = !isAdmin,
-                                        supportingText = if (isAdmin) null else {
-                                            { Text("Only admins can change the scope. Add what you find in Field → Quick Notes or a voice memo.") }
-                                        },
-                                        label = { Text(stringResource(R.string.estimate_scope_notes)) },
-                                        placeholder = {
-                                            Text(
-                                                text = stringResource(R.string.estimate_scope_notes_placeholder),
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        },
-                                        minLines = 3,
-                                        maxLines = 6,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("scope_notes_input")
-                                    )
-                                }
-                            }
-                        }
-
-                        // Exterior Weather Delay Risk Check (right below Job Address)
-                        item(key = "exterior_weather_warning") {
-                            ExteriorWeatherWarningCard(
-                                jobAddress = jobAddress.trim(),
-                                exteriorScope = state.exteriorScope,
-                                weatherState = state.weatherUiState,
-                                isOnline = state.priceBookSync.isOnline,
-                                onCheckWeather = { forceRefresh ->
-                                    viewModel.checkProjectWeather(forceRefresh = forceRefresh)
-                                }
-                            )
-                        }
-
-                        // Estimate Templates Quick-Start Card (Admin-only)
-                        if (isAdmin) {
-                            item(key = "estimate_templates") {
-                                EstimateTemplatesStripCard(
-                                    templates = state.estimateTemplates,
-                                    canSaveCurrentEstimate = state.lineItems.isNotEmpty(),
-                                    onQuickApplyTemplate = { summary ->
-                                        if (state.lineItems.isEmpty()) {
-                                            viewModel.applyEstimateTemplate(
-                                                templateId = summary.template.id,
-                                                mode = TemplateApplyMode.APPEND_TO_CURRENT
-                                            )
-                                            activeSection = EstimateWorkspaceSection.QUOTE
-                                        } else {
-                                            pendingApplyTemplate = summary
-                                        }
-                                    },
-                                    onOpenLibrary = { showTemplatesLibrary = true },
-                                    onSaveCurrentAsTemplate = {
-                                        editingTemplate = null
-                                        showSaveTemplateDialog = true
-                                    }
-                                )
-                            }
-                        }
-                    }
                 }
 
                 item { Spacer(Modifier.height(12.dp)) }
@@ -1593,6 +1365,295 @@ fun EstimateTabScreen(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+        }
+    }
+
+    // Project details (client, address, title, scope notes, status) — opens for new estimates
+    // and when the job header is tapped. Replaces the old Details tab.
+    if (showProjectDetails && activeEstimate != null) {
+        Dialog(
+            onDismissRequest = { showProjectDetails = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .heightIn(max = 640.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isClosedOut) {
+                        Text(
+                            "Closed out — reopen it from the Quote tab to make changes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.estimate_project_details),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                InfoTip(HelpTopics.ProjectDetails)
+                            }
+                            val savedClients = state.clientsSummary.profiles
+                            val hasMatchingSavedClient = savedClients.any {
+                                it.client.id == activeEstimate.clientId ||
+                                    (clientName.isNotBlank() && it.client.name.equals(clientName.trim(), ignoreCase = true))
+                            }
+                            if (canEditDetails) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (clientName.isNotBlank() && !hasMatchingSavedClient) {
+                                    TextButton(
+                                        onClick = { viewModel.saveActiveEstimateClientToDirectory() },
+                                        modifier = Modifier.testTag("save_estimate_client_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PersonAdd,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save Client")
+                                    }
+                                }
+                                if (savedClients.isNotEmpty()) {
+                                    Box {
+                                        TextButton(
+                                            onClick = { showClientPickerMenu = true },
+                                            modifier = Modifier.testTag("pick_saved_client_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Groups,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (activeEstimate.clientId != null) "Change Client" else "Pick Client")
+                                        }
+                                        DropdownMenu(
+                                            expanded = showClientPickerMenu,
+                                            onDismissRequest = { showClientPickerMenu = false }
+                                        ) {
+                                            savedClients.forEach { profile ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                text = profile.client.name,
+                                                                fontWeight = if (profile.client.id == activeEstimate.clientId) {
+                                                                    FontWeight.Bold
+                                                                } else {
+                                                                    FontWeight.Normal
+                                                                }
+                                                            )
+                                                            if (profile.client.companyName.isNotBlank() || profile.client.address.isNotBlank()) {
+                                                                Text(
+                                                                    text = listOf(
+                                                                        profile.client.companyName,
+                                                                        profile.client.address
+                                                                    ).filter { it.isNotBlank() }.joinToString(" • "),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        showClientPickerMenu = false
+                                                        clientName = profile.client.name
+                                                        if (jobAddress.isBlank() && profile.client.address.isNotBlank()) {
+                                                            jobAddress = profile.client.address
+                                                        }
+                                                        viewModel.linkActiveEstimateToClient(profile.client)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            }
+                        }
+                        if (canEditDetails) {
+                            val currentStatus = activeEstimate.estimateStatus()
+                            SingleChoiceSegmentedButtonRow(
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                val primaryStatuses = EstimateStatus.LIFECYCLE_PRIMARY
+                                primaryStatuses.forEachIndexed { idx, statusOption ->
+                                    SegmentedButton(
+                                        selected = currentStatus == statusOption,
+                                        onClick = {
+                                            if (currentStatus != statusOption) {
+                                                viewModel.updateEstimateStatus(activeEstimate.id, statusOption)
+                                            }
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = idx,
+                                            count = primaryStatuses.size
+                                        ),
+                                        modifier = Modifier.testTag("estimate_status_${statusOption.wireValue}")
+                                    ) {
+                                        Text(
+                                            text = statusOption.shortLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            val daysLeft = activeEstimate.daysUntilPendingExpiry()
+                            if (daysLeft != null) {
+                                Text(
+                                    text = if (daysLeft <= 1) {
+                                        "Pending quote expires within 24 hrs and will auto-archive as Denied."
+                                    } else {
+                                        "Pending quotes auto-archive as Denied after 30 days ($daysLeft days left)."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (daysLeft <= 7) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = projectTitle,
+                            onValueChange = {
+                                if (canEditDetails) {
+                                    projectTitle = it
+                                    viewModel.updateEstimateHeader(clientName, jobAddress, it, scopeNotes)
+                                }
+                            },
+                            readOnly = !canEditDetails,
+                            label = { Text(stringResource(R.string.estimate_project_title)) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("project_title_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = clientName,
+                                onValueChange = {
+                                    if (canEditDetails) {
+                                        clientName = it
+                                        viewModel.updateEstimateHeader(it, jobAddress, projectTitle, scopeNotes)
+                                    }
+                                },
+                                readOnly = !canEditDetails,
+                                label = { Text(stringResource(R.string.estimate_client_name)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("client_name_input")
+                            )
+                            OutlinedTextField(
+                                value = jobAddress,
+                                onValueChange = {
+                                    if (canEditDetails) {
+                                        jobAddress = it
+                                        viewModel.updateEstimateHeader(clientName, it, projectTitle, scopeNotes)
+                                    }
+                                },
+                                readOnly = !canEditDetails,
+                                label = { Text(stringResource(R.string.estimate_job_address)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("job_address_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = scopeNotes,
+                            onValueChange = {
+                                // Only admins can change the scope; crew add field notes instead
+                                if (canEditDetails) {
+                                    scopeNotes = it
+                                    viewModel.updateEstimateHeader(clientName, jobAddress, projectTitle, it)
+                                }
+                            },
+                            readOnly = !canEditDetails,
+                            supportingText = if (canEditDetails) null else {
+                                { Text("Only admins can change the scope. Add what you find in Field → Quick Notes or a voice memo.") }
+                            },
+                            label = { Text(stringResource(R.string.estimate_scope_notes)) },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.estimate_scope_notes_placeholder),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            minLines = 3,
+                            maxLines = 6,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("scope_notes_input")
+                        )
+                    }
+                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(onClick = { showProjectDetails = false }) { Text("Done") }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showWeatherDetails) {
+        Dialog(onDismissRequest = { showWeatherDetails = false }) {
+            Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExteriorWeatherWarningCard(
+                        jobAddress = jobAddress.trim(),
+                        exteriorScope = state.exteriorScope,
+                        weatherState = state.weatherUiState,
+                        isOnline = state.priceBookSync.isOnline,
+                        onCheckWeather = { forceRefresh -> viewModel.checkProjectWeather(forceRefresh = forceRefresh) }
+                    )
+                    TextButton(onClick = { showWeatherDetails = false }, modifier = Modifier.align(Alignment.End)) { Text("Close") }
                 }
             }
         }
@@ -2755,3 +2816,81 @@ private fun PriceBookSyncCompactBanner(
     }
 }
 
+/** Quote tab: lock a finished estimate so nobody edits it by accident (admins can reopen). */
+@Composable
+private fun CloseOutEstimateCard(onCloseOut: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Done with this estimate?", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Close it out to lock it so nobody changes it by accident.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            InfoTip(HelpTopics.CloseOut)
+            OutlinedButton(onClick = { confirm = true }, modifier = Modifier.testTag("close_out_estimate_button")) {
+                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Close out")
+            }
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Close out this estimate?") },
+            text = { Text("Line items, prices, project details and status will be locked. An admin can reopen it any time.") },
+            confirmButton = { TextButton(onClick = { confirm = false; onCloseOut() }) { Text("Close out") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun ClosedOutEstimateBanner(canReopen: Boolean, onReopen: () -> Unit, onStartNewEstimate: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("closed_out_banner")
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(
+                    "Closed out — locked",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                InfoTip(HelpTopics.CloseOut)
+            }
+            Text(
+                "Nothing on this estimate can be changed until it's reopened.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canReopen) {
+                    OutlinedButton(onClick = onReopen) {
+                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reopen")
+                    }
+                }
+                Button(onClick = onStartNewEstimate) { Text("New estimate") }
+            }
+        }
+    }
+}
