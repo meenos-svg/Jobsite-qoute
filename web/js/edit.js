@@ -1,0 +1,146 @@
+// Office web app — writes. Each write uses exactly the fields the Firestore rules allow and bumps
+// clientUpdatedAtMs so the phone apps pick the change up (newest timestamp wins on the phones).
+import {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+const EPOCH_2024_MS = 1704067200000;
+
+/** Same scheme as the phone's UniqueIds: time-based with a random part, never collides across devices. */
+export function newLocalId() {
+  return (Date.now() - EPOCH_2024_MS) * 1024 + Math.floor(Math.random() * 1024);
+}
+
+export const WEB_STATUSES = [
+  ['draft', 'Draft'],
+  ['proposal_sent', 'Sent'],
+  ['completed', 'Completed'],
+  ['denied', 'Denied'],
+];
+
+export function makeWriter(db, ctx) {
+  const companyPath = () => ['companies', ctx.companyId];
+  const actor = () => ({ updatedByUid: ctx.uid(), updatedAt: serverTimestamp() });
+  const actorName = () => (ctx.displayName() || 'Office').slice(0, 120);
+
+  async function touchEstimate(est, extra = {}) {
+    const now = Date.now();
+    const payload = { ...extra, ...actor(), updatedByName: actorName(), clientUpdatedAtMs: now };
+    await updateDoc(doc(db, ...companyPath(), 'estimates', est._id), payload);
+    return { ...extra, updatedByName: payload.updatedByName, clientUpdatedAtMs: now };
+  }
+
+  return {
+    /** Project details: title, client, address, scope notes. */
+    saveDetails: (est, { projectTitle, clientName, jobAddress, scopeNotes }) => touchEstimate(est, {
+      projectTitle: projectTitle.slice(0, 200),
+      clientName: clientName.slice(0, 200),
+      jobAddress: jobAddress.slice(0, 300),
+      scopeNotes: scopeNotes.slice(0, 10000),
+    }),
+
+    setStatus: (est, status) => touchEstimate(est, { status }),
+
+    setArchived: (est, archived) => touchEstimate(est, { archived, archivedAtMs: archived ? Date.now() : null }),
+
+    /** Close out / reopen lives in the admin-only billing doc (keeps the T&M flag as it is). */
+    async setClosedOut(est, closedOut, current = {}) {
+      const ref = doc(db, ...companyPath(), 'billing', `job_${est.localId}`);
+      const now = Date.now();
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, { closedOut, clientUpdatedAtMs: now, ...actor() });
+      } else {
+        await setDoc(ref, {
+          companyId: ctx.companyId,
+          estimateLocalId: est.localId,
+          timeAndMaterials: !!current.timeAndMaterials,
+          closedOut,
+          crewCostPerHour: 0,
+          clientUpdatedAtMs: now,
+          createdAt: serverTimestamp(),
+          ...actor(),
+        });
+      }
+      return { ...current, estimateLocalId: est.localId, closedOut };
+    },
+
+    /** Add or update a line item, then bump the estimate so every phone refreshes its items. */
+    async saveLineItem(est, item, fields) {
+      const clean = {
+        category: (fields.category || 'General').trim().slice(0, 80) || 'General',
+        itemName: (fields.itemName || 'Line item').trim().slice(0, 200) || 'Line item',
+        qty: Math.min(1000000, Math.max(0, Number(fields.qty) || 0)),
+        unit: (fields.unit || 'each').trim().slice(0, 40) || 'each',
+        wastePct: Math.min(200, Math.max(0, Number(fields.wastePct) || 0)),
+        unitMaterialCost: Math.min(10000000, Math.max(0, Number(fields.unitMaterialCost) || 0)),
+        laborHours: Math.min(100000, Math.max(0, Number(fields.laborHours) || 0)),
+        hiddenInClientProposal: !!fields.hiddenInClientProposal,
+      };
+      let saved;
+      if (item) {
+        await updateDoc(doc(db, ...companyPath(), 'estimates', est._id, 'lineItems', item._id), { ...clean, ...actor() });
+        saved = { ...item, ...clean };
+      } else {
+        const localId = newLocalId();
+        const docId = `li_${localId}`;
+        const payload = {
+          companyId: ctx.companyId,
+          estimateLocalId: est.localId,
+          localId,
+          ...clean,
+          confidence: 'medium',
+          needsVerification: false,
+          verificationNote: '',
+          sortOrder: Math.min(10000, Math.max(0, Number(fields.sortOrder) || 0)),
+          createdAt: serverTimestamp(),
+          ...actor(),
+        };
+        await setDoc(doc(db, ...companyPath(), 'estimates', est._id, 'lineItems', docId), payload);
+        saved = { _id: docId, ...payload };
+      }
+      const estPatch = await touchEstimate(est);
+      return { item: saved, estPatch };
+    },
+
+    async deleteLineItem(est, item) {
+      await deleteDoc(doc(db, ...companyPath(), 'estimates', est._id, 'lineItems', item._id));
+      return touchEstimate(est);
+    },
+
+    /** Approve a change order or set it back to pending (admins). */
+    async setChangeOrderStatus(co, approved) {
+      const now = Date.now();
+      const patch = { status: approved ? 'approved' : 'pending_approval', approved_at_ms: approved ? now : null, clientUpdatedAtMs: now };
+      await updateDoc(doc(db, ...companyPath(), 'changeOrders', co._id), { ...patch, ...actor() });
+      return patch;
+    },
+
+    async saveChangeOrderText(co, { title, reason }) {
+      const now = Date.now();
+      const patch = { title: title.trim().slice(0, 200) || 'Change Order', reason_note: reason.slice(0, 2000), clientUpdatedAtMs: now };
+      await updateDoc(doc(db, ...companyPath(), 'changeOrders', co._id), { ...patch, ...actor() });
+      return patch;
+    },
+
+    /** Record money received on an invoice (amount is added, capped at the invoice total). */
+    async recordPayment(inv, amount) {
+      const total = Number(inv.total) || 0;
+      const paid = Math.min(total, (Number(inv.amountPaid) || 0) + Math.max(0, amount));
+      return this.setInvoicePaid(inv, paid);
+    },
+
+    async setInvoicePaid(inv, paidAmount) {
+      const total = Number(inv.total) || 0;
+      const now = Date.now();
+      const isPaid = total > 0 && paidAmount >= total - 0.005;
+      const patch = {
+        amountPaid: Math.round(Math.max(0, paidAmount) * 100) / 100,
+        paidAtMs: isPaid ? (inv.paidAtMs > 0 ? inv.paidAtMs : now) : 0,
+        clientUpdatedAtMs: now,
+      };
+      await updateDoc(doc(db, ...companyPath(), 'invoices', inv._id), { ...patch, ...actor() });
+      return patch;
+    },
+  };
+}
