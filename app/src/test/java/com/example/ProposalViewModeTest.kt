@@ -161,7 +161,7 @@ class ProposalViewModeTest {
         assertTrue(csv.contains("Initial Deposit"))
         assertTrue(csv.contains("Progress Draw"))
         assertTrue(csv.contains("Final Balance"))
-        assertTrue(csv.contains("Proposal valid for 30 days"))
+        assertTrue(csv.contains("Proposal valid for 14 days"))
         assertTrue(csv.contains("GRAND TOTAL,,${calc.grandTotal.toPlainString()}"))
 
         // Must strictly hide individual line items, unit prices, quantities, labor hours, hourly rates, and markups
