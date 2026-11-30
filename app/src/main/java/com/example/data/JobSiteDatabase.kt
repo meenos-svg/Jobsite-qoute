@@ -388,6 +388,31 @@ interface LaborEntryDao {
 }
 
 @Dao
+interface InvoiceDao {
+    @Query("SELECT * FROM invoices ORDER BY issuedAt DESC")
+    fun observeAll(): Flow<List<InvoiceEntity>>
+
+    @Query("SELECT * FROM invoices ORDER BY issuedAt DESC")
+    suspend fun getAllSnapshot(): List<InvoiceEntity>
+
+    @Query("SELECT * FROM invoices WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): InvoiceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(invoice: InvoiceEntity)
+
+    @Query("DELETE FROM invoices WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM invoices")
+    suspend fun deleteAll()
+
+    /** Changes only the billing flag (does not touch updatedAt, so it never looks like a scope edit). */
+    @Query("UPDATE estimates SET isTimeAndMaterials = :value WHERE id = :estimateId")
+    suspend fun setTimeAndMaterials(estimateId: Long, value: Boolean)
+}
+
+@Dao
 interface ChangeOrderDao {
     @Query("SELECT * FROM change_orders ORDER BY createdAt ASC, id ASC")
     fun observeAllChangeOrders(): Flow<List<ChangeOrderEntity>>
@@ -430,9 +455,10 @@ interface ChangeOrderDao {
         ClientEntity::class,
         EstimateTemplateEntity::class,
         EstimateTemplateItemEntity::class,
-        LaborEntryEntity::class
+        LaborEntryEntity::class,
+        InvoiceEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -444,6 +470,7 @@ abstract class JobSiteDatabase : RoomDatabase() {
     abstract fun jobReceiptDao(): JobReceiptDao
     abstract fun changeOrderDao(): ChangeOrderDao
     abstract fun laborEntryDao(): LaborEntryDao
+    abstract fun invoiceDao(): InvoiceDao
 
     companion object {
         @Volatile
@@ -764,6 +791,39 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE estimates ADD COLUMN isTimeAndMaterials INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `invoices` (
+                        `id` INTEGER NOT NULL,
+                        `estimateId` INTEGER NOT NULL,
+                        `invoiceNumber` TEXT NOT NULL,
+                        `issuedAt` INTEGER NOT NULL,
+                        `periodStartMs` INTEGER,
+                        `laborHours` REAL NOT NULL,
+                        `laborTotal` REAL NOT NULL,
+                        `materialCost` REAL NOT NULL,
+                        `materialTotal` REAL NOT NULL,
+                        `subtotal` REAL NOT NULL,
+                        `taxTotal` REAL NOT NULL,
+                        `total` REAL NOT NULL,
+                        `amountPaid` REAL NOT NULL,
+                        `paidAt` INTEGER,
+                        `notes` TEXT NOT NULL,
+                        `createdByName` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`estimateId`) REFERENCES `estimates`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_invoices_estimateId` ON `invoices` (`estimateId`)")
+            }
+        }
+
         val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -841,7 +901,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
-                        MIGRATION_20_21
+                        MIGRATION_20_21,
+                        MIGRATION_21_22
                     )
                     .build()
                     .also { INSTANCE = it }

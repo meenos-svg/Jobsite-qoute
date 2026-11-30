@@ -107,7 +107,9 @@ data class EstimateEntity(
     /** Optional scheduled / target start date (epoch ms at UTC midnight) for active field jobs. */
     val scheduledDateMs: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    /** Billed as Time & Materials: the P&L uses invoiced amounts and clocked hours instead of the quote. */
+    val isTimeAndMaterials: Boolean = false
 ) {
     val scheduled_date: Long?
         get() = scheduledDateMs
@@ -316,6 +318,45 @@ data class ProjectPhotoEntity(
  * One stretch of time a team member worked on a job. [endedAt] is null while they're on the clock.
  * Hours compare against the estimate's labor hours in P&L.
  */
+/** A saved Time & Materials invoice for a job (admin-only, synced under /companies/{id}/invoices). */
+@Entity(
+    tableName = "invoices",
+    foreignKeys = [
+        ForeignKey(
+            entity = EstimateEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["estimateId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["estimateId"])]
+)
+data class InvoiceEntity(
+    @PrimaryKey val id: Long = UniqueIds.next(),
+    val estimateId: Long,
+    val invoiceNumber: String,
+    val issuedAt: Long = System.currentTimeMillis(),
+    val periodStartMs: Long? = null,
+    val laborHours: Double = 0.0,
+    val laborTotal: Double = 0.0,
+    val materialCost: Double = 0.0,
+    val materialTotal: Double = 0.0,
+    /** Labor + materials, before sales tax. This is what the P&L counts as revenue. */
+    val subtotal: Double = 0.0,
+    val taxTotal: Double = 0.0,
+    val total: Double = 0.0,
+    /** Money collected toward this invoice so far. */
+    val amountPaid: Double = 0.0,
+    val paidAt: Long? = null,
+    val notes: String = "",
+    val createdByName: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val balanceDue: Double get() = (total - amountPaid).coerceAtLeast(0.0)
+    val isPaid: Boolean get() = total > 0.0 && amountPaid >= total - 0.005
+}
+
 @Entity(
     tableName = "labor_entries",
     foreignKeys = [

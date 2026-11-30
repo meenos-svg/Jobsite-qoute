@@ -65,3 +65,37 @@ class TmInvoiceTest {
         assertTrue(!inv.isEmpty)
     }
 }
+
+class TmPnlTest {
+    @Test
+    fun timeAndMaterialsJob_usesInvoicesReceiptsAndClockedHours() {
+        val est = com.example.data.EstimateEntity(id = 7L, projectTitle = "Leak repair", isTimeAndMaterials = true)
+        val start = 1_700_000_000_000L
+        val summary = com.example.domain.ProfitLossCalculator.calculate(
+            estimates = listOf(est),
+            allLineItems = emptyList(),
+            settings = com.example.data.GlobalSettings(),
+            statusFilter = com.example.domain.PnlStatusFilter.ALL,
+            timeframeFilter = com.example.domain.PnlTimeframeFilter.ALL_TIME,
+            allReceipts = listOf(JobReceiptEntity(estimateId = 7L, vendorName = "Lowe's", totalAmount = 200.0)),
+            allInvoices = listOf(
+                com.example.data.InvoiceEntity(
+                    estimateId = 7L, invoiceNumber = "INV-1",
+                    subtotal = 1000.0, taxTotal = 60.0, total = 1060.0, amountPaid = 500.0
+                )
+            ),
+            allLaborEntries = listOf(
+                LaborEntryEntity(estimateId = 7L, workerUid = "a", workerName = "A", startedAt = start, endedAt = start + 5 * 3_600_000L)
+            ),
+            crewCostPerHour = 40.0
+        )
+        val row = summary.jobRows.single()
+        assertTrue(row.isTimeAndMaterials)
+        assertEquals(BigDecimal("1000.00"), row.quotedRevenue)
+        assertEquals(BigDecimal("400.00"), row.actualJobCost)      // 200 receipts + 5h x 40
+        assertEquals(BigDecimal("600.00"), row.actualNetProfit)
+        assertEquals(BigDecimal("500.00"), summary.totalCollected)
+        assertEquals(BigDecimal("560.00"), summary.totalOutstanding)
+        assertTrue(!summary.missingCrewCost)
+    }
+}

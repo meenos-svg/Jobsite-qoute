@@ -242,7 +242,7 @@ fun TmInvoicePanel(
             ) {
                 Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Generate & share PDF")
+                Text("Save & share PDF")
             }
         }
     }

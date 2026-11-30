@@ -1,5 +1,8 @@
 package com.example.ui
 
+import com.example.data.UniqueIds
+import com.example.domain.TmInvoice
+import com.example.data.InvoiceEntity
 import kotlinx.coroutines.delay
 import com.example.domain.LaborInsightsSummary
 import com.example.domain.LaborInsightsCalculator
@@ -892,10 +895,23 @@ class JobSiteViewModel(
         Triple(statusFilter, timeframeFilter, marginPrefs)
     }
 
+    private data class PnlSourceRecords(
+        val receipts: List<JobReceiptEntity>,
+        val changeOrders: List<ChangeOrderEntity>,
+        val invoices: List<InvoiceEntity>,
+        val labor: List<LaborEntryEntity>,
+        val crewCostPerHour: Double
+    )
+
     private val pnlSourceRecordsFlow = combine(
         repository.allReceipts,
-        repository.allChangeOrders
-    ) { receipts, changeOrders -> receipts to changeOrders }
+        repository.allChangeOrders,
+        repository.observeInvoices(),
+        repository.observeLaborEntries(),
+        repository.crewCostPerHourFlow
+    ) { receipts, changeOrders, invoices, labor, crewCost ->
+        PnlSourceRecords(receipts, changeOrders, invoices, labor, crewCost)
+    }
 
     private val pnlBundleFlow = combine(
         repository.allEstimates,
@@ -904,7 +920,8 @@ class JobSiteViewModel(
         repository.settingsFlow,
         pnlFiltersAndMarginPrefsFlow
     ) { estimates, allLines, receiptsAndCos, settings, filtersAndPrefs ->
-        val (allReceipts, allChangeOrders) = receiptsAndCos
+        val allReceipts = receiptsAndCos.receipts
+        val allChangeOrders = receiptsAndCos.changeOrders
         val (statusFilter, timeframeFilter, prefs) = filtersAndPrefs
         val summary = ProfitLossCalculator.calculate(
             estimates = estimates,
@@ -914,7 +931,10 @@ class JobSiteViewModel(
             timeframeFilter = timeframeFilter,
             allReceipts = allReceipts,
             allChangeOrders = allChangeOrders,
-            costBasis = prefs.costBasis
+            costBasis = prefs.costBasis,
+            allInvoices = receiptsAndCos.invoices,
+            allLaborEntries = receiptsAndCos.labor,
+            crewCostPerHour = receiptsAndCos.crewCostPerHour
         )
         val marginHealth = ActiveMarginHealthCalculator.calculate(
             estimates = estimates,
@@ -4745,6 +4765,131 @@ class JobSiteViewModel(
 
     private fun todayIsoDate(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    // ------------------------------------------------------------------
+    // Saved invoices, T&M billing and crew cost (admins only)
+    // ------------------------------------------------------------------
+
+    val invoices: StateFlow<List<InvoiceEntity>> = repository.observeInvoices()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val crewCostPerHour: StateFlow<Double> = repository.crewCostPerHourFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0.0)
+
+    /** Saves (or updates, same invoice # on the same job) a generated T&M invoice. Returns via callback. */
+    fun saveTmInvoice(estimateId: Long, invoice: TmInvoice, onSaved: (InvoiceEntity) -> Unit = {}) {
+        if (!requireAdminPermission("save invoices")) return
+        viewModelScope.launch {
+            val number = invoice.options.invoiceNumber.trim()
+            val existing = repository.getAllInvoicesSnapshot()
+                .firstOrNull { it.estimateId == estimateId && it.invoiceNumber.equals(number, ignoreCase = true) }
+            val now = System.currentTimeMillis()
+            val paid = maxOf(invoice.paymentsReceived.toDouble(), existing?.amountPaid ?: 0.0)
+            val total = invoice.total.toDouble()
+            val entity = InvoiceEntity(
+                id = existing?.id ?: UniqueIds.next(),
+                estimateId = estimateId,
+                invoiceNumber = number,
+                issuedAt = invoice.options.issuedAtMs,
+                periodStartMs = invoice.options.periodStartMs,
+                laborHours = invoice.laborHours,
+                laborTotal = invoice.laborTotal.toDouble(),
+                materialCost = invoice.materialCost.toDouble(),
+                materialTotal = invoice.materialTotal.toDouble(),
+                subtotal = invoice.subtotal.toDouble(),
+                taxTotal = invoice.tax.toDouble(),
+                total = total,
+                amountPaid = paid,
+                paidAt = if (total > 0.0 && paid >= total - 0.005) (existing?.paidAt ?: now) else null,
+                notes = invoice.options.notes.trim(),
+                createdByName = existing?.createdByName ?: resolveCurrentUserDisplayLabel(),
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            repository.upsertInvoice(entity)
+            cloudSyncCoordinator?.pushInvoiceNow(entity)
+            // An invoice from the T&M builder means this job is billed Time & Materials
+            val est = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }?.estimate
+            if (est != null && !est.isTimeAndMaterials) {
+                repository.setEstimateTimeAndMaterials(estimateId, true)
+                cloudSyncCoordinator?.pushJobBillingNow(estimateId, true)
+            }
+            _snackbarEvents.tryEmit(
+                if (existing != null) "Invoice $number updated — P&L refreshed." else "Invoice $number saved — now counted on the P&L."
+            )
+            onSaved(entity)
+        }
+    }
+
+    fun recordInvoicePayment(invoiceId: Long, amount: Double) {
+        if (!requireAdminPermission("record payments")) return
+        if (!amount.isFinite() || amount <= 0.0) return
+        viewModelScope.launch {
+            val inv = repository.getInvoice(invoiceId) ?: return@launch
+            val now = System.currentTimeMillis()
+            val paid = minOf(inv.amountPaid + amount, inv.total)
+            val updated = inv.copy(
+                amountPaid = paid,
+                paidAt = if (paid >= inv.total - 0.005) (inv.paidAt ?: now) else inv.paidAt,
+                updatedAt = now
+            )
+            repository.upsertInvoice(updated)
+            cloudSyncCoordinator?.pushInvoiceNow(updated)
+            _snackbarEvents.tryEmit(
+                if (updated.isPaid) "Invoice ${inv.invoiceNumber} marked paid."
+                else "Payment recorded. Balance ${EstimateCalculator.formatCurrency(updated.balanceDue)}."
+            )
+        }
+    }
+
+    fun markInvoicePaid(invoiceId: Long) {
+        if (!requireAdminPermission("record payments")) return
+        viewModelScope.launch {
+            val inv = repository.getInvoice(invoiceId) ?: return@launch
+            val now = System.currentTimeMillis()
+            val updated = inv.copy(amountPaid = inv.total, paidAt = inv.paidAt ?: now, updatedAt = now)
+            repository.upsertInvoice(updated)
+            cloudSyncCoordinator?.pushInvoiceNow(updated)
+            _snackbarEvents.tryEmit("Invoice ${inv.invoiceNumber} marked paid.")
+        }
+    }
+
+    fun markInvoiceUnpaid(invoiceId: Long) {
+        if (!requireAdminPermission("record payments")) return
+        viewModelScope.launch {
+            val inv = repository.getInvoice(invoiceId) ?: return@launch
+            val updated = inv.copy(amountPaid = 0.0, paidAt = null, updatedAt = System.currentTimeMillis())
+            repository.upsertInvoice(updated)
+            cloudSyncCoordinator?.pushInvoiceNow(updated)
+        }
+    }
+
+    fun deleteInvoice(invoiceId: Long) {
+        if (!requireAdminPermission("delete invoices")) return
+        viewModelScope.launch {
+            repository.deleteInvoice(invoiceId)
+            cloudSyncCoordinator?.deleteInvoiceNow(invoiceId)
+            _snackbarEvents.tryEmit("Invoice deleted.")
+        }
+    }
+
+    fun setJobTimeAndMaterials(estimateId: Long, value: Boolean) {
+        if (!requireAdminPermission("change billing type")) return
+        viewModelScope.launch {
+            repository.setEstimateTimeAndMaterials(estimateId, value)
+            cloudSyncCoordinator?.pushJobBillingNow(estimateId, value)
+        }
+    }
+
+    fun setCrewCostPerHour(costPerHour: Double) {
+        if (!requireAdminPermission("set crew cost")) return
+        if (!costPerHour.isFinite() || costPerHour < 0.0) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            repository.setCrewCost(costPerHour, now)
+            cloudSyncCoordinator?.pushCrewCostNow(costPerHour, now)
+        }
+    }
 
     fun applyScannedReceiptToPriceBook() {
         if (_receiptSyncStatus.value is ReceiptSyncStatus.Syncing) return

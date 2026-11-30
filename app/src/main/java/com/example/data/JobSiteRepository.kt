@@ -34,6 +34,7 @@ class JobSiteRepository(
     private val projectPhotoDao = database.projectPhotoDao()
     private val jobReceiptDao = database.jobReceiptDao()
     private val laborEntryDao = database.laborEntryDao()
+    private val invoiceDao = database.invoiceDao()
     private val changeOrderDao = database.changeOrderDao()
 
     val allEstimates: Flow<List<EstimateEntity>> = estimateDao.observeAllEstimates()
@@ -151,6 +152,7 @@ class JobSiteRepository(
         changeOrderDao.deleteAllChangeOrders()
         jobReceiptDao.deleteAllReceipts()
         laborEntryDao.deleteAll()
+        invoiceDao.deleteAll()
         estimateDao.deleteAllEstimates()
         clientDao.deleteAllClients()
         priceBookDao.deleteAllPriceBookItems()
@@ -223,7 +225,9 @@ class JobSiteRepository(
             entity.copy(
                 photoPathsSerialized = existing.photoPathsSerialized,
                 approvedScopeJson = preservedApprovedJson,
-                approvedAtMs = preservedApprovedAt
+                approvedAtMs = preservedApprovedAt,
+                // Billing mode syncs separately (admin-only); never reset it from an estimate update
+                isTimeAndMaterials = existing.isTimeAndMaterials
             )
         } else {
             entity
@@ -1110,6 +1114,26 @@ class JobSiteRepository(
         if (estimateDao.getEstimateById(entry.estimateId) != null) {
             laborEntryDao.upsert(entry); true
         } else false
+
+    // --- Invoices & billing (Time & Materials) ---
+    fun observeInvoices(): Flow<List<InvoiceEntity>> = invoiceDao.observeAll()
+    suspend fun getAllInvoicesSnapshot(): List<InvoiceEntity> = invoiceDao.getAllSnapshot()
+    suspend fun getInvoice(id: Long): InvoiceEntity? = invoiceDao.getById(id)
+    suspend fun upsertInvoice(invoice: InvoiceEntity) = invoiceDao.upsert(invoice)
+    suspend fun deleteInvoice(id: Long) = invoiceDao.deleteById(id)
+
+    /** Remote invoices can arrive before their estimate; skip those until the estimate syncs. */
+    suspend fun upsertInvoiceFromCloud(invoice: InvoiceEntity): Boolean =
+        if (estimateDao.getEstimateById(invoice.estimateId) != null) {
+            invoiceDao.upsert(invoice); true
+        } else false
+
+    suspend fun setEstimateTimeAndMaterials(estimateId: Long, value: Boolean) =
+        invoiceDao.setTimeAndMaterials(estimateId, value)
+
+    val crewCostPerHourFlow: Flow<Double> = settingsStore.crewCostPerHourFlow
+    suspend fun getCrewCost(): Pair<Double, Long> = settingsStore.getCrewCost()
+    suspend fun setCrewCost(costPerHour: Double, updatedAt: Long) = settingsStore.setCrewCost(costPerHour, updatedAt)
 
     suspend fun loadPdfBytes(uri: Uri, maxBytes: Int = 15 * 1024 * 1024): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {

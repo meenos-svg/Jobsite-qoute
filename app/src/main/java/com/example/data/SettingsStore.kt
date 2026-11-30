@@ -51,6 +51,8 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_GEMINI_KEY_UID = stringPreferencesKey("admin_custom_gemini_key_uid")
         val CUSTOM_GEMINI_KEY_COMPANY_ID = stringPreferencesKey("admin_custom_gemini_key_company_id")
         val CUSTOM_GEMINI_TEST_STATUS = stringPreferencesKey("admin_custom_gemini_test_status")
+        val CREW_COST_PER_HOUR = doublePreferencesKey("crew_cost_per_hour")
+        val CREW_COST_UPDATED_AT = longPreferencesKey("crew_cost_updated_at")
         val CUSTOM_GEMINI_TEST_MESSAGE = stringPreferencesKey("admin_custom_gemini_test_message")
         val CUSTOM_GEMINI_TESTED_AT_MS = longPreferencesKey("admin_custom_gemini_tested_at_ms")
     }
@@ -82,6 +84,23 @@ class SettingsStore(private val context: Context) {
             contractorLogoPath = prefs[Keys.CONTRACTOR_LOGO_PATH] ?: defaults.contractorLogoPath,
             contractorLogoDataUrl = prefs[Keys.CONTRACTOR_LOGO_DATA_URL] ?: defaults.contractorLogoDataUrl
         )
+    }
+
+    /** What one crew hour costs the company (wages + burden). Used for T&M job profit on the P&L. */
+    val crewCostPerHourFlow: Flow<Double> = context.jobSiteDataStore.data.map { prefs ->
+        prefs[Keys.CREW_COST_PER_HOUR] ?: 0.0
+    }
+
+    suspend fun getCrewCost(): Pair<Double, Long> {
+        val prefs = context.jobSiteDataStore.data.first()
+        return (prefs[Keys.CREW_COST_PER_HOUR] ?: 0.0) to (prefs[Keys.CREW_COST_UPDATED_AT] ?: 0L)
+    }
+
+    suspend fun setCrewCost(costPerHour: Double, updatedAt: Long) {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.CREW_COST_PER_HOUR] = costPerHour.coerceAtLeast(0.0)
+            prefs[Keys.CREW_COST_UPDATED_AT] = updatedAt
+        }
     }
 
     val activeEstimateIdFlow: Flow<Long?> = context.jobSiteDataStore.data.map { prefs ->
