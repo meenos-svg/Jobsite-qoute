@@ -1436,7 +1436,7 @@ data class CloudInvoice(
 
 /**
  * Admin-only billing info under `/companies/{companyId}/billing/{docId}`:
- * `job_<estimateId>` marks a job as Time & Materials; `settings` holds the crew cost per hour.
+ * `job_<estimateId>` marks a job as Time & Materials and/or closed out; `settings` holds the crew cost per hour.
  */
 data class CloudBilling(
     @DocumentId val id: String = "",
@@ -1444,17 +1444,19 @@ data class CloudBilling(
     val updatedByUid: String = "",
     val estimateLocalId: Long = 0L,
     val timeAndMaterials: Boolean = false,
+    val closedOut: Boolean = false,
     val crewCostPerHour: Double = 0.0,
     val clientUpdatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     companion object {
-        fun jobMap(companyId: String, updatedByUid: String, estimateId: Long, timeAndMaterials: Boolean, updatedAtMs: Long): Map<String, Any> = mapOf(
+        fun jobMap(companyId: String, updatedByUid: String, estimateId: Long, timeAndMaterials: Boolean, closedOut: Boolean, updatedAtMs: Long): Map<String, Any> = mapOf(
             "companyId" to companyId.clampStr(128),
             "updatedByUid" to updatedByUid.clampStr(128),
             "estimateLocalId" to estimateId.coerceAtLeast(1L),
             "timeAndMaterials" to timeAndMaterials,
+            "closedOut" to closedOut,
             "crewCostPerHour" to 0.0,
             "clientUpdatedAtMs" to updatedAtMs.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -1465,6 +1467,7 @@ data class CloudBilling(
             "updatedByUid" to updatedByUid.clampStr(128),
             "estimateLocalId" to 0L,
             "timeAndMaterials" to false,
+            "closedOut" to false,
             "crewCostPerHour" to crewCostPerHour.safeMoney(),
             "clientUpdatedAtMs" to updatedAtMs.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()

@@ -410,6 +410,9 @@ interface InvoiceDao {
     /** Changes only the billing flag (does not touch updatedAt, so it never looks like a scope edit). */
     @Query("UPDATE estimates SET isTimeAndMaterials = :value WHERE id = :estimateId")
     suspend fun setTimeAndMaterials(estimateId: Long, value: Boolean)
+
+    @Query("UPDATE estimates SET isClosedOut = :value WHERE id = :estimateId")
+    suspend fun setClosedOut(estimateId: Long, value: Boolean)
 }
 
 @Dao
@@ -458,7 +461,7 @@ interface ChangeOrderDao {
         LaborEntryEntity::class,
         InvoiceEntity::class
     ],
-    version = 22,
+    version = 23,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -791,6 +794,12 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE estimates ADD COLUMN isClosedOut INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_21_22 = object : Migration(21, 22) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE estimates ADD COLUMN isTimeAndMaterials INTEGER NOT NULL DEFAULT 0")
@@ -902,7 +911,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_18_19,
                         MIGRATION_19_20,
                         MIGRATION_20_21,
-                        MIGRATION_21_22
+                        MIGRATION_21_22,
+                        MIGRATION_22_23
                     )
                     .build()
                     .also { INSTANCE = it }

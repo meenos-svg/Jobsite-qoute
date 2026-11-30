@@ -60,8 +60,7 @@ enum class EstimateWorkspaceSection(val label: String) {
     QUOTE("Quote"),
     SCOPE("Scope"),
     FIELD("Field"),
-    INVOICE("Invoice"),
-    DETAILS("Details")
+    INVOICE("Invoice")
 }
 
 /**
@@ -81,7 +80,6 @@ fun EstimateWorkspaceHeaderBar(
     activeSection: EstimateWorkspaceSection,
     lineItemCount: Int,
     fieldCaptureCount: Int,
-    hasWeatherAlert: Boolean,
     onSelectSection: (EstimateWorkspaceSection) -> Unit,
     onUpdateStatus: (EstimateStatus) -> Unit,
     onUpdateScopeStatus: (ScopeStatus) -> Unit,
@@ -97,8 +95,7 @@ fun EstimateWorkspaceHeaderBar(
     } else {
         listOf(
             EstimateWorkspaceSection.SCOPE,
-            EstimateWorkspaceSection.FIELD,
-            EstimateWorkspaceSection.DETAILS
+            EstimateWorkspaceSection.FIELD
         )
     }
 
@@ -255,7 +252,6 @@ fun EstimateWorkspaceHeaderBar(
                         EstimateWorkspaceSection.SCOPE -> "Scope"
                         EstimateWorkspaceSection.FIELD -> if (fieldCaptureCount > 0) "Field ($fieldCaptureCount)" else "Field"
                         EstimateWorkspaceSection.INVOICE -> "Invoice"
-                        EstimateWorkspaceSection.DETAILS -> if (hasWeatherAlert) "Details • !" else "Details"
                     }
                     SegmentedButton(
                         selected = activeSection == section,

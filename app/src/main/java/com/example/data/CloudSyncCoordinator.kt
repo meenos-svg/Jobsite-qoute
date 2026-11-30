@@ -651,9 +651,14 @@ class CloudSyncCoordinator(
         return res
     }
 
-    suspend fun pushJobBillingNow(estimateId: Long, timeAndMaterials: Boolean): Result<Unit> {
+    /** Uploads a job's T&M + closed-out flags, read from the phone's copy of the estimate. */
+    suspend fun pushJobBillingNow(estimateId: Long): Result<Unit> {
         if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
-        val res = cloudRepository.upsertJobBilling(currentUserId, companyId, estimateId, timeAndMaterials, System.currentTimeMillis())
+        val est = localRepository.getEstimate(estimateId)
+            ?: return Result.failure(IllegalStateException("Estimate $estimateId not found."))
+        val res = cloudRepository.upsertJobBilling(
+            currentUserId, companyId, estimateId, est.isTimeAndMaterials, est.isClosedOut, System.currentTimeMillis()
+        )
         if (res.isFailure) Log.w(SYNC_TAG, "Job billing $estimateId not synced: ${res.exceptionOrNull()?.message}")
         return res
     }
@@ -2015,12 +2020,15 @@ class CloudSyncCoordinator(
                                     if (est != null && est.isTimeAndMaterials != doc.timeAndMaterials) {
                                         localRepository.setEstimateTimeAndMaterials(est.id, doc.timeAndMaterials)
                                     }
+                                    if (est != null && est.isClosedOut != doc.closedOut) {
+                                        localRepository.setEstimateClosedOut(est.id, doc.closedOut)
+                                    }
                                 }
                             }
-                            // Push T&M flags set on this phone that the cloud doesn't have yet
+                            // Push T&M / closed-out flags set on this phone that the cloud doesn't have yet
                             estimatesById.values
-                                .filter { it.isTimeAndMaterials && it.id !in remoteJobIds }
-                                .forEach { pushJobBillingNow(it.id, true) }
+                                .filter { (it.isTimeAndMaterials || it.isClosedOut) && it.id !in remoteJobIds }
+                                .forEach { pushJobBillingNow(it.id) }
                             if (remote.none { it.id == CloudDocIds.BILLING_SETTINGS_DOC_ID }) {
                                 val (localCost, localUpdated) = localRepository.getCrewCost()
                                 if (localUpdated > 0L) pushCrewCostNow(localCost, localUpdated)

@@ -190,6 +190,19 @@ fun HubTabScreen(
             )
         }
 
+        // 1b. Jobsite weather-proof check for the open estimate's address (moved from the old Details tab)
+        state.activeEstimate?.let { est ->
+            item(key = "hub_exterior_weather_check") {
+                ExteriorWeatherWarningCard(
+                    jobAddress = est.jobAddress.trim(),
+                    exteriorScope = state.exteriorScope,
+                    weatherState = state.weatherUiState,
+                    isOnline = state.priceBookSync.isOnline,
+                    onCheckWeather = { forceRefresh -> viewModel.checkProjectWeather(forceRefresh = forceRefresh) }
+                )
+            }
+        }
+
         // 2. Accepted & Active Jobs Card (ordered by scheduled_date)
         item(key = "hub_accepted_jobs_card") {
             HubAcceptedJobsCard(

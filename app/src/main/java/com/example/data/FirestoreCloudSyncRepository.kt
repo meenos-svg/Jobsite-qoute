@@ -1576,13 +1576,13 @@ class FirestoreCloudSyncRepository(
         }
     }
 
-    suspend fun upsertJobBilling(userId: String, companyId: String, estimateId: Long, timeAndMaterials: Boolean, updatedAtMs: Long): Result<Unit> =
+    suspend fun upsertJobBilling(userId: String, companyId: String, estimateId: Long, timeAndMaterials: Boolean, closedOut: Boolean, updatedAtMs: Long): Result<Unit> =
         runCatching { requireUserId(userId) }.fold(
             onSuccess = { uid ->
                 upsertBillingDoc(
                     companyId,
                     CloudDocIds.jobBillingDocId(estimateId),
-                    CloudBilling.jobMap(companyId, uid, estimateId, timeAndMaterials, updatedAtMs)
+                    CloudBilling.jobMap(companyId, uid, estimateId, timeAndMaterials, closedOut, updatedAtMs)
                 )
             },
             onFailure = { Result.failure(it) }

@@ -1535,11 +1535,12 @@ class JobSiteViewModel(
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
-            repository.createNewEstimate(
+            val newId = repository.createNewEstimate(
                 projectTitle = title,
                 createdByName = actorName,
                 createdByUid = actorUid
             )
+            if (newId > 0L) _pendingProjectDetailsEstimateId.value = newId
             _scopeAiState.value = AiTaskState.Idle
             _proposalScopeAiState.value = AiTaskState.Idle
             _snackbarEvents.tryEmit("Created new estimate.")
@@ -4812,7 +4813,7 @@ class JobSiteViewModel(
             val est = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }?.estimate
             if (est != null && !est.isTimeAndMaterials) {
                 repository.setEstimateTimeAndMaterials(estimateId, true)
-                cloudSyncCoordinator?.pushJobBillingNow(estimateId, true)
+                cloudSyncCoordinator?.pushJobBillingNow(estimateId)
             }
             _snackbarEvents.tryEmit(
                 if (existing != null) "Invoice $number updated — P&L refreshed." else "Invoice $number saved — now counted on the P&L."
@@ -4877,8 +4878,26 @@ class JobSiteViewModel(
         if (!requireAdminPermission("change billing type")) return
         viewModelScope.launch {
             repository.setEstimateTimeAndMaterials(estimateId, value)
-            cloudSyncCoordinator?.pushJobBillingNow(estimateId, value)
+            cloudSyncCoordinator?.pushJobBillingNow(estimateId)
         }
+    }
+
+    /** Close out (lock) or reopen an estimate. Synced to other admins through the billing collection. */
+    fun setEstimateClosedOut(estimateId: Long, closed: Boolean) {
+        if (!requireAdminPermission(if (closed) "close out estimates" else "reopen estimates")) return
+        viewModelScope.launch {
+            repository.setEstimateClosedOut(estimateId, closed)
+            cloudSyncCoordinator?.pushJobBillingNow(estimateId)
+            _snackbarEvents.tryEmit(if (closed) "Estimate closed out and locked." else "Estimate reopened for editing.")
+        }
+    }
+
+    private val _pendingProjectDetailsEstimateId = MutableStateFlow<Long?>(null)
+    /** Set right after "New Estimate" so the Estimate screen opens the project details window. */
+    val pendingProjectDetailsEstimateId: StateFlow<Long?> = _pendingProjectDetailsEstimateId.asStateFlow()
+
+    fun consumePendingProjectDetails() {
+        _pendingProjectDetailsEstimateId.value = null
     }
 
     fun setCrewCostPerHour(costPerHour: Double) {

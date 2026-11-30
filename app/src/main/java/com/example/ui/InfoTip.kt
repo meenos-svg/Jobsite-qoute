@@ -193,6 +193,10 @@ object HelpTopics {
         "labor_insights", "Labor insights",
         "Compares clocked hours with estimated labor on jobs marked Completed. Time is clocked per job, so each job's hours are split across its trades by their estimated share. Adjust updates labor on that trade's Price Book items for future bids."
     )
+    val CloseOut = HelpTopic(
+        "close_out", "Close out an estimate",
+        "Locks the estimate (line items, prices, project details and status) so nobody changes it by accident — works on drafts too. Tap Reopen on the Quote tab to edit again. Only admins can close out or reopen."
+    )
     val TmBilling = HelpTopic(
         "tm_billing", "Time & Materials job",
         "Turn this on for jobs you bill by the hour. The P&L then counts what you invoiced (before tax) as revenue, your logged receipts as material cost, and clocked hours times your crew cost per hour as labor cost, instead of the quoted price. Saving a T&M invoice turns it on automatically."
