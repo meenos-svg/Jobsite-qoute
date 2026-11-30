@@ -996,7 +996,7 @@ object ProposalExporter {
         return lines
     }
 
-    private fun loadLogoBitmap(logoPath: String, logoDataUrl: String = ""): Bitmap? {
+    internal fun loadLogoBitmap(logoPath: String, logoDataUrl: String = ""): Bitmap? {
         if (logoPath.isNotBlank()) {
             val file = File(logoPath)
             if (file.exists() && file.isFile) {
