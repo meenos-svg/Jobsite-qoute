@@ -17,6 +17,7 @@ class JobsFolderTest {
         // No status may land in ARCHIVED by status alone (archiving is a separate flag)
         EstimateStatus.entries.forEach { status ->
             assert(JobsFolder.forStatus(status) != JobsFolder.ARCHIVED)
+            assert(JobsFolder.forStatus(status) != JobsFolder.EXPIRED)
         }
     }
 }

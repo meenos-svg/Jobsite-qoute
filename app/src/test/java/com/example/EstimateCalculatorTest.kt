@@ -370,7 +370,7 @@ class EstimateCalculatorTest {
     }
 
     @Test
-    fun pendingEstimate_expiresAfter30DaysAndDeniedExcludedFromWonTotals() {
+    fun sentEstimate_expiresAfter14DaysAndDeniedExcludedFromWonTotals() {
         val nowMs = 1_800_000_000_000L
         val dayMs = 24L * 60L * 60L * 1000L
 
@@ -379,14 +379,14 @@ class EstimateCalculatorTest {
             projectTitle = "Old Pending Quote",
             status = EstimateStatus.PROPOSAL_SENT.wireValue,
             isArchived = false,
-            updatedAt = nowMs - (30L * dayMs)
+            updatedAt = nowMs - (14L * dayMs)
         )
         val pending29Days = EstimateEntity(
             id = 2,
             projectTitle = "Recent Pending Quote",
-            status = EstimateStatus.DRAFT.wireValue,
+            status = EstimateStatus.PROPOSAL_SENT.wireValue,
             isArchived = false,
-            updatedAt = nowMs - (29L * dayMs)
+            updatedAt = nowMs - (13L * dayMs)
         )
         val accepted45Days = EstimateEntity(
             id = 3,
@@ -410,6 +410,10 @@ class EstimateCalculatorTest {
         assertFalse(accepted45Days.isExpiredPending(nowMs))
         assertNull(accepted45Days.daysUntilPendingExpiry(nowMs))
         assertFalse(alreadyArchivedPending.isExpiredPending(nowMs))
+        // Drafts never expire
+        val oldDraft = EstimateEntity(id = 5, status = EstimateStatus.DRAFT.wireValue, updatedAt = nowMs - (60L * dayMs))
+        assertFalse(oldDraft.isExpiredPending(nowMs))
+        assertNull(oldDraft.daysUntilPendingExpiry(nowMs))
 
         // Verify Denied status wire parsing & exclusion from Approved/Won P&L filter
         assertEquals(EstimateStatus.DENIED, EstimateStatus.fromWire("denied"))

@@ -53,7 +53,7 @@ object ProposalExporter {
     private const val COL_LABOR_USD_RIGHT = MARGIN + 440f
 
     const val STANDARD_PAYMENT_TERMS =
-        "Proposal valid for 30 days. Work begins upon signed acceptance and initial deposit. Any scope additions or unforeseen site conditions will be documented in a written Change Order prior to execution."
+        "Proposal valid for 14 days. Work begins upon signed acceptance and initial deposit. Any scope additions or unforeseen site conditions will be documented in a written Change Order prior to execution."
 
     /**
      * Computes a clean 50% / 25% / 25% contractor payment schedule that reconciles
@@ -922,7 +922,7 @@ object ProposalExporter {
         canvas.drawText("CLIENT ACCEPTANCE & AUTHORIZATION", MARGIN, y, sectionTitle)
         y += 14f
         val acceptanceCopy = wrapText(
-            "Proposal valid for 30 days from date above. By signing below, the client approves the scope of work, total contract pricing, payment schedule, and any listed site verification items.",
+            "Proposal valid for 14 days from date above. By signing below, the client approves the scope of work, total contract pricing, payment schedule, and any listed site verification items.",
             mutedPaint,
             CONTENT_WIDTH
         )

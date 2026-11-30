@@ -917,7 +917,7 @@ fun ClientProposalDocumentCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "This proposal is valid for 30 days. Signing below authorizes work under the scope, payment schedule, and verification notes listed above.",
+                        text = "This proposal is valid for 14 days. Signing below authorizes work under the scope, payment schedule, and verification notes listed above.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

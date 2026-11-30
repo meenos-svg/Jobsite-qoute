@@ -1540,12 +1540,12 @@ fun EstimateTabScreen(
                             if (daysLeft != null) {
                                 Text(
                                     text = if (daysLeft <= 1) {
-                                        "Pending quote expires within 24 hrs and will auto-archive as Denied."
+                                        "This quote expires within 24 hrs and will move to Expired."
                                     } else {
-                                        "Pending quotes auto-archive as Denied after 30 days ($daysLeft days left)."
+                                        "Sent quotes are valid ${EstimateEntity.PENDING_EXPIRY_DAYS} days, then move to Expired ($daysLeft days left)."
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (daysLeft <= 7) {
+                                    color = if (daysLeft <= 3) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant

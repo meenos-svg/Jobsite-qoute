@@ -620,7 +620,7 @@ fun JobSiteApp(
     if (showEstimateSwitcher) {
         EstimateSwitcherSheet(
             activeSummaries = state.activeEstimateSummaries,
-            archivedSummaries = state.archivedEstimateSummaries,
+            allArchivedSummaries = state.archivedEstimateSummaries,
             activeEstimateId = state.activeEstimate?.id,
             isAdmin = state.cloudSyncState.isAdmin,
             pendingChangeOrderRequests = if (state.cloudSyncState.isAdmin) {
