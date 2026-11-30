@@ -5,6 +5,11 @@ import com.example.domain.PnlDashboardSummary
 import com.example.domain.ProfitLossCalculator
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1116,96 +1121,109 @@ class CloudSyncCoordinator(
                 currentSettings
             }
 
-            // Merge Cloud -> Local Room (newer timestamp wins; cloud records missing locally get inserted)
-            val localClientsById = localRepository.getAllClientsSnapshot().associateBy { it.id }
-            cloudSnapshot.clients.forEach { cloudClient ->
-                if (cloudClient.localId >= 1L) {
-                    val local = localClientsById[cloudClient.localId]
-                    if (local == null || cloudClient.clientUpdatedAtMs >= local.updatedAt) {
-                        localRepository.upsertClientFromCloud(cloudClient.toLocalEntity())
-                    }
-                }
-            }
-
-            val localPriceBookById = localRepository.getPriceBookSnapshot()
-                .associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
-            cloudSnapshot.priceBook.forEach { cloudPb ->
-                val resolvedId = cloudPb.resolvedLowesItemNumber()
-                if (resolvedId.isNotBlank()) {
-                    val local = localPriceBookById[resolvedId]
-                    val remoteUpdatedMs = cloudPb.effectiveLastUpdatedMs()
-                    if (local == null || remoteUpdatedMs >= local.lastUpdated) {
-                        localRepository.upsertPriceBookItem(cloudPb.toLocalEntity())
-                    }
-                }
-            }
-
-            val localTemplatesById = localRepository.getAllTemplatesSnapshot().associateBy { it.id }
-            cloudSnapshot.templates.forEach { cloudTpl ->
-                if (cloudTpl.localId >= 1L) {
-                    val local = localTemplatesById[cloudTpl.localId]
-                    if (local == null || cloudTpl.clientUpdatedAtMs >= local.updatedAt) {
-                        localRepository.upsertTemplateFromCloud(cloudTpl.toLocalEntity())
-                    }
-                    cloudSnapshot.templateItemsByTemplateLocalId[cloudTpl.localId].orEmpty().forEach { item ->
-                        if (item.localId >= 1L) {
-                            localRepository.upsertTemplateItemFromCloud(item.toLocalEntity())
+            // All cloud -> phone writes happen in ONE local transaction: much faster than a
+            // separate disk write (and screen refresh) for every record.
+            localRepository.runInTransaction {
+                // Merge Cloud -> Local Room (newer timestamp wins; cloud records missing locally get inserted)
+                val localClientsById = localRepository.getAllClientsSnapshot().associateBy { it.id }
+                cloudSnapshot.clients.forEach { cloudClient ->
+                    if (cloudClient.localId >= 1L) {
+                        val local = localClientsById[cloudClient.localId]
+                        if (local == null || cloudClient.clientUpdatedAtMs >= local.updatedAt) {
+                            localRepository.upsertClientFromCloud(cloudClient.toLocalEntity())
                         }
                     }
                 }
-            }
 
-            val localEstimatesById = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
-            cloudSnapshot.estimates.forEach { cloudEst ->
-                if (cloudEst.localId >= 1L) {
-                    val local = localEstimatesById[cloudEst.localId]
-                    if (local == null || cloudEst.clientUpdatedAtMs >= local.updatedAt) {
-                        localRepository.upsertEstimateFromCloud(
-                            cloudEst.toLocalEntity(existingLocalPhotoPaths = local?.photoPathsSerialized.orEmpty())
-                        )
-                    }
-                    cloudSnapshot.lineItemsByEstimateLocalId[cloudEst.localId].orEmpty().forEach { li ->
-                        if (li.localId >= 1L) {
-                            localRepository.upsertLineItemFromCloud(li.toLocalEntity())
+                val localPriceBookById = localRepository.getPriceBookSnapshot()
+                    .associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
+                cloudSnapshot.priceBook.forEach { cloudPb ->
+                    val resolvedId = cloudPb.resolvedLowesItemNumber()
+                    if (resolvedId.isNotBlank()) {
+                        val local = localPriceBookById[resolvedId]
+                        val remoteUpdatedMs = cloudPb.effectiveLastUpdatedMs()
+                        if (local == null || remoteUpdatedMs >= local.lastUpdated) {
+                            localRepository.upsertPriceBookItem(cloudPb.toLocalEntity())
                         }
                     }
                 }
-            }
 
-            // Merge job receipts & change orders AFTER estimates are present locally so foreign-key constraints are satisfied
-            val mergedEstimateIds = localRepository.getAllEstimatesSnapshot().map { it.id }.toSet()
-            val localReceiptsById = localRepository.getAllReceiptsSnapshot().associateBy { it.id }
-            cloudSnapshot.receipts.forEach { cloudRec ->
-                if (cloudRec.localId >= 1L && cloudRec.estimateLocalId in mergedEstimateIds) {
-                    val local = localReceiptsById[cloudRec.localId]
-                    if (local == null || cloudRec.clientUpdatedAtMs >= local.updatedAt) {
-                        localRepository.upsertReceiptFromCloud(
-                            cloudRec.toLocalEntity(existingLocalPhotoPath = local?.photoPath.orEmpty())
+                val localTemplatesById = localRepository.getAllTemplatesSnapshot().associateBy { it.id }
+                val localTemplateItemsById = localRepository.getAllTemplateItemsSnapshot().associateBy { it.id }
+                cloudSnapshot.templates.forEach { cloudTpl ->
+                    if (cloudTpl.localId >= 1L) {
+                        val local = localTemplatesById[cloudTpl.localId]
+                        if (local == null || cloudTpl.clientUpdatedAtMs >= local.updatedAt) {
+                            localRepository.upsertTemplateFromCloud(cloudTpl.toLocalEntity())
+                        }
+                        cloudSnapshot.templateItemsByTemplateLocalId[cloudTpl.localId].orEmpty().forEach { item ->
+                            if (item.localId >= 1L) {
+                                val entity = item.toLocalEntity()
+                                if (localTemplateItemsById[entity.id] != entity) {
+                                    localRepository.upsertTemplateItemFromCloud(entity)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val localEstimatesById = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                val localLineItemsById = localRepository.getAllLineItemsSnapshot().associateBy { it.id }
+                cloudSnapshot.estimates.forEach { cloudEst ->
+                    if (cloudEst.localId >= 1L) {
+                        val local = localEstimatesById[cloudEst.localId]
+                        if (local == null || cloudEst.clientUpdatedAtMs >= local.updatedAt) {
+                            localRepository.upsertEstimateFromCloud(
+                                cloudEst.toLocalEntity(existingLocalPhotoPaths = local?.photoPathsSerialized.orEmpty())
+                            )
+                        }
+                        cloudSnapshot.lineItemsByEstimateLocalId[cloudEst.localId].orEmpty().forEach { li ->
+                            if (li.localId >= 1L) {
+                                val entity = li.toLocalEntity()
+                                // Skip rows that are already identical on this phone
+                                if (localLineItemsById[entity.id] != entity) {
+                                    localRepository.upsertLineItemFromCloud(entity)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Merge job receipts & change orders AFTER estimates are present locally so foreign-key constraints are satisfied
+                val mergedEstimateIds = localRepository.getAllEstimatesSnapshot().map { it.id }.toSet()
+                val localReceiptsById = localRepository.getAllReceiptsSnapshot().associateBy { it.id }
+                cloudSnapshot.receipts.forEach { cloudRec ->
+                    if (cloudRec.localId >= 1L && cloudRec.estimateLocalId in mergedEstimateIds) {
+                        val local = localReceiptsById[cloudRec.localId]
+                        if (local == null || cloudRec.clientUpdatedAtMs >= local.updatedAt) {
+                            localRepository.upsertReceiptFromCloud(
+                                cloudRec.toLocalEntity(existingLocalPhotoPath = local?.photoPath.orEmpty())
+                            )
+                        }
+                    }
+                }
+
+                val localChangeOrdersById = localRepository.getAllChangeOrdersSnapshot().associateBy { it.id }
+                cloudSnapshot.changeOrders.forEach { cloudCo ->
+                    if (cloudCo.localId >= 1L && cloudCo.estimateLocalId in mergedEstimateIds) {
+                        val local = localChangeOrdersById[cloudCo.localId]
+                        if (local == null || cloudCo.clientUpdatedAtMs >= local.updatedAt) {
+                            localRepository.upsertChangeOrderFromCloud(cloudCo.toLocalEntity())
+                        }
+                    }
+                }
+
+                val localPhotosByRemote = localRepository.getAllProjectPhotosSnapshot()
+                    .filter { it.remotePhotoId.isNotBlank() }
+                    .associateBy { it.remotePhotoId }
+                cloudSnapshot.jobPhotos.forEach { cloudPhoto ->
+                    if (cloudPhoto.estimateLocalId in mergedEstimateIds) {
+                        val docId = cloudPhoto.photoId.ifBlank { cloudPhoto.id }
+                        val existingLocal = localPhotosByRemote[docId]
+                        localRepository.upsertProjectPhotoFromCloud(
+                            cloudPhoto.toLocalEntity(existingLocalFilePath = existingLocal?.filePath.orEmpty())
                         )
                     }
-                }
-            }
-
-            val localChangeOrdersById = localRepository.getAllChangeOrdersSnapshot().associateBy { it.id }
-            cloudSnapshot.changeOrders.forEach { cloudCo ->
-                if (cloudCo.localId >= 1L && cloudCo.estimateLocalId in mergedEstimateIds) {
-                    val local = localChangeOrdersById[cloudCo.localId]
-                    if (local == null || cloudCo.clientUpdatedAtMs >= local.updatedAt) {
-                        localRepository.upsertChangeOrderFromCloud(cloudCo.toLocalEntity())
-                    }
-                }
-            }
-
-            val localPhotosByRemote = localRepository.getAllProjectPhotosSnapshot()
-                .filter { it.remotePhotoId.isNotBlank() }
-                .associateBy { it.remotePhotoId }
-            cloudSnapshot.jobPhotos.forEach { cloudPhoto ->
-                if (cloudPhoto.estimateLocalId in mergedEstimateIds) {
-                    val docId = cloudPhoto.photoId.ifBlank { cloudPhoto.id }
-                    val existingLocal = localPhotosByRemote[docId]
-                    localRepository.upsertProjectPhotoFromCloud(
-                        cloudPhoto.toLocalEntity(existingLocalFilePath = existingLocal?.filePath.orEmpty())
-                    )
                 }
             }
 
@@ -1217,7 +1235,7 @@ class CloudSyncCoordinator(
 
             val finalClients = localRepository.getAllClientsSnapshot()
             val cloudClientsById = cloudSnapshot.clients.associateBy { it.localId }
-            finalClients.forEach { client ->
+            forEachParallel(finalClients) { client ->
                 val remote = cloudClientsById[client.id]
                 if (remote == null || client.updatedAt > remote.clientUpdatedAtMs) {
                     cloudRepository.upsertClient(currentUserId, companyId, client)
@@ -1254,7 +1272,7 @@ class CloudSyncCoordinator(
                 .flatten()
                 .map { it.templateLocalId to it.localId }
                 .toSet()
-            finalTemplateItems.forEach { item ->
+            forEachParallel(finalTemplateItems) { item ->
                 if (item.templateId !in failedTemplateIds && (item.templateId to item.id) !in cloudTplItemIds) {
                     cloudRepository.upsertTemplateItem(currentUserId, companyId, item)
                         .onFailure { if (firstError == null) firstError = it }
@@ -1264,8 +1282,8 @@ class CloudSyncCoordinator(
             val finalEstimates = localRepository.getAllEstimatesSnapshot()
             val finalLineItems = localRepository.getAllLineItemsSnapshot()
             val cloudEstById = cloudSnapshot.estimates.associateBy { it.localId }
-            val failedEstimateIds = mutableSetOf<Long>()
-            finalEstimates.forEach { est ->
+            val failedEstimateIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            forEachParallel(finalEstimates) { est ->
                 val remote = cloudEstById[est.id]
                 if (remote == null || est.updatedAt > remote.clientUpdatedAtMs) {
                     cloudRepository.upsertEstimate(currentUserId, companyId, est)
@@ -1279,7 +1297,7 @@ class CloudSyncCoordinator(
                 .flatten()
                 .map { it.estimateLocalId to it.localId }
                 .toSet()
-            finalLineItems.forEach { li ->
+            forEachParallel(finalLineItems) { li ->
                 if (li.estimateId !in failedEstimateIds && (li.estimateId to li.id) !in cloudLineItemIds) {
                     cloudRepository.upsertLineItem(currentUserId, companyId, li)
                         .onFailure { if (firstError == null) firstError = it }
@@ -1288,7 +1306,7 @@ class CloudSyncCoordinator(
 
             val finalReceipts = localRepository.getAllReceiptsSnapshot()
             val cloudReceiptsById = cloudSnapshot.receipts.associateBy { it.localId }
-            finalReceipts.forEach { rec ->
+            forEachParallel(finalReceipts) { rec ->
                 if (rec.estimateId !in failedEstimateIds) {
                     val remote = cloudReceiptsById[rec.id]
                     if (remote == null || rec.updatedAt > remote.clientUpdatedAtMs) {
@@ -1300,7 +1318,7 @@ class CloudSyncCoordinator(
 
             val finalChangeOrders = localRepository.getAllChangeOrdersSnapshot()
             val cloudChangeOrdersById = cloudSnapshot.changeOrders.associateBy { it.localId }
-            finalChangeOrders.forEach { co ->
+            forEachParallel(finalChangeOrders) { co ->
                 if (co.estimateId !in failedEstimateIds) {
                     val remote = cloudChangeOrdersById[co.id]
                     if (remote == null || co.updatedAt > remote.clientUpdatedAtMs) {
@@ -1315,7 +1333,7 @@ class CloudSyncCoordinator(
                 .map { it.photoId.ifBlank { it.id } }
                 .filter { it.isNotBlank() }
                 .toSet()
-            finalPhotos.forEach { photo ->
+            forEachParallel(finalPhotos, parallelism = 4) { photo ->
                 if (photo.estimateId !in failedEstimateIds) {
                     val docId = CloudDocIds.jobPhotoDocId(photo.remotePhotoId, photo.id)
                     if (docId !in cloudPhotoIds) {
@@ -1403,6 +1421,16 @@ class CloudSyncCoordinator(
             delay(250L)
             applyingRemoteSnapshot = false
         }
+    }
+
+    /** Sends uploads a few at a time instead of strictly one after another. */
+    private suspend fun <T> forEachParallel(
+        items: Iterable<T>,
+        parallelism: Int = 8,
+        block: suspend (T) -> Unit
+    ) = coroutineScope {
+        val permits = Semaphore(parallelism)
+        items.map { item -> launch { permits.withPermit { block(item) } } }.joinAll()
     }
 
     private fun startRealtimeCloudListeners() {
