@@ -6,6 +6,8 @@ import com.example.data.EstimateLineItemEntity
 import com.example.data.EstimateStatus
 import com.example.data.GlobalSettings
 import com.example.data.JobReceiptEntity
+import com.example.data.LaborEntryEntity
+import com.example.data.InvoiceEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -102,7 +104,15 @@ data class JobPnlRow(
     val actualMarginPct: Double = marginPct,
     val approvedChangeOrderCount: Int = 0,
     val approvedChangeOrderRevenue: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-    val approvedChangeOrderCost: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+    val approvedChangeOrderCost: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    /** Time & Materials job: revenue = invoiced (pre-tax), cost = receipts + clocked hours × crew cost. */
+    val isTimeAndMaterials: Boolean = false,
+    val invoiceCount: Int = 0,
+    val invoicedTotal: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val collected: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val outstanding: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val clockedHours: Double = 0.0,
+    val clockedLaborCost: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
 ) {
     val isLowMargin: Boolean
         get() = quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPct < 20.0
@@ -175,7 +185,13 @@ data class PnlDashboardSummary(
     val actualNetProfit: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val actualProfitMarginPct: Double = 0.0,
     val totalApprovedChangeOrderCount: Int = 0,
-    val totalApprovedChangeOrderRevenue: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+    val totalApprovedChangeOrderRevenue: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val timeAndMaterialsJobCount: Int = 0,
+    val totalInvoiced: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val totalCollected: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val totalOutstanding: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    /** True when a T&M job has clocked hours but no crew cost per hour is set (labor cost shows as $0). */
+    val missingCrewCost: Boolean = false
 ) {
     val hasActualReceipts: Boolean
         get() = totalReceiptsCount > 0
@@ -219,9 +235,15 @@ object ProfitLossCalculator {
         allReceipts: List<JobReceiptEntity> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
         allChangeOrders: List<ChangeOrderEntity> = emptyList(),
-        costBasis: PnlCostBasis = PnlCostBasis.QUOTED
+        costBasis: PnlCostBasis = PnlCostBasis.QUOTED,
+        allInvoices: List<InvoiceEntity> = emptyList(),
+        allLaborEntries: List<LaborEntryEntity> = emptyList(),
+        crewCostPerHour: Double = 0.0
     ): PnlDashboardSummary {
         val linesByEstimate = allLineItems.groupBy { it.estimateId }
+        val invoicesByEstimate = allInvoices.groupBy { it.estimateId }
+        val laborByEstimate = allLaborEntries.groupBy { it.estimateId }
+        val crewRate = BigDecimal.valueOf(if (crewCostPerHour.isFinite()) crewCostPerHour.coerceAtLeast(0.0) else 0.0)
         val receiptsByEstimate = allReceipts.groupBy { it.estimateId }
         val changeOrdersByEstimate = allChangeOrders.groupBy { it.estimateId }
         val cutoffMs = computeTimeframeStartMs(timeframeFilter, nowMs)
@@ -265,6 +287,18 @@ object ProfitLossCalculator {
             val actualProfit = revenue.subtract(actualCost).setScale(2, RoundingMode.HALF_UP)
             val actualMargin = computeMarginPct(actualProfit, revenue)
             val approvedCoItemsCount = coSummary.approvedChangeOrders.sumOf { it.itemCount }
+
+            if (est.isTimeAndMaterials) {
+                return@map timeAndMaterialsRow(
+                    est = est,
+                    invoices = invoicesByEstimate[est.id].orEmpty(),
+                    labor = laborByEstimate[est.id].orEmpty(),
+                    receiptSpend = receiptSpend,
+                    receiptCount = jobReceipts.size,
+                    crewRate = crewRate,
+                    nowMs = nowMs
+                )
+            }
 
             JobPnlRow(
                 estimate = est,
@@ -322,7 +356,16 @@ object ProfitLossCalculator {
         val totalApprovedCoRev = jobRows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.approvedChangeOrderRevenue) }
             .setScale(2, RoundingMode.HALF_UP)
 
+        val tmRows = jobRows.filter { it.isTimeAndMaterials }
+        fun sumOf(rows: List<JobPnlRow>, pick: (JobPnlRow) -> BigDecimal) =
+            rows.fold(BigDecimal.ZERO) { acc, r -> acc.add(pick(r)) }.setScale(2, RoundingMode.HALF_UP)
+
         return PnlDashboardSummary(
+            timeAndMaterialsJobCount = tmRows.size,
+            totalInvoiced = sumOf(tmRows) { it.invoicedTotal },
+            totalCollected = sumOf(tmRows) { it.collected },
+            totalOutstanding = sumOf(tmRows) { it.outstanding },
+            missingCrewCost = crewRate.signum() == 0 && tmRows.any { it.clockedHours > 0.0 },
             costBasis = costBasis,
             totalRevenue = totalRevenue,
             totalCosts = totalCosts,
@@ -340,6 +383,51 @@ object ProfitLossCalculator {
             actualProfitMarginPct = actualOverallMargin,
             totalApprovedChangeOrderCount = totalApprovedCoCount,
             totalApprovedChangeOrderRevenue = totalApprovedCoRev
+        )
+    }
+
+    private fun timeAndMaterialsRow(
+        est: EstimateEntity,
+        invoices: List<InvoiceEntity>,
+        labor: List<LaborEntryEntity>,
+        receiptSpend: BigDecimal,
+        receiptCount: Int,
+        crewRate: BigDecimal,
+        nowMs: Long
+    ): JobPnlRow {
+        fun money(v: Double) = BigDecimal.valueOf(if (v.isFinite()) v.coerceAtLeast(0.0) else 0.0)
+        val revenue = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(i.subtotal)) }.setScale(2, RoundingMode.HALF_UP)
+        val invoiced = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(i.total)) }.setScale(2, RoundingMode.HALF_UP)
+        val collected = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(minOf(i.amountPaid, i.total))) }.setScale(2, RoundingMode.HALF_UP)
+        val hours = labor.filter { !it.isRunning }.sumOf { it.hours(nowMs) }
+        val laborCost = crewRate.multiply(BigDecimal.valueOf(hours)).setScale(2, RoundingMode.HALF_UP)
+        val cost = receiptSpend.add(laborCost).setScale(2, RoundingMode.HALF_UP)
+        val profit = revenue.subtract(cost).setScale(2, RoundingMode.HALF_UP)
+        val margin = computeMarginPct(profit, revenue)
+        return JobPnlRow(
+            estimate = est,
+            status = est.estimateStatus(),
+            quotedRevenue = revenue,
+            quotedWithTax = invoiced,
+            // A T&M job has no quote to compare against: quoted and actual views show the same numbers
+            jobCost = cost,
+            netProfit = profit,
+            marginPct = margin,
+            itemCount = invoices.size,
+            estimatedMaterialCost = receiptSpend,
+            estimatedLaborCost = laborCost,
+            actualReceiptSpend = receiptSpend,
+            receiptCount = receiptCount,
+            actualJobCost = cost,
+            actualNetProfit = profit,
+            actualMarginPct = margin,
+            isTimeAndMaterials = true,
+            invoiceCount = invoices.size,
+            invoicedTotal = invoiced,
+            collected = collected,
+            outstanding = invoiced.subtract(collected).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
+            clockedHours = hours,
+            clockedLaborCost = laborCost
         )
     }
 

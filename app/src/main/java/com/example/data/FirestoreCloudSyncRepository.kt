@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
@@ -113,6 +114,12 @@ class FirestoreCloudSyncRepository(
 
     private fun laborEntriesCol(companyId: String) =
         companyDoc(companyId).collection("laborEntries")
+
+    private fun invoicesCol(companyId: String) =
+        companyDoc(companyId).collection("invoices")
+
+    private fun billingCol(companyId: String) =
+        companyDoc(companyId).collection("billing")
 
     private fun jobsCol(companyId: String) =
         companyDoc(companyId).collection("jobs")
@@ -1489,6 +1496,109 @@ class FirestoreCloudSyncRepository(
             Result.failure(e)
         }
     }
+
+    // --- Invoices & billing (admin-only collections) ---
+
+    fun observeInvoices(userId: String, companyId: String): Flow<List<CloudInvoice>> = flow {
+        val uid = requireUserId(userId)
+        val path = "companies/$companyId/invoices"
+        emitAll(
+            invoicesCol(companyId)
+                .snapshots()
+                .map { snap -> snap.toObjects(CloudInvoice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleFlowError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertInvoice(userId: String, companyId: String, entity: InvoiceEntity): Result<Unit> {
+        val docId = CloudDocIds.invoiceDocId(entity.id)
+        val path = "companies/$companyId/invoices/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            upsertPreservingCreatedAt(
+                docRef = invoicesCol(companyId).document(docId),
+                createPayload = CloudInvoice.createMap(companyId, uid, entity),
+                updatePayload = CloudInvoice.updateMap(uid, entity)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInvoice(userId: String, companyId: String, localId: Long): Result<Unit> {
+        val docId = CloudDocIds.invoiceDocId(localId)
+        val path = "companies/$companyId/invoices/$docId"
+        return try {
+            requireUserId(userId)
+            invoicesCol(companyId).document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeBilling(userId: String, companyId: String): Flow<List<CloudBilling>> = flow {
+        val uid = requireUserId(userId)
+        val path = "companies/$companyId/billing"
+        emitAll(
+            billingCol(companyId)
+                .snapshots()
+                .map { snap -> snap.toObjects(CloudBilling::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleFlowError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    private suspend fun upsertBillingDoc(companyId: String, docId: String, payload: Map<String, Any>): Result<Unit> {
+        val path = "companies/$companyId/billing/$docId"
+        return try {
+            upsertPreservingCreatedAt(
+                docRef = billingCol(companyId).document(docId),
+                createPayload = payload + mapOf("createdAt" to FieldValue.serverTimestamp()),
+                updatePayload = payload
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertJobBilling(userId: String, companyId: String, estimateId: Long, timeAndMaterials: Boolean, updatedAtMs: Long): Result<Unit> =
+        runCatching { requireUserId(userId) }.fold(
+            onSuccess = { uid ->
+                upsertBillingDoc(
+                    companyId,
+                    CloudDocIds.jobBillingDocId(estimateId),
+                    CloudBilling.jobMap(companyId, uid, estimateId, timeAndMaterials, updatedAtMs)
+                )
+            },
+            onFailure = { Result.failure(it) }
+        )
+
+    suspend fun upsertBillingSettings(userId: String, companyId: String, crewCostPerHour: Double, updatedAtMs: Long): Result<Unit> =
+        runCatching { requireUserId(userId) }.fold(
+            onSuccess = { uid ->
+                upsertBillingDoc(
+                    companyId,
+                    CloudDocIds.BILLING_SETTINGS_DOC_ID,
+                    CloudBilling.settingsMap(companyId, uid, crewCostPerHour, updatedAtMs)
+                )
+            },
+            onFailure = { Result.failure(it) }
+        )
 
     suspend fun deleteReceipt(userId: String, companyId: String, receiptLocalId: Long): Result<Unit> {
         val docId = CloudDocIds.receiptDocId(receiptLocalId)

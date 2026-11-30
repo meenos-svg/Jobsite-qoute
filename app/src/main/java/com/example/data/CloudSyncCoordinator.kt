@@ -632,6 +632,39 @@ class CloudSyncCoordinator(
         return res
     }
 
+    @Volatile private var syncedInvoiceIds: Set<Long> = emptySet()
+
+    /** Uploads a saved invoice (admins only). Failures are logged quietly and retried on the next change. */
+    suspend fun pushInvoiceNow(invoice: InvoiceEntity): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.upsertInvoice(currentUserId, companyId, invoice)
+        if (res.isSuccess) syncedInvoiceIds = syncedInvoiceIds + invoice.id
+        else Log.w(SYNC_TAG, "Invoice ${invoice.id} not synced yet: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
+    suspend fun deleteInvoiceNow(invoiceId: Long): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.deleteInvoice(currentUserId, companyId, invoiceId)
+        if (res.isSuccess) syncedInvoiceIds = syncedInvoiceIds - invoiceId
+        else Log.w(SYNC_TAG, "Invoice $invoiceId delete not synced: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
+    suspend fun pushJobBillingNow(estimateId: Long, timeAndMaterials: Boolean): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.upsertJobBilling(currentUserId, companyId, estimateId, timeAndMaterials, System.currentTimeMillis())
+        if (res.isFailure) Log.w(SYNC_TAG, "Job billing $estimateId not synced: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
+    suspend fun pushCrewCostNow(costPerHour: Double, updatedAtMs: Long): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.upsertBillingSettings(currentUserId, companyId, costPerHour, updatedAtMs)
+        if (res.isFailure) Log.w(SYNC_TAG, "Crew cost not synced: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
     suspend fun deleteJobPhotoNow(photo: ProjectPhotoEntity): Result<Unit> = syncMutex.withLock {
         if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
         val docId = photo.remotePhotoId.ifBlank { CloudDocIds.jobPhotoDocId("", photo.id) }
@@ -1925,6 +1958,77 @@ class CloudSyncCoordinator(
                     }
             }
         )
+
+        // 6c. Saved invoices + billing flags (admin-only). Crew can't read these, and until the updated
+        //     rules are published nobody can, so errors are logged quietly instead of flagging the sync.
+        if (_syncState.value.isAdmin) {
+            activeJobs.add(
+                scope.launch {
+                    cloudRepository.observeInvoices(currentUserId, companyId)
+                        .catch { error -> Log.w(SYNC_TAG, "Invoices listener unavailable: ${error.message}") }
+                        .collectLatest { remote ->
+                            if (isStopped) return@collectLatest
+                            val localById = localRepository.getAllInvoicesSnapshot().associateBy { it.id }
+                            val remoteIds = remote.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                            remote.forEach { cloud ->
+                                if (cloud.localId < 1L) return@forEach
+                                val local = localById[cloud.localId]
+                                if (local == null || cloud.clientUpdatedAtMs > local.updatedAt) {
+                                    if (localRepository.upsertInvoiceFromCloud(cloud.toLocalEntity())) {
+                                        syncedInvoiceIds = syncedInvoiceIds + cloud.localId
+                                    }
+                                } else {
+                                    syncedInvoiceIds = syncedInvoiceIds + cloud.localId
+                                    if (local.updatedAt > cloud.clientUpdatedAtMs) pushInvoiceNow(local)
+                                }
+                            }
+                            (syncedInvoiceIds - remoteIds).forEach { removedId ->
+                                localRepository.deleteInvoice(removedId)
+                                syncedInvoiceIds = syncedInvoiceIds - removedId
+                            }
+                            // Catch up invoices saved offline or before the rules were published
+                            localById.values
+                                .filter { it.id !in remoteIds && it.id !in syncedInvoiceIds }
+                                .forEach { pushInvoiceNow(it) }
+                        }
+                }
+            )
+            activeJobs.add(
+                scope.launch {
+                    cloudRepository.observeBilling(currentUserId, companyId)
+                        .catch { error -> Log.w(SYNC_TAG, "Billing listener unavailable: ${error.message}") }
+                        .collectLatest { remote ->
+                            if (isStopped) return@collectLatest
+                            val estimatesById = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
+                            val remoteJobIds = mutableSetOf<Long>()
+                            remote.forEach { doc ->
+                                if (doc.id == CloudDocIds.BILLING_SETTINGS_DOC_ID) {
+                                    val (localCost, localUpdated) = localRepository.getCrewCost()
+                                    if (doc.clientUpdatedAtMs > localUpdated) {
+                                        localRepository.setCrewCost(doc.crewCostPerHour, doc.clientUpdatedAtMs)
+                                    } else if (localUpdated > doc.clientUpdatedAtMs) {
+                                        pushCrewCostNow(localCost, localUpdated)
+                                    }
+                                } else if (doc.estimateLocalId >= 1L) {
+                                    remoteJobIds += doc.estimateLocalId
+                                    val est = estimatesById[doc.estimateLocalId]
+                                    if (est != null && est.isTimeAndMaterials != doc.timeAndMaterials) {
+                                        localRepository.setEstimateTimeAndMaterials(est.id, doc.timeAndMaterials)
+                                    }
+                                }
+                            }
+                            // Push T&M flags set on this phone that the cloud doesn't have yet
+                            estimatesById.values
+                                .filter { it.isTimeAndMaterials && it.id !in remoteJobIds }
+                                .forEach { pushJobBillingNow(it.id, true) }
+                            if (remote.none { it.id == CloudDocIds.BILLING_SETTINGS_DOC_ID }) {
+                                val (localCost, localUpdated) = localRepository.getCrewCost()
+                                if (localUpdated > 0L) pushCrewCostNow(localCost, localUpdated)
+                            }
+                        }
+                }
+            )
+        }
 
         // 7. Company Change Orders real-time listener (mid-job extras synced across all team members)
         activeJobs.add(

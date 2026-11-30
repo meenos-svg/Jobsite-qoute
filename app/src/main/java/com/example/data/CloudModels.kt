@@ -51,6 +51,9 @@ object CloudDocIds {
     fun receiptDocId(localId: Long): String = "rec_${localId.coerceAtLeast(1L)}"
     fun changeOrderDocId(localId: Long): String = "co_${localId.coerceAtLeast(1L)}"
     fun laborEntryDocId(localId: Long): String = "lab_${localId.coerceAtLeast(1L)}"
+    fun invoiceDocId(localId: Long): String = "inv_${localId.coerceAtLeast(1L)}"
+    fun jobBillingDocId(estimateLocalId: Long): String = "job_${estimateLocalId.coerceAtLeast(1L)}"
+    const val BILLING_SETTINGS_DOC_ID: String = "settings"
 
     fun generateRemotePhotoId(): String {
         val raw = UUID.randomUUID().toString().replace("-", "").take(12)
@@ -1347,6 +1350,125 @@ data class CloudLaborEntry(
             )
 
         fun updateMap(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> = common(updatedByUid, e)
+    }
+}
+
+private fun Double.safeMoney(): Double = if (isFinite()) coerceIn(0.0, 100_000_000.0) else 0.0
+
+/** Saved T&M invoice, stored under `/companies/{companyId}/invoices/{inv_<id>}` (admins only). */
+data class CloudInvoice(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val updatedByUid: String = "",
+    val localId: Long = 0L,
+    val estimateLocalId: Long = 0L,
+    val invoiceNumber: String = "",
+    val issuedAtMs: Long = 0L,
+    val periodStartMs: Long = 0L,
+    val laborHours: Double = 0.0,
+    val laborTotal: Double = 0.0,
+    val materialCost: Double = 0.0,
+    val materialTotal: Double = 0.0,
+    val subtotal: Double = 0.0,
+    val taxTotal: Double = 0.0,
+    val total: Double = 0.0,
+    val amountPaid: Double = 0.0,
+    val paidAtMs: Long = 0L,
+    val notes: String = "",
+    val createdByName: String = "",
+    val clientUpdatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toLocalEntity(): InvoiceEntity = InvoiceEntity(
+        id = localId.coerceAtLeast(1L),
+        estimateId = estimateLocalId.coerceAtLeast(1L),
+        invoiceNumber = invoiceNumber,
+        issuedAt = issuedAtMs,
+        periodStartMs = periodStartMs.takeIf { it > 0L },
+        laborHours = laborHours,
+        laborTotal = laborTotal,
+        materialCost = materialCost,
+        materialTotal = materialTotal,
+        subtotal = subtotal,
+        taxTotal = taxTotal,
+        total = total,
+        amountPaid = amountPaid,
+        paidAt = paidAtMs.takeIf { it > 0L },
+        notes = notes,
+        createdByName = createdByName,
+        createdAt = createdAt?.toDate()?.time ?: issuedAtMs,
+        updatedAt = clientUpdatedAtMs.takeIf { it > 0L } ?: updatedAt?.toDate()?.time ?: issuedAtMs
+    )
+
+    companion object {
+        private fun common(updatedByUid: String, e: InvoiceEntity): Map<String, Any> = mapOf(
+            "updatedByUid" to updatedByUid.clampStr(128),
+            "estimateLocalId" to e.estimateId.coerceAtLeast(1L),
+            "invoiceNumber" to e.invoiceNumber.trim().clampStr(40),
+            "issuedAtMs" to e.issuedAt.coerceAtLeast(0L),
+            "periodStartMs" to (e.periodStartMs ?: 0L).coerceAtLeast(0L),
+            "laborHours" to e.laborHours.safeMoney(),
+            "laborTotal" to e.laborTotal.safeMoney(),
+            "materialCost" to e.materialCost.safeMoney(),
+            "materialTotal" to e.materialTotal.safeMoney(),
+            "subtotal" to e.subtotal.safeMoney(),
+            "taxTotal" to e.taxTotal.safeMoney(),
+            "total" to e.total.safeMoney(),
+            "amountPaid" to e.amountPaid.safeMoney(),
+            "paidAtMs" to (e.paidAt ?: 0L).coerceAtLeast(0L),
+            "notes" to e.notes.trim().clampStr(1000),
+            "createdByName" to e.createdByName.trim().clampStr(120),
+            "clientUpdatedAtMs" to e.updatedAt.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        fun createMap(companyId: String, updatedByUid: String, e: InvoiceEntity): Map<String, Any> =
+            common(updatedByUid, e) + mapOf(
+                "companyId" to companyId.clampStr(128),
+                "localId" to e.id.coerceAtLeast(1L),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+        fun updateMap(updatedByUid: String, e: InvoiceEntity): Map<String, Any> = common(updatedByUid, e)
+    }
+}
+
+/**
+ * Admin-only billing info under `/companies/{companyId}/billing/{docId}`:
+ * `job_<estimateId>` marks a job as Time & Materials; `settings` holds the crew cost per hour.
+ */
+data class CloudBilling(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val updatedByUid: String = "",
+    val estimateLocalId: Long = 0L,
+    val timeAndMaterials: Boolean = false,
+    val crewCostPerHour: Double = 0.0,
+    val clientUpdatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        fun jobMap(companyId: String, updatedByUid: String, estimateId: Long, timeAndMaterials: Boolean, updatedAtMs: Long): Map<String, Any> = mapOf(
+            "companyId" to companyId.clampStr(128),
+            "updatedByUid" to updatedByUid.clampStr(128),
+            "estimateLocalId" to estimateId.coerceAtLeast(1L),
+            "timeAndMaterials" to timeAndMaterials,
+            "crewCostPerHour" to 0.0,
+            "clientUpdatedAtMs" to updatedAtMs.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        fun settingsMap(companyId: String, updatedByUid: String, crewCostPerHour: Double, updatedAtMs: Long): Map<String, Any> = mapOf(
+            "companyId" to companyId.clampStr(128),
+            "updatedByUid" to updatedByUid.clampStr(128),
+            "estimateLocalId" to 0L,
+            "timeAndMaterials" to false,
+            "crewCostPerHour" to crewCostPerHour.safeMoney(),
+            "clientUpdatedAtMs" to updatedAtMs.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
     }
 }
 

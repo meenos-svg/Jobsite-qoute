@@ -228,6 +228,8 @@ fun EstimateTabScreen(
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
     val laborEntries by viewModel.laborEntries.collectAsState()
+    val savedInvoices by viewModel.invoices.collectAsState()
+    val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()
     // Clock reminders need notification permission on Android 13+; asked the first time a clock starts.
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1137,6 +1139,14 @@ fun EstimateTabScreen(
 
                     EstimateWorkspaceSection.INVOICE -> {
                         if (activeEstimate != null && isAdmin) {
+                            item(key = "invoice_billing") {
+                                JobBillingCard(
+                                    isTimeAndMaterials = activeEstimate.isTimeAndMaterials,
+                                    crewCostPerHour = crewCostPerHour,
+                                    onSetTimeAndMaterials = { viewModel.setJobTimeAndMaterials(activeEstimate.id, it) },
+                                    onSetCrewCost = { viewModel.setCrewCostPerHour(it) }
+                                )
+                            }
                             item(key = "invoice_tm_panel") {
                                 TmInvoicePanel(
                                     estimate = activeEstimate,
@@ -1145,9 +1155,19 @@ fun EstimateTabScreen(
                                     receipts = state.activeJobReceipts.filter { it.estimateId == activeEstimate.id },
                                     onScanReceipt = { requestCameraForReceiptScan() },
                                     onGeneratePdf = { invoice ->
+                                        viewModel.saveTmInvoice(activeEstimate.id, invoice)
                                         InvoicePdfExporter.shareInvoicePdf(context, activeEstimate, state.settings, invoice)
                                             .onFailure { viewModel.notifyMessage("Couldn't create the invoice PDF: ${it.message ?: "unknown error"}") }
                                     }
+                                )
+                            }
+                            item(key = "invoice_history") {
+                                InvoiceHistoryCard(
+                                    invoices = savedInvoices.filter { it.estimateId == activeEstimate.id },
+                                    onRecordPayment = { inv, amount -> viewModel.recordInvoicePayment(inv.id, amount) },
+                                    onMarkPaid = { viewModel.markInvoicePaid(it.id) },
+                                    onMarkUnpaid = { viewModel.markInvoiceUnpaid(it.id) },
+                                    onDelete = { viewModel.deleteInvoice(it.id) }
                                 )
                             }
                             // Every receipt logged on this job (scanned or typed in), with photos and delete

@@ -273,6 +273,13 @@ fun ProfitLossTabScreen(
             )
         }
 
+        // 0.9 Time & Materials billing: invoiced / collected / owed
+        if (summary.timeAndMaterialsJobCount > 0) {
+            item(key = "pnl_tm_billing") {
+                TmBillingSummaryCard(summary = summary)
+            }
+        }
+
         // 1.0 Actual Receipts vs. Estimated Material Budget Summary (shown when any job has logged receipts)
         if (summary.hasActualReceipts) {
             item(key = "pnl_actual_receipts_card") {
@@ -879,6 +886,22 @@ private fun JobPnlBreakdownCard(
                                 )
                             }
                         }
+                        if (row.isTimeAndMaterials) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = if (row.outstanding.signum() > 0) {
+                                        "T&M · owed ${EstimateCalculator.formatCurrency(row.outstanding)}"
+                                    } else if (row.invoiceCount == 0) "T&M · not invoiced" else "T&M · paid",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (row.estimate.isArchived) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -1246,5 +1269,54 @@ private fun MetricCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun TmBillingSummaryCard(summary: PnlDashboardSummary) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Time & Materials billing (${summary.timeAndMaterialsJobCount} job${if (summary.timeAndMaterialsJobCount == 1) "" else "s"})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f)
+                )
+                InfoTip(HelpTopics.TmBilling)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(
+                    "Invoiced" to summary.totalInvoiced,
+                    "Collected" to summary.totalCollected,
+                    "Owed" to summary.totalOutstanding
+                ).forEach { (label, value) ->
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            EstimateCalculator.formatCurrency(value),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (label == "Owed" && value.signum() > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            Text(
+                "For T&M jobs, revenue is what you invoiced (before tax) and cost is receipts plus clocked hours × crew cost.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (summary.missingCrewCost) {
+                Text(
+                    "Set your crew cost per hour on a job's Invoice tab — until then T&M labor counts as \$0 and profit looks too high.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
     }
 }

@@ -348,6 +348,41 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidInvoice(data, companyId) {
+      return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.localId is int && data.localId >= 1 &&
+             data.estimateLocalId is int && data.estimateLocalId >= 1 &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40 &&
+             data.issuedAtMs is int && data.issuedAtMs >= 0 &&
+             data.periodStartMs is int && data.periodStartMs >= 0 &&
+             data.laborHours is number && data.laborHours >= 0 &&
+             data.laborTotal is number && data.laborTotal >= 0 &&
+             data.materialCost is number && data.materialCost >= 0 &&
+             data.materialTotal is number && data.materialTotal >= 0 &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             data.taxTotal is number && data.taxTotal >= 0 &&
+             data.total is number && data.total >= 0 &&
+             data.amountPaid is number && data.amountPaid >= 0 &&
+             data.paidAtMs is int && data.paidAtMs >= 0 &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             data.createdByName is string && data.createdByName.size() <= 120 &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBilling(data, companyId) {
+      return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.estimateLocalId is int && data.estimateLocalId >= 0 &&
+             data.timeAndMaterials is bool &&
+             data.crewCostPerHour is number && data.crewCostPerHour >= 0 && data.crewCostPerHour <= 100000 &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidChangeOrder(data, companyId) {
       return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
@@ -1094,6 +1129,57 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isCompanyAdmin(companyId) && isValidId(entryId);
+      }
+
+      // --- Saved T&M invoices (admins only: billing & payment amounts) ---
+      match /invoices/{invoiceId} {
+        allow get: if isCompanyAdmin(companyId) && isValidId(invoiceId);
+        allow list: if isCompanyAdmin(companyId);
+
+        allow create: if isCompanyAdmin(companyId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), companyId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().keys().hasOnly([
+                           'companyId', 'updatedByUid', 'localId', 'estimateLocalId', 'invoiceNumber',
+                           'issuedAtMs', 'periodStartMs', 'laborHours', 'laborTotal', 'materialCost',
+                           'materialTotal', 'subtotal', 'taxTotal', 'total', 'amountPaid', 'paidAtMs',
+                           'notes', 'createdByName', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isCompanyAdmin(companyId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), companyId) &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid;
+
+        allow delete: if isCompanyAdmin(companyId) && isValidId(invoiceId);
+      }
+
+      // --- Billing: which jobs are Time & Materials + crew cost per hour (admins only) ---
+      match /billing/{billingId} {
+        allow get: if isCompanyAdmin(companyId) && isValidId(billingId);
+        allow list: if isCompanyAdmin(companyId);
+
+        allow create: if isCompanyAdmin(companyId) &&
+                         isValidId(billingId) &&
+                         isValidBilling(incoming(), companyId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().keys().hasOnly([
+                           'companyId', 'updatedByUid', 'estimateLocalId', 'timeAndMaterials',
+                           'crewCostPerHour', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isCompanyAdmin(companyId) &&
+                         isValidId(billingId) &&
+                         isValidBilling(incoming(), companyId) &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid;
+
+        allow delete: if isCompanyAdmin(companyId) && isValidId(billingId);
       }
 
       // --- Company Active Field Jobs & Locked Approved Scope Baselines ---
