@@ -7,29 +7,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,58 +67,16 @@ private fun periodStart(p: InvoicePeriod, now: Long): Long? = when (p) {
 private fun numberText(v: Double): String =
     if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.2f", v)
 
-/** Entry card on the Field tab (admins only). */
+/** Invoice tab: Time & Materials invoice built from clocked hours + logged job receipts (admins only). */
 @Composable
-fun TmInvoiceEntryCard(laborHours: Double, receiptCount: Int, onOpen: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Time & Materials invoice",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                InfoTip(HelpTopics.TmInvoice)
-            }
-            Text(
-                String.format(Locale.US, "%.2f hrs clocked · %d receipt(s) logged", laborHours, receiptCount),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.size(8.dp))
-            OutlinedButton(
-                onClick = onOpen,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 8.dp)
-                    .heightIn(min = 52.dp)
-                    .testTag("field_open_tm_invoice")
-            ) {
-                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Build T&M invoice")
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TmInvoiceSheet(
+fun TmInvoicePanel(
     estimate: EstimateEntity,
     settings: GlobalSettings,
     laborEntries: List<LaborEntryEntity>,
     receipts: List<JobReceiptEntity>,
     onScanReceipt: () -> Unit,
-    onGeneratePdf: (TmInvoice) -> Unit,
-    onDismiss: () -> Unit
+    onGeneratePdf: (TmInvoice) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var invoiceNumber by rememberSaveable(estimate.id) { mutableStateOf(TmInvoiceCalculator.defaultInvoiceNumber(estimate.id)) }
     var rateText by rememberSaveable(estimate.id) { mutableStateOf(numberText(settings.hourlyLaborRate)) }
     var markupText by rememberSaveable(estimate.id) { mutableStateOf(numberText(settings.materialMarkupPct)) }
@@ -152,17 +105,19 @@ fun TmInvoiceSheet(
     val invoice = TmInvoiceCalculator.build(laborEntries, receipts, options)
     val running = laborEntries.count { it.isRunning }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .navigationBarsPadding(),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Time & Materials invoice", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text("Time & Materials invoice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 InfoTip(HelpTopics.TmInvoice)
             }
             Text(
@@ -232,7 +187,7 @@ fun TmInvoiceSheet(
                     Text("Scan receipt")
                 }
             }
-            Muted("After scanning, tap \"Log as job expense\" and it shows up here.")
+            Muted("After the scan, tap \"Log as Job Expense\" (check this job is picked). It then shows here and in the receipt list below.")
             if (invoice.materialLines.isEmpty()) {
                 Muted("No receipts logged for this period yet.")
             } else {
@@ -289,7 +244,6 @@ fun TmInvoiceSheet(
                 Spacer(Modifier.width(8.dp))
                 Text("Generate & share PDF")
             }
-            Spacer(Modifier.size(12.dp))
         }
     }
 }
