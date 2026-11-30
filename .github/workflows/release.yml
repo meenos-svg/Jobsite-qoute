@@ -1,0 +1,79 @@
+name: Publish Test Release
+
+# Builds the app and posts it on the GitHub Releases page so the office can
+# download and install it from a link. Run it from the Actions tab on main.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "What's new (shown on the release page)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+
+      # Same signing key as every APK built so far, so testers can update in place
+      # and Google sign-in keeps working. Never generate a new one here.
+      - name: Restore signing keystore
+        uses: actions/cache/restore@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
+          fail-on-cache-miss: true
+
+      - name: Prepare Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest -Pksp.useKSP2=true --no-daemon
+
+      - name: Build APK
+        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --stacktrace
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          VERSION=$(grep -E '^\s*versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          TAG="v${VERSION}-build${GITHUB_RUN_NUMBER}"
+          APK="JobSiteQuote-${VERSION}-build${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          {
+            echo "## JobSite Quote ${VERSION} (test build ${GITHUB_RUN_NUMBER})"
+            echo
+            if [ -n "$NOTES" ]; then echo "$NOTES"; echo; fi
+            echo "### Install on Android"
+            echo "1. On the phone, tap **${APK}** below to download it."
+            echo "2. Open the download. If asked, allow your browser/Files app to *install unknown apps*."
+            echo "3. Tap **Install** (or **Update**). Sign in with your work Google account."
+            echo
+            echo "Already have the app? Installing this updates it and keeps your data."
+          } > notes.md
+          gh release create "$TAG" "$APK" --title "JobSite Quote ${VERSION} — test build ${GITHUB_RUN_NUMBER}" --notes-file notes.md --target "$GITHUB_SHA" --prerelease
