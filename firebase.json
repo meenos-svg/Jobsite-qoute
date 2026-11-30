@@ -13,5 +13,24 @@
     "ui": {
       "enabled": false
     }
+  },
+  "hosting": {
+    "site": "ppmconstruction-jobsite",
+    "public": "web",
+    "ignore": [
+      "test/**",
+      "**/.*"
+    ],
+    "headers": [
+      {
+        "source": "**/*.@(js|css|html)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
   }
 }
