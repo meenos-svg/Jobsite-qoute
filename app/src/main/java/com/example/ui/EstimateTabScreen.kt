@@ -451,7 +451,7 @@ fun EstimateTabScreen(
                             item(key = "closed_out_banner") {
                                 ClosedOutEstimateBanner(
                                     canReopen = isAdmin,
-                                    onReopen = { activeEstimate?.let { viewModel.setEstimateClosedOut(it.id, false) } },
+                                    onReopen = { viewModel.setEstimateClosedOut(activeEstimate.id, false) },
                                     onStartNewEstimate = { viewModel.createNewEstimate() }
                                 )
                             }
@@ -1424,7 +1424,7 @@ fun EstimateTabScreen(
                             }
                             val savedClients = state.clientsSummary.profiles
                             val hasMatchingSavedClient = savedClients.any {
-                                it.client.id == activeEstimate?.clientId ||
+                                it.client.id == activeEstimate.clientId ||
                                     (clientName.isNotBlank() && it.client.name.equals(clientName.trim(), ignoreCase = true))
                             }
                             if (canEditDetails) {
@@ -1458,7 +1458,7 @@ fun EstimateTabScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(Modifier.width(4.dp))
-                                            Text(if (activeEstimate?.clientId != null) "Change Client" else "Pick Client")
+                                            Text(if (activeEstimate.clientId != null) "Change Client" else "Pick Client")
                                         }
                                         DropdownMenu(
                                             expanded = showClientPickerMenu,
@@ -1470,7 +1470,7 @@ fun EstimateTabScreen(
                                                         Column {
                                                             Text(
                                                                 text = profile.client.name,
-                                                                fontWeight = if (profile.client.id == activeEstimate?.clientId) {
+                                                                fontWeight = if (profile.client.id == activeEstimate.clientId) {
                                                                     FontWeight.Bold
                                                                 } else {
                                                                     FontWeight.Normal
@@ -1506,7 +1506,7 @@ fun EstimateTabScreen(
                             }
                             }
                         }
-                        if (activeEstimate != null && canEditDetails) {
+                        if (canEditDetails) {
                             val currentStatus = activeEstimate.estimateStatus()
                             SingleChoiceSegmentedButtonRow(
                                 modifier = Modifier.fillMaxWidth()
