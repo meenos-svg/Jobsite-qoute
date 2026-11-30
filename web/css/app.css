@@ -71,3 +71,20 @@ tr.click:hover td { background: #f8fafc; }
   body { background: #fff; } main { padding: 0; max-width: none; }
   .doc { border: none; padding: 0 0; } .doc-head { margin: 0 0 22px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Editing */
+.dlg { border: none; border-radius: 16px; padding: 0; width: min(520px, 94vw); box-shadow: 0 20px 60px rgba(15,23,42,.35); }
+.dlg::backdrop { background: rgba(15,23,42,.45); }
+.dlg-form { padding: 20px 22px; display: flex; flex-direction: column; gap: 10px; }
+.dlg-form h2 { margin: 0; font-size: 18px; }
+.dlg-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.dlg-form input, .dlg-form textarea { font: inherit; color: var(--slate); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.dlg-form label.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--slate); }
+.dlg-form label.chk input { width: auto; }
+button.danger { color: var(--red) !important; border-color: #fca5a5 !important; }
+button:disabled { opacity: .5; cursor: default; }
+td button.ghost { padding: 4px 10px; font-size: 13px; }
+.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--slate); color: #fff; padding: 10px 18px;
+  border-radius: 10px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: 92vw; }
+.toast-err { background: var(--red); }
+@media print { .toast, .dlg { display: none !important; } }

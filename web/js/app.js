@@ -7,6 +7,7 @@ import {
   getFirestore, doc, getDoc, collection, getDocs,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
+import { makeWriter, WEB_STATUSES } from './edit.js';
 import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, folderFor, FOLDERS,
   estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
@@ -16,6 +17,13 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app, FIRESTORE_DB_ID);
 const $app = document.getElementById('app');
+const writer = makeWriter(db, {
+  get companyId() { return S.companyId; },
+  uid: () => S.user?.uid || '',
+  displayName: () => S.user?.displayName || S.user?.email || 'Office',
+});
+// Sent quotes are locked like in the app; this unlocks one for editing during this visit
+const unlockedSent = new Set();
 
 const S = {
   user: null, profile: null, companyId: '', company: null, settings: settingsFromCompany({}), isAdmin: false,
@@ -175,8 +183,14 @@ function renderJob(id) {
   const totalHours = Object.values(hoursByWorker).reduce((a, b) => a + b, 0);
   const receiptTotal = job.receipts.reduce((a, r) => a + (Number(r.totalAmount) || 0), 0);
   const admin = S.isAdmin;
+  const closedOut = !!S.billing[e.localId]?.closedOut;
+  const st = estimateStatus(e.status);
+  const sentLocked = st === 'PROPOSAL_SENT' && !unlockedSent.has(e.localId);
+  const wonLocked = st === 'WON_IN_PROGRESS' || st === 'COMPLETED';
+  const canEdit = admin && !closedOut;
+  const canEditItems = canEdit && !sentLocked && !wonLocked && !e.archived;
 
-  const lineRows = calc.lines.map((l) => `<tr>
+  const lineRows = calc.lines.map((l) => `<tr ${canEditItems ? `class="click" data-action="edit-item" data-id="${esc(l.item._id)}"` : ''}>
       <td>${esc(l.item.itemName || 'Line item')}${l.item.hiddenInClientProposal ? '<span class="badge">hidden on proposal</span>' : ''}
         ${l.item.needsVerification ? `<div class="small" style="color:#b45309">Verify: ${esc(l.item.verificationNote || 'on site')}</div>` : ''}</td>
       <td class="muted">${esc(l.item.category || 'General')}</td>
@@ -189,13 +203,18 @@ function renderJob(id) {
       <div class="muted small">${esc(c.co.reason_note || '')}</div></td>
       <td>${c.approved ? '<span class="badge b-won">Approved</span>' : '<span class="badge b-sent">Pending</span>'}</td>
       <td class="num">${(c.co.items || []).length} item(s)</td>
-      ${admin ? `<td class="num">${formatMoney(c.calc.grandTotal)}</td>` : ''}</tr>`).join('');
+      ${admin ? `<td class="num">${formatMoney(c.calc.grandTotal)}</td>` : ''}
+      ${canEdit ? `<td class="num"><button class="ghost" data-action="co-status" data-id="${esc(c.co._id)}" data-approve="${c.approved ? '0' : '1'}">${c.approved ? 'Set pending' : 'Approve'}</button>
+        <button class="ghost" data-action="co-edit" data-id="${esc(c.co._id)}">Edit</button></td>` : ''}</tr>`).join('');
 
   const invRows = job.invoices.sort((a, b) => (b.issuedAtMs || 0) - (a.issuedAtMs || 0)).map((i) => {
     const paid = Math.min(i.amountPaid || 0, i.total || 0);
     return `<tr class="click" data-href="#/job/${e.localId}/invoice/${esc(i._id)}"><td><strong>${esc(i.invoiceNumber)}</strong><div class="muted small">${fmtDate(i.issuedAtMs)}</div></td>
       <td class="num">${formatMoney(i.total)}</td><td class="num">${formatMoney(paid)}</td>
-      <td class="num ${i.total - paid > 0.005 ? 'neg' : 'pos'}">${i.total - paid > 0.005 ? formatMoney(i.total - paid) : 'Paid'}</td></tr>`;
+      <td class="num ${i.total - paid > 0.005 ? 'neg' : 'pos'}">${i.total - paid > 0.005 ? formatMoney(i.total - paid) : 'Paid'}</td>
+      <td class="num">${i.total - paid > 0.005
+        ? `<button class="ghost" data-action="inv-pay" data-id="${esc(i._id)}">Payment</button> <button class="ghost" data-action="inv-paid" data-id="${esc(i._id)}">Mark paid</button>`
+        : `<button class="ghost" data-action="inv-unpaid" data-id="${esc(i._id)}">Mark unpaid</button>`}</td></tr>`;
   }).join('');
 
   return `
@@ -205,17 +224,21 @@ function renderJob(id) {
       <h1 class="grow" style="margin:0;font-size:24px">${esc(title(e))} ${statusBadge(e)}${flagBadges(e)}</h1>
       ${admin ? `<a class="btn" href="#/job/${e.localId}/proposal">Print proposal</a>` : ''}
     </div>
+    ${admin ? jobActionsHtml(e, { closedOut, st, sentLocked, canEdit }) : ''}
     <div class="muted" style="margin-bottom:16px">${esc(e.clientName || 'No client')}${e.jobAddress ? ' · ' + esc(e.jobAddress) : ''}
       · Updated ${fmtDate(updatedMs(e))}${e.updatedByName ? ' by ' + esc(e.updatedByName) : ''}${days != null ? ` · <strong>${days} day${days === 1 ? '' : 's'} until it expires</strong>` : ''}</div>
     <div class="grid2">
       <div>
         ${e.scopeNotes ? `<div class="card"><h2>Scope notes</h2><div class="pre">${esc(e.scopeNotes)}</div></div>` : ''}
-        <div class="card"><h2>Line items (${calc.lines.length})</h2>
+        <div class="card"><div class="row" style="margin-bottom:6px"><h2 class="grow" style="margin:0">Line items (${calc.lines.length})</h2>
+          ${canEditItems ? '<button data-action="add-item">+ Add item</button>' : ''}</div>
+          ${admin && !canEditItems && calc.lines.length ? `<div class="muted small" style="margin-bottom:6px">${closedOut ? 'Closed out — reopen to edit.' : sentLocked ? 'Sent quotes are locked — use “Unlock to edit” above.' : wonLocked ? 'Won / completed jobs change through change orders.' : e.archived ? 'Restore this estimate to edit it.' : ''}</div>` : ''}
+          ${canEditItems && calc.lines.length ? '<div class="muted small" style="margin-bottom:6px">Click a line to edit it.</div>' : ''}
           ${calc.lines.length ? `<table><thead><tr><th>Item</th><th>Category</th><th class="num">Qty</th><th class="num">Labor hrs</th>
             ${admin ? '<th class="num">Material</th><th class="num">Labor</th><th class="num">Client price</th>' : ''}</tr></thead><tbody>${lineRows}</tbody></table>`
             : '<div class="muted">No line items yet.</div>'}
         </div>
-        ${co.all.length ? `<div class="card"><h2>Change orders</h2><table><thead><tr><th>Change order</th><th>Status</th><th class="num">Items</th>${admin ? '<th class="num">Total</th>' : ''}</tr></thead><tbody>${coRows}</tbody></table></div>` : ''}
+        ${co.all.length ? `<div class="card"><h2>Change orders</h2><table><thead><tr><th>Change order</th><th>Status</th><th class="num">Items</th>${admin ? '<th class="num">Total</th>' : ''}${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${coRows}</tbody></table></div>` : ''}
         <div class="card"><h2>Receipts (${job.receipts.length})</h2>
           ${job.receipts.length ? `<table><thead><tr><th>Vendor</th><th>Date</th><th>Items</th><th class="num">Total</th></tr></thead><tbody>
             ${job.receipts.map((r) => `<tr><td>${esc(r.vendorName || 'Receipt')}<div class="muted small">${esc(r.loggedByName || '')}</div></td><td>${esc(r.receiptDate || '')}</td>
@@ -241,11 +264,33 @@ function renderJob(id) {
             <div class="muted small">Estimated: ${calc.totalLaborHours.toFixed(2)} h</div>` : '<div class="muted">No time clocked yet.</div>'}
         </div>
         ${admin ? `<div class="card"><h2>Invoices</h2>
-          ${job.invoices.length ? `<table><thead><tr><th>Invoice</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Owed</th></tr></thead><tbody>${invRows}</tbody></table>
+          ${job.invoices.length ? `<table><thead><tr><th>Invoice</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Owed</th><th></th></tr></thead><tbody>${invRows}</tbody></table>
             <div class="muted small">Tap an invoice to print it.</div>` : '<div class="muted small">No saved invoices. Make T&amp;M invoices on the Invoice tab in the phone app.</div>'}
         </div>` : ''}
       </div>
     </div>`;
+}
+
+function jobActionsHtml(e, { closedOut, st, sentLocked, canEdit }) {
+  const statusSel = st === 'WON_IN_PROGRESS'
+    ? '<span class="muted small">Won / In Progress (change it from the phone app)</span>'
+    : `<label class="small muted">Status <select data-action="status" ${canEdit ? '' : 'disabled'}>
+        ${WEB_STATUSES.map(([v, l]) => `<option value="${v}" ${estimateStatus(v) === st ? 'selected' : ''}>${l}</option>`).join('')}
+        <option value="__won" disabled>Won / In Progress — mark from the phone app</option></select></label>`;
+  return `<div class="card row small" style="padding:10px 14px">
+    ${statusSel}
+    ${canEdit ? '<button class="ghost" data-action="edit-details">Edit details</button>' : ''}
+    ${st === 'PROPOSAL_SENT' && canEdit && !e.archived ? (sentLocked
+      ? '<button class="ghost" data-action="unlock-sent">Unlock to edit</button>'
+      : '<button class="ghost" data-action="lock-sent">Lock again</button><span class="neg">Editing a sent quote — re-send it when done.</span>') : ''}
+    <span class="grow"></span>
+    ${e.archived
+      ? `<button class="ghost" data-action="archive" data-value="0" ${canEdit ? '' : 'disabled'}>${folderFor(e) === 'Expired' ? 'Restore (re-send)' : 'Restore'}</button>`
+      : `<button class="ghost" data-action="archive" data-value="1" ${canEdit ? '' : 'disabled'}>Archive</button>`}
+    ${closedOut
+      ? '<button class="ghost" data-action="closeout" data-value="0">🔓 Reopen</button>'
+      : '<button class="ghost" data-action="closeout" data-value="1">🔒 Close out</button>'}
+  </div>`;
 }
 
 function companyHeader() {
@@ -430,7 +475,10 @@ function bind() {
         : friendlyError(err);
     }
   });
-  $app.querySelectorAll('[data-href]').forEach((el) => el.addEventListener('click', () => { location.hash = el.dataset.href; }));
+  $app.querySelectorAll('[data-href]').forEach((el) => el.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-action]')) return; // buttons inside clickable rows
+    location.hash = el.dataset.href;
+  }));
   $app.querySelectorAll('[data-folder]').forEach((el) => el.addEventListener('click', () => setQuery({ folder: el.dataset.folder })));
   $app.querySelectorAll('[data-filter]').forEach((el) => el.addEventListener('change', () => setQuery({ [el.dataset.filter]: el.value })));
   const search = document.getElementById('jobSearch');
@@ -440,6 +488,179 @@ function bind() {
     if (search.value) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
   }
 }
+
+// ---------------- editing (admins) ----------------
+const dlg = document.createElement('dialog');
+dlg.className = 'dlg';
+document.body.appendChild(dlg);
+
+function toast(msg, isError = false) {
+  const t = document.createElement('div');
+  t.className = `toast${isError ? ' toast-err' : ''}`;
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), isError ? 7000 : 2800);
+}
+
+/** Small form dialog. fields: [{ name, label, type, value, step, rows }] */
+function openForm({ title: heading, intro = '', fields = [], submitLabel = 'Save', extra = [], onSubmit }) {
+  dlg.innerHTML = `<form method="dialog" class="dlg-form">
+    <h2>${esc(heading)}</h2>${intro ? `<p class="muted small">${intro}</p>` : ''}
+    ${fields.map((f) => (f.type === 'checkbox'
+      ? `<label class="chk"><input type="checkbox" name="${f.name}" ${f.value ? 'checked' : ''}> ${esc(f.label)}</label>`
+      : f.type === 'textarea'
+        ? `<label>${esc(f.label)}<textarea name="${f.name}" rows="${f.rows || 4}">${esc(f.value ?? '')}</textarea></label>`
+        : `<label>${esc(f.label)}<input name="${f.name}" type="${f.type || 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} value="${esc(f.value ?? '')}"></label>`)).join('')}
+    <p class="dlg-err neg small"></p>
+    <div class="row">${extra.map((b, i) => `<button type="button" class="ghost ${b.danger ? 'danger' : ''}" data-extra="${i}">${esc(b.label)}</button>`).join('')}
+      <span class="grow"></span><button type="button" class="ghost" data-cancel>Cancel</button><button type="submit" value="ok">${esc(submitLabel)}</button></div>
+  </form>`;
+  const form = dlg.querySelector('form');
+  const errEl = dlg.querySelector('.dlg-err');
+  const values = () => Object.fromEntries(fields.map((f) => [f.name, f.type === 'checkbox' ? form.elements[f.name].checked : form.elements[f.name].value]));
+  const run = async (fn) => {
+    form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try { await fn(); dlg.close(); } catch (err) { errEl.textContent = friendlyError(err); } finally { form.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
+  };
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); run(() => onSubmit(values())); });
+  dlg.querySelector('[data-cancel]').addEventListener('click', () => dlg.close());
+  dlg.querySelectorAll('[data-extra]').forEach((b) => b.addEventListener('click', () => run(() => extra[+b.dataset.extra].onClick(values()))));
+  dlg.showModal();
+  form.querySelector('input,textarea')?.focus();
+}
+
+function currentEstimate() {
+  const parts = (location.hash.replace(/^#/, '').split('?')[0]).split('/').filter(Boolean);
+  return parts[0] === 'job' ? S.estimates.find((x) => String(x.localId) === parts[1]) : null;
+}
+
+function patchEstimate(e, patch) { Object.assign(e, patch); render(); }
+
+async function guarded(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); } catch (err) { toast(friendlyError(err), true); }
+}
+
+const actions = {
+  'edit-details': (e) => openForm({
+    title: 'Project details',
+    fields: [
+      { name: 'projectTitle', label: 'Project title', value: e.projectTitle || '' },
+      { name: 'clientName', label: 'Client name', value: e.clientName || '' },
+      { name: 'jobAddress', label: 'Job address', value: e.jobAddress || '' },
+      { name: 'scopeNotes', label: 'Scope notes', type: 'textarea', rows: 6, value: e.scopeNotes || '' },
+    ],
+    onSubmit: async (v) => { patchEstimate(e, await writer.saveDetails(e, v)); toast('Project details saved.'); },
+  }),
+  'unlock-sent': (e) => { unlockedSent.add(e.localId); render(); },
+  'lock-sent': (e) => { unlockedSent.delete(e.localId); render(); },
+  archive: (e, el) => {
+    const archived = el.dataset.value === '1';
+    if (archived && !confirm('Archive this estimate? You can restore it any time.')) return;
+    guarded(async () => patchEstimate(e, await writer.setArchived(e, archived)),
+      archived ? 'Archived.' : 'Restored. A restored sent quote gets a fresh 14 days.');
+  },
+  closeout: (e, el) => {
+    const closed = el.dataset.value === '1';
+    if (closed && !confirm('Close out this estimate? It will be locked on every device until an admin reopens it.')) return;
+    guarded(async () => { S.billing[e.localId] = await writer.setClosedOut(e, closed, S.billing[e.localId]); render(); },
+      closed ? 'Closed out and locked.' : 'Reopened for editing.');
+  },
+  'add-item': (e) => itemForm(e, null),
+  'edit-item': (e, el) => {
+    const item = (S.lineItems[e.localId] || []).find((x) => x._id === el.dataset.id);
+    if (item) itemForm(e, item);
+  },
+  'co-status': (e, el) => {
+    const co = S.changeOrders.find((x) => x._id === el.dataset.id);
+    const approve = el.dataset.approve === '1';
+    if (co) guarded(async () => { Object.assign(co, await writer.setChangeOrderStatus(co, approve)); render(); },
+      approve ? `${co.co_number} approved — job total updated.` : `${co.co_number} set back to pending.`);
+  },
+  'co-edit': (e, el) => {
+    const co = S.changeOrders.find((x) => x._id === el.dataset.id);
+    if (!co) return;
+    openForm({
+      title: `Edit ${co.co_number}`,
+      intro: 'To change its items or prices, use the phone app.',
+      fields: [{ name: 'title', label: 'Title', value: co.title || '' }, { name: 'reason', label: 'Reason / field note', type: 'textarea', value: co.reason_note || '' }],
+      onSubmit: async (v) => { Object.assign(co, await writer.saveChangeOrderText(co, v)); render(); toast('Change order saved.'); },
+    });
+  },
+  'inv-pay': (e, el) => {
+    const inv = S.invoices.find((x) => x._id === el.dataset.id);
+    if (!inv) return;
+    const owed = Math.max(0, (inv.total || 0) - (inv.amountPaid || 0));
+    openForm({
+      title: `Payment on ${inv.invoiceNumber}`,
+      intro: `Owed: ${formatMoney(owed)}`,
+      fields: [{ name: 'amount', label: 'Amount received ($)', type: 'number', step: '0.01', value: owed.toFixed(2) }],
+      submitLabel: 'Save payment',
+      onSubmit: async (v) => {
+        const amt = Number(v.amount);
+        if (!(amt > 0)) throw new Error('Enter an amount greater than $0.');
+        Object.assign(inv, await writer.recordPayment(inv, amt)); render(); toast('Payment recorded.');
+      },
+    });
+  },
+  'inv-paid': (e, el) => {
+    const inv = S.invoices.find((x) => x._id === el.dataset.id);
+    if (inv) guarded(async () => { Object.assign(inv, await writer.setInvoicePaid(inv, inv.total || 0)); render(); }, `${inv.invoiceNumber} marked paid.`);
+  },
+  'inv-unpaid': (e, el) => {
+    const inv = S.invoices.find((x) => x._id === el.dataset.id);
+    if (inv && confirm(`Mark ${inv.invoiceNumber} as unpaid? Recorded payments on it are cleared.`)) {
+      guarded(async () => { Object.assign(inv, await writer.setInvoicePaid(inv, 0)); render(); }, `${inv.invoiceNumber} marked unpaid.`);
+    }
+  },
+};
+
+function itemForm(e, item) {
+  const list = S.lineItems[e.localId] || [];
+  openForm({
+    title: item ? 'Edit line item' : 'Add line item',
+    fields: [
+      { name: 'itemName', label: 'Item / work description', value: item?.itemName || '' },
+      { name: 'category', label: 'Category', value: item?.category || 'General' },
+      { name: 'qty', label: 'Quantity', type: 'number', step: 'any', value: item?.qty ?? 1 },
+      { name: 'unit', label: 'Unit', value: item?.unit || 'each' },
+      { name: 'wastePct', label: 'Waste %', type: 'number', step: 'any', value: item?.wastePct ?? 0 },
+      { name: 'unitMaterialCost', label: 'Material cost per unit ($)', type: 'number', step: '0.01', value: item?.unitMaterialCost ?? 0 },
+      { name: 'laborHours', label: 'Labor hours (total for this line)', type: 'number', step: 'any', value: item?.laborHours ?? 0 },
+      { name: 'hiddenInClientProposal', label: 'Hide this line on the client proposal (rolled into its category)', type: 'checkbox', value: !!item?.hiddenInClientProposal },
+    ],
+    extra: item ? [{
+      label: 'Delete', danger: true,
+      onClick: async () => {
+        if (!confirm(`Delete "${item.itemName}"?`)) throw new Error('Not deleted.');
+        const estPatch = await writer.deleteLineItem(e, item);
+        S.lineItems[e.localId] = list.filter((x) => x._id !== item._id);
+        patchEstimate(e, estPatch); toast('Line item deleted.');
+      },
+    }] : [],
+    onSubmit: async (v) => {
+      if (!v.itemName.trim()) throw new Error('Enter a description.');
+      const sortOrder = Math.min(10000, list.reduce((m, x) => Math.max(m, x.sortOrder || 0), 0) + 1);
+      const { item: saved, estPatch } = await writer.saveLineItem(e, item, { ...v, sortOrder });
+      S.lineItems[e.localId] = item ? list.map((x) => (x._id === item._id ? saved : x)) : [...list, saved];
+      patchEstimate(e, estPatch); toast(item ? 'Line item saved.' : 'Line item added.');
+    },
+  });
+}
+
+$app.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-action]');
+  if (!el || el.tagName === 'SELECT' || !S.isAdmin) return;
+  const e = currentEstimate();
+  const fn = actions[el.dataset.action];
+  if (e && fn) { ev.stopPropagation(); fn(e, el); }
+});
+$app.addEventListener('change', (ev) => {
+  const el = ev.target.closest('select[data-action="status"]');
+  const e = currentEstimate();
+  if (!el || !e || !S.isAdmin) return;
+  const next = el.value;
+  guarded(async () => patchEstimate(e, await writer.setStatus(e, next)), `Status changed to ${STATUS_LABELS[estimateStatus(next)]}.`);
+});
 
 document.getElementById('signOutBtn').addEventListener('click', () => signOut(auth));
 document.getElementById('refreshBtn').addEventListener('click', () => loadAll());
