@@ -117,9 +117,12 @@ class ProposalViewModeTest {
         val schedule = ProposalExporter.buildPaymentSchedule(oddTotal)
 
         assertEquals(3, schedule.size)
-        assertEquals("30%", schedule[0].percentLabel)
-        assertEquals("40%", schedule[1].percentLabel)
-        assertEquals("30%", schedule[2].percentLabel)
+        assertEquals("50%", schedule[0].percentLabel)
+        assertEquals("25%", schedule[1].percentLabel)
+        assertEquals("25%", schedule[2].percentLabel)
+        assertEquals(BigDecimal("617.29"), schedule[0].amount)
+        assertEquals(BigDecimal("308.64"), schedule[1].amount)
+        assertEquals(BigDecimal("308.64"), schedule[2].amount)
 
         val sum = schedule.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.amount) }
             .setScale(2, RoundingMode.HALF_UP)
