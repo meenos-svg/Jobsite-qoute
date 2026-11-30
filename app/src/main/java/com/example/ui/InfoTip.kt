@@ -193,6 +193,10 @@ object HelpTopics {
         "labor_insights", "Labor insights",
         "Compares clocked hours with estimated labor on jobs marked Completed. Time is clocked per job, so each job's hours are split across its trades by their estimated share. Adjust updates labor on that trade's Price Book items for future bids."
     )
+    val TmInvoice = HelpTopic(
+        "tm_invoice", "Time & Materials invoice",
+        "For jobs billed by the hour. The invoice adds up clocked hours times your labor rate, plus every receipt logged on this job with your material markup. Scan receipts here (tap \"Log as job expense\" after the scan), pick the work period, enter any payment already received, then generate a PDF to text or email."
+    )
     val DailyReport = HelpTopic(
         "daily_report", "Daily job report",
         "A quick end-of-day summary of this job: hours by person, photos taken, notes and voice memos, and checklist progress. Share it by text or email."

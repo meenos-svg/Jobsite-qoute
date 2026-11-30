@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.domain.InvoicePdfExporter
 import com.example.domain.DailyJobReport
 import androidx.compose.material.icons.filled.Share
 import android.content.Intent
@@ -226,6 +227,7 @@ fun EstimateTabScreen(
     var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
+    var showTmInvoiceSheet by rememberSaveable { mutableStateOf(false) }
     val laborEntries by viewModel.laborEntries.collectAsState()
     // Clock reminders need notification permission on Android 13+; asked the first time a clock starts.
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1131,6 +1133,18 @@ fun EstimateTabScreen(
                                     }
                                 }
                             }
+
+                            // Time & Materials invoice (admins only); kept last so jump-pill positions don't shift
+                            if (isAdmin) {
+                                item(key = "field_tm_invoice") {
+                                    val jobLabor = laborEntries.filter { it.estimateId == activeEstimate.id && !it.isRunning }
+                                    TmInvoiceEntryCard(
+                                        laborHours = jobLabor.sumOf { it.hours() },
+                                        receiptCount = state.activeJobReceipts.size,
+                                        onOpen = { showTmInvoiceSheet = true }
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1527,6 +1541,21 @@ fun EstimateTabScreen(
                 }
             }
         }
+    }
+
+    if (showTmInvoiceSheet && activeEstimate != null && isAdmin) {
+        TmInvoiceSheet(
+            estimate = activeEstimate,
+            settings = state.settings,
+            laborEntries = laborEntries.filter { it.estimateId == activeEstimate.id },
+            receipts = state.activeJobReceipts.filter { it.estimateId == activeEstimate.id },
+            onScanReceipt = { requestCameraForReceiptScan() },
+            onGeneratePdf = { invoice ->
+                InvoicePdfExporter.shareInvoicePdf(context, activeEstimate, state.settings, invoice)
+                    .onFailure { viewModel.notifyMessage("Couldn't create the invoice PDF: ${it.message ?: "unknown error"}") }
+            },
+            onDismiss = { showTmInvoiceSheet = false }
+        )
     }
 
     if (showAiEstimateSheet && activeEstimate != null) {
