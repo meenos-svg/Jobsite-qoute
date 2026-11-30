@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.data.EstimateEntity
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.widthIn
@@ -86,6 +88,7 @@ internal enum class JobsFolder(val label: String) {
     SENT("Sent"),
     APPROVED("Approved"),
     CLOSED("Closed"),
+    EXPIRED("Expired"),
     ARCHIVED("Archived");
 
     companion object {
@@ -111,7 +114,7 @@ private enum class ArchiveCategoryFilter(val label: String) {
 @Composable
 fun EstimateSwitcherSheet(
     activeSummaries: List<EstimateListSummary>,
-    archivedSummaries: List<EstimateListSummary>,
+    allArchivedSummaries: List<EstimateListSummary>,
     activeEstimateId: Long?,
     isAdmin: Boolean = true,
     pendingChangeOrderRequests: List<PendingChangeOrderRequestSummary> = emptyList(),
@@ -126,15 +129,27 @@ fun EstimateSwitcherSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Expired = sent quotes that passed their valid-for days (archived but still marked Sent)
+    val expiredSummaries = remember(allArchivedSummaries) {
+        allArchivedSummaries.filter { it.estimate.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
+    }
+    val archivedSummaries = remember(allArchivedSummaries) {
+        allArchivedSummaries.filter { it.estimate.estimateStatus() != EstimateStatus.PROPOSAL_SENT }
+    }
     val folderSummaries = remember(activeSummaries) {
         activeSummaries.groupBy { JobsFolder.forStatus(it.estimate.estimateStatus()) }
     }
     fun folderCount(folder: JobsFolder): Int =
-        if (folder == JobsFolder.ARCHIVED) archivedSummaries.size else folderSummaries[folder].orEmpty().size
+        when (folder) {
+            JobsFolder.ARCHIVED -> archivedSummaries.size
+            JobsFolder.EXPIRED -> expiredSummaries.size
+            else -> folderSummaries[folder].orEmpty().size
+        }
 
     // Open on the folder holding the current estimate, else the first folder with anything in it
     val initialFolder = remember(activeEstimateId, activeSummaries, archivedSummaries) {
         when {
+            expiredSummaries.any { it.estimate.id == activeEstimateId } -> JobsFolder.EXPIRED
             archivedSummaries.any { it.estimate.id == activeEstimateId } -> JobsFolder.ARCHIVED
             else -> activeSummaries.firstOrNull { it.estimate.id == activeEstimateId }
                 ?.let { JobsFolder.forStatus(it.estimate.estimateStatus()) }
@@ -180,10 +195,10 @@ fun EstimateSwitcherSheet(
     val adminPendingRequests = remember(isAdmin, pendingChangeOrderRequests) {
         if (isAdmin) pendingChangeOrderRequests else emptyList()
     }
-    val folderList = if (selectedFolder == JobsFolder.ARCHIVED) {
-        filteredArchived
-    } else {
-        folderSummaries[selectedFolder].orEmpty()
+    val folderList = when (selectedFolder) {
+        JobsFolder.ARCHIVED -> filteredArchived
+        JobsFolder.EXPIRED -> expiredSummaries
+        else -> folderSummaries[selectedFolder].orEmpty()
     }
     val displayedIsEmpty = folderList.isEmpty()
 
@@ -262,6 +277,7 @@ fun EstimateSwitcherSheet(
                                     JobsFolder.SENT -> Icons.AutoMirrored.Filled.Send
                                     JobsFolder.APPROVED -> Icons.Default.Engineering
                                     JobsFolder.CLOSED -> Icons.Default.DoneAll
+                                    JobsFolder.EXPIRED -> Icons.Default.EventBusy
                                     JobsFolder.ARCHIVED -> Icons.Default.Archive
                                 },
                                 contentDescription = null,
@@ -338,7 +354,7 @@ fun EstimateSwitcherSheet(
                         }
                     }
                     Text(
-                        text = "Open quotes older than 30 days automatically move here as Denied.",
+                        text = "Sent quotes that pass ${EstimateEntity.PENDING_EXPIRY_DAYS} days go to the Expired folder.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -369,6 +385,7 @@ fun EstimateSwitcherSheet(
                             selectedFolder == JobsFolder.SENT -> "No Sent Quotes"
                             selectedFolder == JobsFolder.APPROVED -> "No Approved Jobs"
                             selectedFolder == JobsFolder.CLOSED -> "No Closed Jobs"
+                            selectedFolder == JobsFolder.EXPIRED -> "No Expired Quotes"
                             archiveCategory == ArchiveCategoryFilter.ALL -> "Project Archive is Empty"
                             else -> "No ${archiveCategory.label} Archived Projects"
                         }
@@ -381,6 +398,8 @@ fun EstimateSwitcherSheet(
                                 "Quotes the client approved (Won / In Progress) will show up here."
                             selectedFolder == JobsFolder.CLOSED ->
                                 "Completed and denied jobs will show up here until you archive them."
+                            selectedFolder == JobsFolder.EXPIRED ->
+                                "Sent quotes move here after ${EstimateEntity.PENDING_EXPIRY_DAYS} days without an answer. Restore one to re-send it."
                             archiveCategory == ArchiveCategoryFilter.ALL ->
                                 "Archive completed jobs from your Active list to keep your workspace clean while preserving all historical data."
                             else ->

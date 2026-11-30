@@ -129,13 +129,14 @@ data class EstimateEntity(
     val hasLockedApprovedScope: Boolean
         get() = approvedScopeJson.isNotBlank()
 
+    /** Only quotes sent to a client expire (drafts never do). */
     fun isExpiredPending(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (isArchived || !estimateStatus().isOpenQuote) return false
+        if (isArchived || estimateStatus() != EstimateStatus.PROPOSAL_SENT) return false
         return (nowMs - updatedAt) >= PENDING_EXPIRY_MS
     }
 
     fun daysUntilPendingExpiry(nowMs: Long = System.currentTimeMillis()): Int? {
-        if (isArchived || !estimateStatus().isOpenQuote) return null
+        if (isArchived || estimateStatus() != EstimateStatus.PROPOSAL_SENT) return null
         val remainingMs = (updatedAt + PENDING_EXPIRY_MS) - nowMs
         if (remainingMs <= 0L) return 0
         return ((remainingMs + DAY_MS - 1L) / DAY_MS).toInt()
@@ -146,7 +147,8 @@ data class EstimateEntity(
 
     companion object {
         private const val DAY_MS = 24L * 60L * 60L * 1000L
-        const val PENDING_EXPIRY_DAYS = 30L
+        /** Sent quotes are valid this long, then move to the Expired folder. */
+        const val PENDING_EXPIRY_DAYS = 14L
         const val PENDING_EXPIRY_MS = PENDING_EXPIRY_DAYS * DAY_MS
 
         fun serializePhotoPaths(paths: List<String>): String =

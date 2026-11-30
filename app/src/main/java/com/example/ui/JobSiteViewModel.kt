@@ -1811,8 +1811,8 @@ class JobSiteViewModel(
                 _scopeAiState.value = AiTaskState.Idle
                 _proposalScopeAiState.value = AiTaskState.Idle
             }
-            val noun = if (archivedCount == 1) "pending estimate" else "pending estimates"
-            _snackbarEvents.tryEmit("Auto-archived $archivedCount $noun older than 30 days as Denied.")
+            val noun = if (archivedCount == 1) "sent quote" else "sent quotes"
+            _snackbarEvents.tryEmit("$archivedCount $noun passed ${EstimateEntity.PENDING_EXPIRY_DAYS} days and moved to Expired.")
         }
     }
 
