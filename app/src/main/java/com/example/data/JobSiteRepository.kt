@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -239,6 +240,9 @@ class JobSiteRepository(
             estimateDao.insertLineItem(entity)
         }
     }
+
+    /** Runs many local writes as one database transaction (one disk flush, one UI refresh). */
+    suspend fun <R> runInTransaction(block: suspend () -> R): R = database.withTransaction { block() }
 
     suspend fun upsertClientFromCloud(entity: ClientEntity) {
         clientDao.insertClient(entity)

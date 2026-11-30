@@ -14,6 +14,9 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -774,102 +777,148 @@ class FirestoreCloudSyncRepository(
 
     // --- One-Shot Fetch for Initial / Manual Sync ---
 
+    /** Tags a failed read with the Firestore path it was reading, for clearer error reports. */
+    private class FetchStepFailure(val path: String, cause: Exception) : Exception(cause.message, cause)
+
+    private suspend fun <T> fetchStep(path: String, block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: FetchStepFailure) {
+        throw e
+    } catch (e: Exception) {
+        throw FetchStepFailure(path, e)
+    }
+
+    /**
+     * Downloads the whole company workspace. All collections (and every estimate's / template's
+     * line items) are requested at the same time instead of one after another, which is what made
+     * the first sync slow on companies with many jobs.
+     */
     suspend fun fetchAllCompanyData(userId: String, companyId: String): Result<CloudCompanySnapshot> {
-        var currentPath = "companies/$companyId"
         return try {
             requireUserId(userId)
-
-            val companySnap = companyDoc(companyId).get().await()
-            val company = if (companySnap.exists()) {
-                companySnap.toObject(CloudCompanyWorkspace::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else null
-
-            currentPath = "companies/$companyId/members"
-            val members = membersCol(companyId).get().await()
-                .toObjects(CloudCompanyMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .sortedWith(
-                    compareByDescending<CloudCompanyMember> { it.isAdmin }
-                        .thenBy { it.displayName.lowercase() }
-                        .thenBy { it.email.lowercase() }
-                )
-
-            currentPath = "companies/$companyId/estimates"
-            val estimates = estimatesCol(companyId).get().await()
-                .toObjects(CloudEstimate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            val lineItemsMap = mutableMapOf<Long, List<CloudLineItem>>()
-            estimates.forEach { est ->
-                if (est.localId >= 1L) {
-                    currentPath = "companies/$companyId/estimates/${CloudDocIds.estimateDocId(est.localId)}/lineItems"
-                    val items = lineItemsCol(companyId, est.localId).get().await()
-                        .toObjects(CloudLineItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    lineItemsMap[est.localId] = items
+            val base = "companies/$companyId"
+            coroutineScope {
+                val companyAsync = async {
+                    fetchStep(base) {
+                        val snap = companyDoc(companyId).get().await()
+                        if (snap.exists()) {
+                            snap.toObject(CloudCompanyWorkspace::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } else null
+                    }
                 }
-            }
-
-            currentPath = "companies/$companyId/clients"
-            val clients = clientsCol(companyId).get().await()
-                .toObjects(CloudClient::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            currentPath = "companies/$companyId/price_book"
-            val priceBook = companyPriceBookCol(companyId).get().await()
-                .toObjects(CloudCompanyPriceBookItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            currentPath = "companies/$companyId/templates"
-            val templates = templatesCol(companyId).get().await()
-                .toObjects(CloudTemplate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            val templateItemsMap = mutableMapOf<Long, List<CloudTemplateItem>>()
-            templates.forEach { tpl ->
-                if (tpl.localId >= 1L) {
-                    currentPath = "companies/$companyId/templates/${CloudDocIds.templateDocId(tpl.localId)}/items"
-                    val items = templateItemsCol(companyId, tpl.localId).get().await()
-                        .toObjects(CloudTemplateItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    templateItemsMap[tpl.localId] = items
+                val membersAsync = async {
+                    fetchStep("$base/members") {
+                        membersCol(companyId).get().await()
+                            .toObjects(CloudCompanyMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedWith(
+                                compareByDescending<CloudCompanyMember> { it.isAdmin }
+                                    .thenBy { it.displayName.lowercase() }
+                                    .thenBy { it.email.lowercase() }
+                            )
+                    }
                 }
-            }
+                // Estimates first, then all of their line items in parallel
+                val estimatesWithItemsAsync = async {
+                    val estimates = fetchStep("$base/estimates") {
+                        estimatesCol(companyId).get().await()
+                            .toObjects(CloudEstimate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    val itemLists = estimates.filter { it.localId >= 1L }.map { est ->
+                        async {
+                            val path = "$base/estimates/${CloudDocIds.estimateDocId(est.localId)}/lineItems"
+                            est.localId to fetchStep(path) {
+                                lineItemsCol(companyId, est.localId).get().await()
+                                    .toObjects(CloudLineItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            }
+                        }
+                    }.awaitAll()
+                    estimates to itemLists.toMap()
+                }
+                val clientsAsync = async {
+                    fetchStep("$base/clients") {
+                        clientsCol(companyId).get().await()
+                            .toObjects(CloudClient::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                }
+                val priceBookAsync = async {
+                    fetchStep("$base/price_book") {
+                        companyPriceBookCol(companyId).get().await()
+                            .toObjects(CloudCompanyPriceBookItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                }
+                val templatesWithItemsAsync = async {
+                    val templates = fetchStep("$base/templates") {
+                        templatesCol(companyId).get().await()
+                            .toObjects(CloudTemplate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    val itemLists = templates.filter { it.localId >= 1L }.map { tpl ->
+                        async {
+                            val path = "$base/templates/${CloudDocIds.templateDocId(tpl.localId)}/items"
+                            tpl.localId to fetchStep(path) {
+                                templateItemsCol(companyId, tpl.localId).get().await()
+                                    .toObjects(CloudTemplateItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            }
+                        }
+                    }.awaitAll()
+                    templates to itemLists.toMap()
+                }
+                val receiptsAsync = async {
+                    fetchStep("$base/receipts") {
+                        receiptsCol(companyId).get().await()
+                            .toObjects(CloudJobReceipt::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                }
+                val changeOrdersAsync = async {
+                    fetchStep("$base/changeOrders") {
+                        changeOrdersCol(companyId).get().await()
+                            .toObjects(CloudChangeOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                }
+                val jobPhotosAsync = async {
+                    fetchStep("$base/jobPhotos") {
+                        jobPhotosCol(companyId).get().await()
+                            .toObjects(CloudJobPhoto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                }
+                val dailyRefreshAsync = async {
+                    val rateLimitDocId = CloudDocIds.batchRefreshRateLimitDocId()
+                    fetchStep("$base/rateLimits/$rateLimitDocId") {
+                        val snap = rateLimitsCol(companyId).document(rateLimitDocId).get().await()
+                        if (snap.exists()) {
+                            (snap.getLong("batchRefreshCount") ?: 0L).toInt().coerceAtLeast(0)
+                        } else 0
+                    }
+                }
 
-            currentPath = "companies/$companyId/receipts"
-            val receipts = receiptsCol(companyId).get().await()
-                .toObjects(CloudJobReceipt::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            currentPath = "companies/$companyId/changeOrders"
-            val changeOrders = changeOrdersCol(companyId).get().await()
-                .toObjects(CloudChangeOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            currentPath = "companies/$companyId/jobPhotos"
-            val jobPhotos = jobPhotosCol(companyId).get().await()
-                .toObjects(CloudJobPhoto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            val rateLimitDocId = CloudDocIds.batchRefreshRateLimitDocId()
-            currentPath = "companies/$companyId/rateLimits/$rateLimitDocId"
-            val rateLimitSnap = rateLimitsCol(companyId).document(rateLimitDocId).get().await()
-            val dailyRefreshUsed = if (rateLimitSnap.exists()) {
-                (rateLimitSnap.getLong("batchRefreshCount") ?: 0L).toInt().coerceAtLeast(0)
-            } else {
-                0
-            }
-
-            Result.success(
-                CloudCompanySnapshot(
-                    company = company,
-                    members = members,
-                    estimates = estimates,
-                    lineItemsByEstimateLocalId = lineItemsMap,
-                    clients = clients,
-                    priceBook = priceBook,
-                    templates = templates,
-                    templateItemsByTemplateLocalId = templateItemsMap,
-                    receipts = receipts,
-                    changeOrders = changeOrders,
-                    jobPhotos = jobPhotos,
-                    dailyBatchRefreshUsed = dailyRefreshUsed
+                val (estimates, lineItemsMap) = estimatesWithItemsAsync.await()
+                val (templates, templateItemsMap) = templatesWithItemsAsync.await()
+                Result.success(
+                    CloudCompanySnapshot(
+                        company = companyAsync.await(),
+                        members = membersAsync.await(),
+                        estimates = estimates,
+                        lineItemsByEstimateLocalId = lineItemsMap,
+                        clients = clientsAsync.await(),
+                        priceBook = priceBookAsync.await(),
+                        templates = templates,
+                        templateItemsByTemplateLocalId = templateItemsMap,
+                        receipts = receiptsAsync.await(),
+                        changeOrders = changeOrdersAsync.await(),
+                        jobPhotos = jobPhotosAsync.await(),
+                        dailyBatchRefreshUsed = dailyRefreshAsync.await()
+                    )
                 )
-            )
+            }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FetchStepFailure) {
+            val cause = e.cause as? Exception ?: e
+            handleFirestoreError(cause, OperationType.GET, e.path)
+            Result.failure(cause)
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, currentPath)
+            handleFirestoreError(e, OperationType.GET, "companies/$companyId")
             Result.failure(e)
         }
     }
