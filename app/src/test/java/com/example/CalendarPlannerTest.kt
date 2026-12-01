@@ -50,4 +50,17 @@ class CalendarPlannerTest {
         assertEquals(1, items.count { it is CalendarItem.QuoteExpires })
         assertEquals(local(7, 0), items.filterIsInstance<CalendarItem.JobStart>().single().startMs)
     }
+
+    @Test
+    fun walkthroughReminder_namesTheClient() {
+        val walk = CalendarEventEntity(
+            id = 3, kind = CalendarEventEntity.KIND_WALKTHROUGH, title = "Jane Smith", location = "12 Main St",
+            startMs = local(10, 0), reminderMinutes = 60, notifyUids = "alice"
+        )
+        val planned = CalendarPlanner.plan(emptyList(), listOf(walk), "alice", 7, now).single()
+        assertEquals("Estimate walkthrough: Jane Smith", planned.title)
+        assertEquals(local(9, 0), planned.triggerAtMs)
+        val items = CalendarPlanner.items(emptyList(), listOf(walk), 7)
+        assertTrue((items.single() as CalendarItem.Meeting).event.isWalkthrough)
+    }
 }
