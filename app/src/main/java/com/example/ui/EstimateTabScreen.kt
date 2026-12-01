@@ -1426,7 +1426,7 @@ fun EstimateTabScreen(
             aiState = state.scopeModifyAiState,
             pending = state.pendingScopeModification?.takeIf { it.estimateId == activeEstimate?.id },
             onApply = {
-                viewModel.applyPendingScopeModification(rewriteClientScope = true)
+                viewModel.applyPendingScopeModification()
                 showRefineQuote = false
             },
             onCancel = {

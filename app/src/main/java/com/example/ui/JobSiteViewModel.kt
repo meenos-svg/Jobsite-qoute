@@ -2653,6 +2653,15 @@ class JobSiteViewModel(
             }
         }
 
+        // Reword the client scope from the notes first (separately from building the line items)
+        if (combinedNotes.isNotBlank() || current.scopeNotes.isNotBlank()) {
+            generateDetailedProposalScope(
+                current.id,
+                extraNotes = listOf(jobNotesForAi(current.id, includeScopeNotes = false), extraAnswers.trim())
+                    .filter { it.isNotBlank() }.joinToString("\n\n")
+            )
+        }
+
         viewModelScope.launch {
             val photosToSend = totalAvailablePhotos.coerceAtMost(8)
             _scopeAiState.value = AiTaskState.Loading(
@@ -3251,12 +3260,8 @@ class JobSiteViewModel(
             val verb = if (useReplace) "Replaced estimate with" else "Compiled"
             val formattedMat = EstimateCalculator.formatCurrency(summary.totalMaterialCost)
             _snackbarEvents.tryEmit(
-                "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}. Rewriting the client scope…"
+                "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}."
             )
-            // Keep the client-ready Scope of Work in step with the new line items
-            if (entities.isNotEmpty()) {
-                generateDetailedProposalScope(targetId)
-            }
         }
     }
 
@@ -3505,9 +3510,35 @@ class JobSiteViewModel(
      * check the current quote against it — add what's missing, fix quantities, and flag (not delete)
      * anything that looks unnecessary. Results come back as a review before anything changes.
      */
+    /** Everything written down about a job (for the AI), newest data from the open estimate's state. */
+    private fun jobNotesForAi(estimateId: Long, includeScopeNotes: Boolean): String {
+        val state = uiState.value
+        val isOpen = state.activeEstimate?.id == estimateId
+        return buildString {
+            fun section(title: String, lines: List<String>) {
+                val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
+                if (clean.isEmpty()) return
+                appendLine("## $title")
+                clean.forEach { appendLine("- ${it.take(600)}") }
+                appendLine()
+            }
+            if (includeScopeNotes) section("Scope notes", listOfNotNull(state.activeEstimate?.takeIf { isOpen }?.scopeNotes))
+            if (isOpen) {
+                section("Site / quick notes", state.quickNotes.map { it.noteText })
+                section("Voice memo transcripts", state.voiceMemos.map { it.transcript })
+            }
+            section(
+                "Walkthrough notes",
+                calendarEvents.value.filter { it.isWalkthrough && it.estimateId == estimateId }.map { it.notes }
+            )
+        }.trim().take(6000)
+    }
+
     fun refineQuoteWithAi() {
         val state = uiState.value
         val current = state.activeEstimate ?: return
+        // The client scope is reworded from the notes right away (it doesn't depend on the line items)
+        generateDetailedProposalScope(current.id)
         val context = buildString {
             fun section(title: String, lines: List<String>) {
                 val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
@@ -3553,7 +3584,7 @@ class JobSiteViewModel(
         )
     }
 
-    fun applyPendingScopeModification(rewriteClientScope: Boolean = false) {
+    fun applyPendingScopeModification() {
         if (!requireAdminPermission("modify quote scope with AI")) return
         val pending = _pendingScopeModification.value ?: return
         val current = uiState.value.activeEstimate ?: return
@@ -3614,13 +3645,11 @@ class JobSiteViewModel(
             }
             _snackbarEvents.tryEmit(
                 if (summaryParts.isNotEmpty()) {
-                    "${summaryParts.joinToString(" • ")} while preserving existing edits." +
-                        if (rewriteClientScope) " Rewriting the client scope…" else ""
+                    "${summaryParts.joinToString(" • ")} while preserving existing edits."
                 } else {
                     "No changes applied."
                 }
             )
-            if (rewriteClientScope) generateDetailedProposalScope(current.id)
         }
     }
 
@@ -5695,16 +5724,18 @@ class JobSiteViewModel(
      * Reads the estimate and its line items fresh from the database, so it can run right after the
      * AI adds or updates lines ([estimateId] defaults to the open estimate).
      */
-    fun generateDetailedProposalScope(estimateId: Long? = null) {
+    fun generateDetailedProposalScope(estimateId: Long? = null, extraNotes: String? = null) {
         val state = uiState.value
         val targetId = estimateId ?: state.activeEstimate?.id ?: return
+        // Written from the contractor's notes (not the line items) so the scope never turns into a parts list
+        val moreNotes = (extraNotes ?: jobNotesForAi(targetId, includeScopeNotes = false)).trim()
 
         viewModelScope.launch {
             val current = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
             val lineItems = repository.getLineItemsSnapshot(targetId)
-            if (lineItems.isEmpty() && current.scopeNotes.isBlank()) {
+            if (current.scopeNotes.isBlank() && moreNotes.isBlank()) {
                 _proposalScopeAiState.value = AiTaskState.Error(
-                    "Add line items or field scope notes on the Estimate tab before arranging the proposal scope."
+                    "Add scope notes (tap the job name) or site notes first — the scope is written from your notes."
                 )
                 return@launch
             }
@@ -5716,6 +5747,7 @@ class JobSiteViewModel(
                     totalLaborHours = lineItems.sumOf { it.laborHours.coerceAtLeast(0.0) },
                     emergencyMultiplier = state.settings.safeEmergencyMultiplier,
                     contractorCompany = state.settings.contractorCompany,
+                    extraNotes = moreNotes,
                     onProgress = { status -> _proposalScopeAiState.value = AiTaskState.Loading(status) }
                 )
                 val formatted = draft.toFormattedNarrative()

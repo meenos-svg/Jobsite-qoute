@@ -1380,15 +1380,18 @@ class GeminiAiService {
         totalLaborHours: Double,
         emergencyMultiplier: Double,
         contractorCompany: String,
+        extraNotes: String = "",
         onProgress: (String) -> Unit = {}
     ): ProposalScopeDraft = withContext(Dispatchers.IO) {
         val promptText = buildString {
             appendLine("You are a seasoned licensed general contractor preparing a polished, client-ready Scope of Work for a written construction proposal.")
-            appendLine("Arrange the raw field notes and estimate line items below into a clear, logically sequenced, professional Scope of Work that fills in standard construction details (prep, protection, installation standards, fastening/finishing, and cleanup) without inventing prices or unauthorized extra trades.")
+            appendLine("Reword the contractor's own field notes below into a clear, logically sequenced, professional Scope of Work that fills in standard construction details (prep, protection, installation standards, finishing, and cleanup) without inventing prices or unauthorized extra trades.")
             appendLine("Rules:")
             appendLine("- NEVER mention dollar prices, markups, or taxes (pricing is displayed separately in the financial summary).")
+            appendLine("- Describe the WORK to be done, in plain language a homeowner understands. Do NOT turn it into a materials list: no line items, item numbers, SKUs, unit counts, or quantities of materials (the itemized pricing lives elsewhere).")
+            appendLine("- Base the scope on the contractor's notes. Do not add work the notes don't describe, beyond normal prep, protection and cleanup.")
             appendLine("- Group the work into 3 to 5 logical sequential phases (e.g., Phase 1: Site Preparation & Protection, Phase 2: Demolition / Rough Work, Phase 3: Primary Installation, Phase 4: Finishing & Final Walkthrough).")
-            appendLine("- Reference the actual materials, dimensions, and quantities naturally inside the phase tasks where helpful.")
+            appendLine("- Room sizes or areas from the notes (e.g., 5x8 bathroom) are fine to mention.")
             appendLine("- Fill in missing professional details cleanly (e.g., code-compliant installation, work area dust/surface protection, daily tidiness, final broom-clean handoff, realistic schedule window based on total labor hours).")
             appendLine("- Include any flagged field verification items inside assumptions_and_exclusions along with standard hidden-condition/permit clarifications.")
             if (emergencyMultiplier > 1.0) {
@@ -1399,21 +1402,18 @@ class GeminiAiService {
             appendLine("Project Title: ${estimate.projectTitle.ifBlank { "(Not specified — generate a clean professional title)" }}")
             appendLine("Client Name: ${estimate.clientName.ifBlank { "Homeowner / Client" }}")
             appendLine("Job Address: ${estimate.jobAddress.ifBlank { "Property on file" }}")
-            appendLine("Raw Field Notes: ${estimate.scopeNotes.ifBlank { "(None provided — infer from line items)" }}")
-            appendLine("Total Estimated Labor Hours: $totalLaborHours hrs")
-            appendLine()
-            appendLine("Estimate Line Items:")
-            if (lineItems.isEmpty()) {
-                appendLine("- (No line items yet; organize based on the project title and field notes.)")
-            } else {
-                lineItems.forEachIndexed { index, item ->
-                    val verifyTag = if (item.needsVerification) {
-                        " [VERIFY ON SITE: ${item.verificationNote.ifBlank { "Confirm dimensions/conditions" }}]"
-                    } else ""
-                    appendLine(
-                        "${index + 1}. [${item.category}] ${item.itemName} — Qty: ${item.qty} ${item.unit} (+${item.wastePct}% waste), Labor: ${item.laborHours} hrs$verifyTag"
-                    )
-                }
+            appendLine("Contractor's Field Notes: ${estimate.scopeNotes.ifBlank { "(none in the scope box)" }}")
+            if (extraNotes.isNotBlank()) {
+                appendLine()
+                appendLine("More notes from the job (site notes, voice memos, walkthrough, answers):")
+                appendLine(extraNotes.trim())
+            }
+            if (totalLaborHours > 0.0) appendLine("Total Estimated Labor Hours (for the schedule window only): $totalLaborHours hrs")
+            val verify = lineItems.filter { it.needsVerification }.map { it.verificationNote.ifBlank { "Confirm conditions on site" } }.distinct()
+            if (verify.isNotEmpty()) {
+                appendLine()
+                appendLine("Things to verify on site (put in assumptions_and_exclusions, without quantities):")
+                verify.take(10).forEach { appendLine("- $it") }
             }
         }
 

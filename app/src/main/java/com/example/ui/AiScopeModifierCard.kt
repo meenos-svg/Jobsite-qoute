@@ -551,7 +551,7 @@ fun RefineQuoteDialog(
                     }
                     aiState is AiTaskState.Error -> Text(aiState.message, color = MaterialTheme.colorScheme.error)
                     pending == null -> Text(
-                        "Looks complete — nothing to add or change. Your client scope is unchanged.",
+                        "Looks complete — nothing to add or change. Your client scope was reworded from your notes.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     else -> {
@@ -581,7 +581,7 @@ fun RefineQuoteDialog(
                             Text(pending.assistantNote, style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
-                            "Applying adds/changes these lines, keeps everything else, and rewrites the client-ready Scope of Work for the proposal. Nothing is deleted.",
+                            "Applying adds/changes these lines and keeps everything else. Nothing is deleted. (Your client scope was already reworded from your notes — line items are never listed in it.)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -591,7 +591,7 @@ fun RefineQuoteDialog(
         },
         confirmButton = {
             if (pending != null && aiState !is AiTaskState.Loading) {
-                androidx.compose.material3.TextButton(onClick = onApply) { Text("Apply & rewrite scope") }
+                androidx.compose.material3.TextButton(onClick = onApply) { Text("Apply changes") }
             }
         },
         dismissButton = {
