@@ -181,7 +181,14 @@ function renderJob(id) {
   const { calc, co } = estimateTotals(e);
   const days = daysUntilExpiry(e, updatedMs(e));
   const hoursByWorker = {};
-  job.labor.forEach((l) => { const n = l.workerName || 'Crew'; hoursByWorker[n] = (hoursByWorker[n] || 0) + laborHours(l); });
+  const hoursByTask = {};
+  job.labor.forEach((l) => {
+    const n = l.workerName || 'Crew';
+    hoursByWorker[n] = (hoursByWorker[n] || 0) + laborHours(l);
+    const note = String(l.note || '').trim();
+    const task = !note || /^added manually$/i.test(note) ? 'Not specified' : note.split(' — ')[0].trim();
+    hoursByTask[task] = (hoursByTask[task] || 0) + laborHours(l);
+  });
   const totalHours = Object.values(hoursByWorker).reduce((a, b) => a + b, 0);
   const receiptTotal = job.receipts.reduce((a, r) => a + (Number(r.totalAmount) || 0), 0);
   const admin = S.isAdmin;
@@ -263,7 +270,9 @@ function renderJob(id) {
         <div class="card"><h2>Hours on site</h2>
           ${totalHours ? `<table>${Object.entries(hoursByWorker).map(([n, h]) => `<tr><td>${esc(n)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}
             <tr><td><strong>Total</strong></td><td class="num"><strong>${totalHours.toFixed(2)} h</strong></td></tr></table>
-            <div class="muted small">Estimated: ${calc.totalLaborHours.toFixed(2)} h</div>` : '<div class="muted">No time clocked yet.</div>'}
+            <div class="muted small">Estimated: ${calc.totalLaborHours.toFixed(2)} h</div>
+            <h2 style="margin-top:14px">By task</h2><table>${Object.entries(hoursByTask).sort((a, b) => b[1] - a[1])
+              .map(([t, h]) => `<tr><td>${esc(t)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}</table>` : '<div class="muted">No time clocked yet.</div>'}
         </div>
         ${admin ? `<div class="card"><h2>Invoices</h2>
           ${job.invoices.length ? `<table><thead><tr><th>Invoice</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Owed</th><th></th></tr></thead><tbody>${invRows}</tbody></table>
