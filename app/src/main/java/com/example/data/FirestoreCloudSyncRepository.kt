@@ -118,6 +118,9 @@ class FirestoreCloudSyncRepository(
     private fun invoicesCol(companyId: String) =
         companyDoc(companyId).collection("invoices")
 
+    private fun calendarEventsCol(companyId: String) =
+        companyDoc(companyId).collection("calendarEvents")
+
     private fun billingCol(companyId: String) =
         companyDoc(companyId).collection("billing")
 
@@ -1488,6 +1491,55 @@ class FirestoreCloudSyncRepository(
         return try {
             requireUserId(userId)
             laborEntriesCol(companyId).document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Calendar events (all members) ---
+
+    fun observeCalendarEvents(userId: String, companyId: String): Flow<List<CloudCalendarEvent>> = flow {
+        val uid = requireUserId(userId)
+        val path = "companies/$companyId/calendarEvents"
+        emitAll(
+            calendarEventsCol(companyId)
+                .snapshots()
+                .map { snap -> snap.toObjects(CloudCalendarEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleFlowError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertCalendarEvent(userId: String, companyId: String, entity: CalendarEventEntity): Result<Unit> {
+        val docId = CloudDocIds.calendarEventDocId(entity.id)
+        val path = "companies/$companyId/calendarEvents/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            upsertPreservingCreatedAt(
+                docRef = calendarEventsCol(companyId).document(docId),
+                createPayload = CloudCalendarEvent.createMap(companyId, uid, entity),
+                updatePayload = CloudCalendarEvent.updateMap(uid, entity)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCalendarEvent(userId: String, companyId: String, localId: Long): Result<Unit> {
+        val docId = CloudDocIds.calendarEventDocId(localId)
+        val path = "companies/$companyId/calendarEvents/$docId"
+        return try {
+            requireUserId(userId)
+            calendarEventsCol(companyId).document(docId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

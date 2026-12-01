@@ -633,6 +633,24 @@ class CloudSyncCoordinator(
     }
 
     @Volatile private var syncedInvoiceIds: Set<Long> = emptySet()
+    @Volatile private var syncedCalendarEventIds: Set<Long> = emptySet()
+
+    /** Uploads a meeting/appointment. Failures are logged quietly and retried on the next change. */
+    suspend fun pushCalendarEventNow(event: CalendarEventEntity): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.upsertCalendarEvent(currentUserId, companyId, event)
+        if (res.isSuccess) syncedCalendarEventIds = syncedCalendarEventIds + event.id
+        else Log.w(SYNC_TAG, "Calendar event ${event.id} not synced yet: ${res.exceptionOrNull()?.message}")
+        return res
+    }
+
+    suspend fun deleteCalendarEventNow(eventId: Long): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        val res = cloudRepository.deleteCalendarEvent(currentUserId, companyId, eventId)
+        if (res.isSuccess) syncedCalendarEventIds = syncedCalendarEventIds - eventId
+        else Log.w(SYNC_TAG, "Calendar event $eventId delete not synced: ${res.exceptionOrNull()?.message}")
+        return res
+    }
 
     /** Uploads a saved invoice (admins only). Failures are logged quietly and retried on the next change. */
     suspend fun pushInvoiceNow(invoice: InvoiceEntity): Result<Unit> {
@@ -1960,6 +1978,37 @@ class CloudSyncCoordinator(
                         localById.values
                             .filter { it.id !in remoteIds && it.id !in syncedLaborIds && it.workerUid == currentUserId }
                             .forEach { pushLaborEntryNow(it) }
+                    }
+            }
+        )
+
+        // 6b2. Calendar meetings / appointments (everyone in the company). Until the updated rules are
+        //      published this quietly fails and meetings stay on the phone that made them.
+        activeJobs.add(
+            scope.launch {
+                cloudRepository.observeCalendarEvents(currentUserId, companyId)
+                    .catch { error -> Log.w(SYNC_TAG, "Calendar listener unavailable: ${error.message}") }
+                    .collectLatest { remote ->
+                        if (isStopped) return@collectLatest
+                        val localById = localRepository.getAllCalendarEventsSnapshot().associateBy { it.id }
+                        val remoteIds = remote.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        remote.forEach { cloud ->
+                            if (cloud.localId < 1L) return@forEach
+                            val local = localById[cloud.localId]
+                            if (local == null || cloud.clientUpdatedAtMs > local.updatedAt) {
+                                localRepository.upsertCalendarEvent(cloud.toLocalEntity())
+                            } else if (local.updatedAt > cloud.clientUpdatedAtMs) {
+                                pushCalendarEventNow(local)
+                            }
+                            syncedCalendarEventIds = syncedCalendarEventIds + cloud.localId
+                        }
+                        (syncedCalendarEventIds - remoteIds).forEach { removedId ->
+                            localRepository.deleteCalendarEvent(removedId)
+                            syncedCalendarEventIds = syncedCalendarEventIds - removedId
+                        }
+                        localById.values
+                            .filter { it.id !in remoteIds && it.id !in syncedCalendarEventIds }
+                            .forEach { pushCalendarEventNow(it) }
                     }
             }
         )

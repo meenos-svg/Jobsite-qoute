@@ -1,5 +1,8 @@
 package com.example.ui
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.example.domain.CalendarPlanner
+import com.example.data.CalendarEventEntity
 import com.example.data.UniqueIds
 import com.example.domain.TmInvoice
 import com.example.data.InvoiceEntity
@@ -126,6 +129,7 @@ data class UndoSnackbarEvent(
 enum class AppTab(val label: String, val showInNavigation: Boolean = true) {
     HUB("Hub"),
     ESTIMATE("Estimate"),
+    CALENDAR("Calendar"),
     CLIENTS("Clients"),
     PRICE_BOOK("Price Book"),
     // Opened from the Estimate screen's "Preview & Send" button; not a bottom-bar tab.
@@ -4779,6 +4783,63 @@ class JobSiteViewModel(
 
     private fun todayIsoDate(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    // ------------------------------------------------------------------
+    // Calendar: job start dates, meetings and reminder notifications
+    // ------------------------------------------------------------------
+
+    val calendarEvents: StateFlow<List<CalendarEventEntity>> = repository.observeCalendarEvents()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** (default job start hour, default reminder lead minutes) for new job reminders. */
+    val jobReminderDefaults: StateFlow<Pair<Int, Int>> = repository.jobReminderPrefsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 7 to 1440)
+
+    init {
+        // Keep this phone's notifications in step with jobs, meetings and who should be notified.
+        viewModelScope.launch {
+            combine(repository.allEstimates, repository.observeCalendarEvents(), repository.jobReminderPrefsFlow) { estimates, events, prefs ->
+                CalendarPlanner.plan(estimates, events, currentLaborWorkerUid(), prefs.first)
+            }
+                .distinctUntilChanged()
+                .collect { planned -> runCatching { repository.syncCalendarReminders(planned) } }
+        }
+    }
+
+    /** Adds or updates a meeting / job reminder and syncs it to the team. */
+    fun saveCalendarEvent(event: CalendarEventEntity) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val saved = event.copy(
+                title = event.title.trim().ifBlank { if (event.isJobReminder) "Job start" else "Meeting" },
+                createdByName = event.createdByName.ifBlank { resolveCurrentUserDisplayLabel() },
+                updatedAt = now
+            )
+            repository.upsertCalendarEvent(saved)
+            cloudSyncCoordinator?.pushCalendarEventNow(saved)
+            _snackbarEvents.tryEmit(
+                when {
+                    saved.isJobReminder -> if (saved.reminderMinutes >= 0) "Job reminder saved." else "Job start time saved."
+                    else -> "Meeting saved."
+                }
+            )
+        }
+    }
+
+    fun deleteCalendarEvent(eventId: Long) {
+        viewModelScope.launch {
+            repository.deleteCalendarEvent(eventId)
+            cloudSyncCoordinator?.deleteCalendarEventNow(eventId)
+            _snackbarEvents.tryEmit("Removed from the calendar.")
+        }
+    }
+
+    fun setJobReminderDefaults(startHour: Int, leadMinutes: Int) {
+        viewModelScope.launch { repository.setJobReminderPrefs(startHour, leadMinutes) }
+    }
+
+    /** The current user's id for the Notify pickers ("local" when not in a company). */
+    fun calendarMyUid(): String = currentLaborWorkerUid()
 
     // ------------------------------------------------------------------
     // Saved invoices, T&M billing and crew cost (admins only)

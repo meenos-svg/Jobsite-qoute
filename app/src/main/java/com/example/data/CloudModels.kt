@@ -52,6 +52,7 @@ object CloudDocIds {
     fun changeOrderDocId(localId: Long): String = "co_${localId.coerceAtLeast(1L)}"
     fun laborEntryDocId(localId: Long): String = "lab_${localId.coerceAtLeast(1L)}"
     fun invoiceDocId(localId: Long): String = "inv_${localId.coerceAtLeast(1L)}"
+    fun calendarEventDocId(localId: Long): String = "evt_${localId.coerceAtLeast(1L)}"
     fun jobBillingDocId(estimateLocalId: Long): String = "job_${estimateLocalId.coerceAtLeast(1L)}"
     const val BILLING_SETTINGS_DOC_ID: String = "settings"
 
@@ -1354,6 +1355,70 @@ data class CloudLaborEntry(
 }
 
 private fun Double.safeMoney(): Double = if (isFinite()) coerceIn(0.0, 100_000_000.0) else 0.0
+
+/** Meeting / appointment, stored under `/companies/{companyId}/calendarEvents/{evt_<id>}` (all members). */
+data class CloudCalendarEvent(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val updatedByUid: String = "",
+    val localId: Long = 0L,
+    val kind: String = CalendarEventEntity.KIND_MEETING,
+    val estimateLocalId: Long = 0L,
+    val title: String = "",
+    val startMs: Long = 0L,
+    val durationMinutes: Long = 60L,
+    val location: String = "",
+    val notes: String = "",
+    val reminderMinutes: Long = 30L,
+    val notifyUids: List<String> = emptyList(),
+    val createdByName: String = "",
+    val clientUpdatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toLocalEntity(): CalendarEventEntity = CalendarEventEntity(
+        id = localId.coerceAtLeast(1L),
+        kind = if (kind == CalendarEventEntity.KIND_JOB) CalendarEventEntity.KIND_JOB else CalendarEventEntity.KIND_MEETING,
+        notifyUids = CalendarEventEntity.joinUids(notifyUids),
+        estimateId = estimateLocalId.coerceAtLeast(0L),
+        title = title,
+        startMs = startMs,
+        durationMinutes = durationMinutes.coerceIn(0L, 10080L).toInt(),
+        location = location,
+        notes = notes,
+        reminderMinutes = reminderMinutes.coerceIn(-1L, 10080L).toInt(),
+        createdByName = createdByName,
+        createdAt = createdAt?.toDate()?.time ?: startMs,
+        updatedAt = clientUpdatedAtMs.takeIf { it > 0L } ?: updatedAt?.toDate()?.time ?: startMs
+    )
+
+    companion object {
+        private fun common(updatedByUid: String, e: CalendarEventEntity): Map<String, Any> = mapOf(
+            "updatedByUid" to updatedByUid.clampStr(128),
+            "kind" to (if (e.isJobReminder) CalendarEventEntity.KIND_JOB else CalendarEventEntity.KIND_MEETING),
+            "notifyUids" to e.notifyUidList.take(50).map { it.clampStr(128) },
+            "estimateLocalId" to e.estimateId.coerceAtLeast(0L),
+            "title" to e.title.trim().ifBlank { "Meeting" }.clampStr(200),
+            "startMs" to e.startMs.coerceAtLeast(0L),
+            "durationMinutes" to e.durationMinutes.coerceIn(0, 10080).toLong(),
+            "location" to e.location.trim().clampStr(300),
+            "notes" to e.notes.trim().clampStr(2000),
+            "reminderMinutes" to e.reminderMinutes.coerceIn(-1, 10080).toLong(),
+            "createdByName" to e.createdByName.trim().clampStr(120),
+            "clientUpdatedAtMs" to e.updatedAt.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        fun createMap(companyId: String, updatedByUid: String, e: CalendarEventEntity): Map<String, Any> =
+            common(updatedByUid, e) + mapOf(
+                "companyId" to companyId.clampStr(128),
+                "localId" to e.id.coerceAtLeast(1L),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+        fun updateMap(updatedByUid: String, e: CalendarEventEntity): Map<String, Any> = common(updatedByUid, e)
+    }
+}
 
 /** Saved T&M invoice, stored under `/companies/{companyId}/invoices/{inv_<id>}` (admins only). */
 data class CloudInvoice(

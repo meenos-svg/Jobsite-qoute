@@ -389,6 +389,24 @@ interface LaborEntryDao {
 }
 
 @Dao
+interface CalendarEventDao {
+    @Query("SELECT * FROM calendar_events ORDER BY startMs ASC")
+    fun observeAll(): Flow<List<CalendarEventEntity>>
+
+    @Query("SELECT * FROM calendar_events")
+    suspend fun getAllSnapshot(): List<CalendarEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(event: CalendarEventEntity)
+
+    @Query("DELETE FROM calendar_events WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM calendar_events")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface InvoiceDao {
     @Query("SELECT * FROM invoices ORDER BY issuedAt DESC")
     fun observeAll(): Flow<List<InvoiceEntity>>
@@ -460,9 +478,10 @@ interface ChangeOrderDao {
         EstimateTemplateEntity::class,
         EstimateTemplateItemEntity::class,
         LaborEntryEntity::class,
-        InvoiceEntity::class
+        InvoiceEntity::class,
+        CalendarEventEntity::class
     ],
-    version = 23,
+    version = 24,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -475,6 +494,7 @@ abstract class JobSiteDatabase : RoomDatabase() {
     abstract fun changeOrderDao(): ChangeOrderDao
     abstract fun laborEntryDao(): LaborEntryDao
     abstract fun invoiceDao(): InvoiceDao
+    abstract fun calendarEventDao(): CalendarEventDao
 
     companion object {
         @Volatile
@@ -795,6 +815,32 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `calendar_events` (
+                        `id` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `estimateId` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `startMs` INTEGER NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `location` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `reminderMinutes` INTEGER NOT NULL,
+                        `notifyUids` TEXT NOT NULL,
+                        `createdByName` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_calendar_events_startMs` ON `calendar_events` (`startMs`)")
+            }
+        }
+
         val MIGRATION_22_23 = object : Migration(22, 23) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE estimates ADD COLUMN isClosedOut INTEGER NOT NULL DEFAULT 0")
@@ -913,7 +959,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_19_20,
                         MIGRATION_20_21,
                         MIGRATION_21_22,
-                        MIGRATION_22_23
+                        MIGRATION_22_23,
+                        MIGRATION_23_24
                     )
                     .build()
                     .also { INSTANCE = it }

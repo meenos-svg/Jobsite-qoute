@@ -35,6 +35,7 @@ class JobSiteRepository(
     private val jobReceiptDao = database.jobReceiptDao()
     private val laborEntryDao = database.laborEntryDao()
     private val invoiceDao = database.invoiceDao()
+    private val calendarEventDao = database.calendarEventDao()
     private val changeOrderDao = database.changeOrderDao()
 
     val allEstimates: Flow<List<EstimateEntity>> = estimateDao.observeAllEstimates()
@@ -153,6 +154,7 @@ class JobSiteRepository(
         jobReceiptDao.deleteAllReceipts()
         laborEntryDao.deleteAll()
         invoiceDao.deleteAll()
+        calendarEventDao.deleteAll()
         estimateDao.deleteAllEstimates()
         clientDao.deleteAllClients()
         priceBookDao.deleteAllPriceBookItems()
@@ -1117,6 +1119,15 @@ class JobSiteRepository(
         if (estimateDao.getEstimateById(entry.estimateId) != null) {
             laborEntryDao.upsert(entry); true
         } else false
+
+    // --- Calendar: meetings / appointments + job reminder preferences ---
+    fun observeCalendarEvents(): Flow<List<CalendarEventEntity>> = calendarEventDao.observeAll()
+    suspend fun getAllCalendarEventsSnapshot(): List<CalendarEventEntity> = calendarEventDao.getAllSnapshot()
+    suspend fun upsertCalendarEvent(event: CalendarEventEntity) = calendarEventDao.upsert(event)
+    suspend fun deleteCalendarEvent(id: Long) = calendarEventDao.deleteById(id)
+    fun syncCalendarReminders(reminders: List<com.example.domain.PlannedReminder>) = CalendarReminders.sync(context, reminders)
+    val jobReminderPrefsFlow: Flow<Pair<Int, Int>> = settingsStore.jobReminderPrefsFlow
+    suspend fun setJobReminderPrefs(startHour: Int, leadMinutes: Int) = settingsStore.setJobReminderPrefs(startHour, leadMinutes)
 
     // --- Invoices & billing (Time & Materials) ---
     fun observeInvoices(): Flow<List<InvoiceEntity>> = invoiceDao.observeAll()

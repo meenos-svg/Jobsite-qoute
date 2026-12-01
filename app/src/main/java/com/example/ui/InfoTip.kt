@@ -193,6 +193,10 @@ object HelpTopics {
         "labor_insights", "Labor insights",
         "Compares clocked hours with estimated labor on jobs marked Completed. Time is clocked per job, so each job's hours are split across its trades by their estimated share. Adjust updates labor on that trade's Price Book items for future bids."
     )
+    val CalendarTab = HelpTopic(
+        "calendar_tab", "Calendar",
+        "Shows when jobs start (blue), meetings (purple) and when sent quotes expire (red). Tap a day to see it. \"Meeting\" adds a site visit or appointment; \"Schedule job\" sets a job's start date and time. For each one, pick when to remind and WHO gets the notification — only the people you pick are notified, on their own phones. The gear sets the default start time and reminder for new jobs."
+    )
     val CloseOut = HelpTopic(
         "close_out", "Close out an estimate",
         "Locks the estimate (line items, prices, project details and status) so nobody changes it by accident — works on drafts too. Tap Reopen on the Quote tab to edit again. Only admins can close out or reopen."
