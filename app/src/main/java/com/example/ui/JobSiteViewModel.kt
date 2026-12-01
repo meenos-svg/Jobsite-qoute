@@ -4720,15 +4720,49 @@ class JobSiteViewModel(
         }
     }
 
-    /** Stops this person's running clock (on any job). */
-    fun clockOut() {
+    /**
+     * Clocks into a NEW Time & Materials job for a client who has no job yet: creates the job
+     * ("T&M – client", Won / In Progress), marks it T&M (admins directly; for crew an admin's phone
+     * does it automatically), opens it and starts the clock.
+     */
+    fun clockInNewTmJob(clientId: Long?, clientName: String, address: String, task: String = "") {
+        viewModelScope.launch {
+            val name = clientName.trim().ifBlank { "Client" }
+            val newId = repository.createNewEstimate(
+                projectTitle = (EstimateEntity.TM_TITLE_PREFIX + name).take(200),
+                clientId = clientId,
+                clientName = name,
+                jobAddress = address.trim(),
+                createdByName = resolveCurrentUserDisplayLabel(),
+                createdByUid = resolveCurrentActorUid()
+            )
+            if (newId <= 0L) return@launch
+            repository.updateEstimateStatus(
+                estimateId = newId,
+                status = EstimateStatus.WON_IN_PROGRESS,
+                updatedByName = resolveCurrentUserDisplayLabel(),
+                updatedByUid = resolveCurrentActorUid()
+            )
+            repository.setEstimateTimeAndMaterials(newId, true)
+            if (uiState.value.cloudSyncState.isAdmin) cloudSyncCoordinator?.pushJobBillingNow(newId)
+            _snackbarEvents.tryEmit("New Time & Materials job for $name.")
+            clockIn(newId, task)
+        }
+    }
+
+    /**
+     * Stops this person's running clock (on any job). [detail] (what was done / materials used) is
+     * saved on the time entry after its task, so it syncs to the office and shows on reports.
+     */
+    fun clockOut(detail: String = "") {
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val running = repository.getRunningLaborEntries(uid)
             if (running.isEmpty()) return@launch
             running.forEach { r ->
-                val stopped = r.copy(endedAt = now, updatedAt = now)
+                val note = if (detail.isBlank()) r.note else laborNote(laborTaskOf(r), detail)
+                val stopped = r.copy(endedAt = now, note = note, updatedAt = now)
                 repository.upsertLaborEntry(stopped)
                 repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)

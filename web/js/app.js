@@ -271,6 +271,10 @@ function renderJob(id) {
           ${totalHours ? `<table>${Object.entries(hoursByWorker).map(([n, h]) => `<tr><td>${esc(n)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}
             <tr><td><strong>Total</strong></td><td class="num"><strong>${totalHours.toFixed(2)} h</strong></td></tr></table>
             <div class="muted small">Estimated: ${calc.totalLaborHours.toFixed(2)} h</div>
+            ${job.labor.some((l) => String(l.note || '').includes(' — ')) ? `<h2 style="margin-top:14px">Work log</h2>
+              ${[...job.labor].filter((l) => String(l.note || '').includes(' — ')).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0)).slice(0, 15)
+                .map((l) => `<div class="small" style="margin-bottom:8px"><strong>${fmtDate(l.startedAtMs)} · ${esc(l.workerName || 'Crew')} · ${laborHours(l).toFixed(2)} h</strong>
+                  <div class="pre">${esc(String(l.note).split(' — ').slice(1).join(' — '))}</div></div>`).join('')}` : ''}
             <h2 style="margin-top:14px">By task</h2><table>${Object.entries(hoursByTask).sort((a, b) => b[1] - a[1])
               .map(([t, h]) => `<tr><td>${esc(t)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}</table>` : '<div class="muted">No time clocked yet.</div>'}
         </div>

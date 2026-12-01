@@ -147,6 +147,9 @@ data class EstimateEntity(
 
     companion object {
         private const val DAY_MS = 24L * 60L * 60L * 1000L
+        /** Title prefix for jobs started from the time clock for a client with no job (billed T&M). */
+        const val TM_TITLE_PREFIX = "T&M – "
+
         /** Sent quotes are valid this long, then move to the Expired folder. */
         const val PENDING_EXPIRY_DAYS = 14L
         const val PENDING_EXPIRY_MS = PENDING_EXPIRY_DAYS * DAY_MS

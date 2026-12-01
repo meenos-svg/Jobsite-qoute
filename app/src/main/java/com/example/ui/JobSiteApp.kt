@@ -1,5 +1,8 @@
 package com.example.ui
 
+import com.example.data.EstimateStatus
+import com.example.data.EstimateEntity
+import com.example.data.LaborEntryEntity
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.core.content.ContextCompat
@@ -549,7 +552,15 @@ fun JobSiteApp(
                         val allLabor by viewModel.laborEntries.collectAsState()
                         val myUid = viewModel.currentLaborWorkerUid()
                         val myRunningClock = allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }
-                        val clockJobId = myRunningClock?.estimateId ?: state.activeEstimate?.id
+                        // What the clock goes onto: the running job, else what was picked, else the open estimate
+                        var pickedClockTarget by remember { mutableStateOf<ClockTarget?>(null) }
+                        val clockTarget: ClockTarget? = myRunningClock?.let { ClockTarget.Job(it.estimateId) }
+                            ?: pickedClockTarget
+                            ?: state.activeEstimate?.let { ClockTarget.Job(it.id) }
+                        val clockJobId = (clockTarget as? ClockTarget.Job)?.estimateId
+                        var showClockTargetPicker by remember { mutableStateOf(false) }
+                        var wrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
+                        val clockClients by viewModel.clientsList.collectAsState()
                         var showTimeClock by rememberSaveable { mutableStateOf(false) }
                         val clockContext = LocalContext.current
                         val clockNotificationPermission = rememberLauncherForActivityResult(
@@ -624,32 +635,36 @@ fun JobSiteApp(
                                 }
                             }
 
-                            if (clockJobId != null) {
+                            run {
                                 TimeClockBubble(
                                     running = myRunningClock,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(end = 16.dp, bottom = 96.dp),
-                                    onClick = { showTimeClock = true }
+                                    // Nothing open yet: go straight to picking a job or client
+                                    onClick = { if (clockTarget == null) showClockTargetPicker = true else showTimeClock = true }
                                 )
                             }
-                            if (showTimeClock && clockJobId != null) {
-                                val clockJob = state.allEstimateSummaries.firstOrNull { it.estimate.id == clockJobId }?.estimate
-                                val jobLabel: (Long) -> String = { id ->
-                                    state.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate
-                                        ?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } } } ?: "Job"
-                                }
-                                val jobCategories = if (clockJobId == state.activeEstimate?.id) {
+                            val jobLabel: (Long) -> String = { id ->
+                                state.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate
+                                    ?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } } } ?: "Job"
+                            }
+                            if (showTimeClock && clockTarget != null) {
+                                val newTm = clockTarget as? ClockTarget.NewTm
+                                val jobCategories = if (clockJobId != null && clockJobId == state.activeEstimate?.id) {
                                     state.lineItems.map { it.category.trim() }.filter { it.isNotBlank() }
                                 } else emptyList()
                                 TimeClockDialog(
-                                    jobTitle = jobLabel(clockJobId),
-                                    jobEntries = allLabor.filter { it.estimateId == clockJobId },
+                                    jobTitle = newTm?.let { "${it.clientName} (new T&M job)" } ?: jobLabel(clockJobId ?: 0L),
+                                    isNewTmTarget = newTm != null,
+                                    canChangeTarget = myRunningClock == null,
+                                    onChangeTarget = { showClockTargetPicker = true },
+                                    jobEntries = if (clockJobId != null) allLabor.filter { it.estimateId == clockJobId } else emptyList(),
                                     myUid = myUid,
                                     myRunning = myRunningClock,
                                     myRunningJobTitle = myRunningClock?.let { jobLabel(it.estimateId) },
                                     taskOptions = (jobCategories + DEFAULT_LABOR_TASKS).distinctBy { it.lowercase() },
-                                    estimatedHours = if (clockJobId == state.activeEstimate?.id) state.calculation.totalLaborHours else 0.0,
+                                    estimatedHours = if (clockJobId != null && clockJobId == state.activeEstimate?.id) state.calculation.totalLaborHours else 0.0,
                                     onClockIn = { task ->
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                             ContextCompat.checkSelfPermission(clockContext, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -657,18 +672,65 @@ fun JobSiteApp(
                                         ) {
                                             clockNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                                         }
-                                        viewModel.clockIn(clockJobId, task)
+                                        when (val t = clockTarget) {
+                                            is ClockTarget.Job -> viewModel.clockIn(t.estimateId, task)
+                                            is ClockTarget.NewTm -> viewModel.clockInNewTmJob(t.clientId, t.clientName, t.address, task)
+                                        }
+                                        pickedClockTarget = null
+                                        showTimeClock = false
                                     },
-                                    onClockOut = { viewModel.clockOut() },
+                                    onClockOut = {
+                                        wrapUpEntry = myRunningClock
+                                        showTimeClock = false
+                                    },
                                     onSetTask = { entry, task -> viewModel.setLaborEntryTask(entry, task) },
-                                    onAddManual = { hours, note -> viewModel.addManualLaborHours(clockJobId, hours, note = note) },
-                                    onOpenJob = if (clockJob != null && (state.selectedTab != AppTab.ESTIMATE || state.activeEstimate?.id != clockJobId)) {
+                                    onAddManual = { hours, note -> clockJobId?.let { viewModel.addManualLaborHours(it, hours, note = note) } },
+                                    onOpenJob = if (clockJobId != null && (state.selectedTab != AppTab.ESTIMATE || state.activeEstimate?.id != clockJobId)) {
                                         {
                                             viewModel.switchEstimate(clockJobId)
                                             viewModel.selectTab(AppTab.ESTIMATE)
                                         }
                                     } else null,
                                     onDismiss = { showTimeClock = false }
+                                )
+                            }
+                            if (showClockTargetPicker) {
+                                val openJobs = state.allEstimateSummaries.map { it.estimate }
+                                    .filter { e ->
+                                        !e.isArchived && e.estimateStatus() != EstimateStatus.COMPLETED &&
+                                            e.estimateStatus() != EstimateStatus.DENIED
+                                    }
+                                    .sortedWith(
+                                        compareBy<EstimateEntity> { if (it.estimateStatus() == EstimateStatus.WON_IN_PROGRESS) 0 else 1 }
+                                            .thenBy { it.scheduledDateMs ?: Long.MAX_VALUE }
+                                            .thenByDescending { it.updatedAt }
+                                    )
+                                ClockTargetPickerDialog(
+                                    jobs = openJobs.map { e ->
+                                        ClockJobOption(
+                                            id = e.id,
+                                            title = e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } },
+                                            subtitle = listOf(e.estimateStatus().shortLabel, e.clientName, e.jobAddress)
+                                                .filter { it.isNotBlank() }.joinToString(" • "),
+                                            clientId = e.clientId,
+                                            clientName = e.clientName
+                                        )
+                                    },
+                                    clients = clockClients.map { ClockClientOption(it.id, it.name, it.address) },
+                                    onPick = { target ->
+                                        pickedClockTarget = target
+                                        showClockTargetPicker = false
+                                        showTimeClock = true
+                                    },
+                                    onDismiss = { showClockTargetPicker = false }
+                                )
+                            }
+                            wrapUpEntry?.let { entry ->
+                                ClockOutWrapUpDialog(
+                                    entry = entry,
+                                    jobTitle = jobLabel(entry.estimateId),
+                                    viewModel = viewModel,
+                                    onFinished = { wrapUpEntry = null }
                                 )
                             }
                         }

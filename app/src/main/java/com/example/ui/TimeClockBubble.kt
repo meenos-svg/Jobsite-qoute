@@ -1,5 +1,11 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,9 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -41,7 +50,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,7 +60,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.data.LaborEntryEntity
+import com.example.data.ProjectPhotoCategory
+import java.io.File
+import java.util.UUID
 import com.example.ui.theme.MonoNumberLarge
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,7 +95,7 @@ fun laborNote(task: String, detail: String = ""): String {
         t.isBlank() -> d
         d.isBlank() -> t
         else -> "$t$TASK_SEPARATOR$d"
-    }.take(200)
+    }.take(500)
 }
 
 /** Floating time-clock bubble shown on every tab; drag it up or down out of the way. */
@@ -131,6 +147,10 @@ fun TimeClockBubble(running: LaborEntryEntity?, modifier: Modifier = Modifier, o
 @Composable
 fun TimeClockDialog(
     jobTitle: String,
+    /** True while the clock target is a new T&M job that will be created on Clock in. */
+    isNewTmTarget: Boolean,
+    canChangeTarget: Boolean,
+    onChangeTarget: () -> Unit,
     jobEntries: List<LaborEntryEntity>,
     myUid: String,
     myRunning: LaborEntryEntity?,
@@ -176,11 +196,26 @@ fun TimeClockDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Time clock", style = MaterialTheme.typography.titleLarge)
-                        Text(jobTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
+                    Text("Time clock", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     InfoTip(HelpTopics.LaborTime)
+                }
+                Surface(
+                    onClick = { if (canChangeTarget) onChangeTarget() },
+                    enabled = canChangeTarget,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().testTag("clock_target")
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (runningHere != null) "On the clock at" else "Clocking into", style = MaterialTheme.typography.labelSmall)
+                            Text(jobTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            if (isNewTmTarget) {
+                                Text("New Time & Materials job (no job yet for this client)", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (canChangeTarget) Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
 
                 if (myRunning != null && runningHere == null) {
@@ -217,7 +252,7 @@ fun TimeClockDialog(
 
                 if (runningHere != null) {
                     Button(
-                        onClick = { onClockOut(); onDismiss() },
+                        onClick = { onClockOut() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                     ) {
@@ -236,7 +271,9 @@ fun TimeClockDialog(
                     }
                 }
 
-                if (!showManual) {
+                if (isNewTmTarget) {
+                    // Missed hours need an existing job; clock in once to create it.
+                } else if (!showManual) {
                     TextButton(onClick = { showManual = true }) { Text("Forgot to clock in? Add hours") }
                 } else {
                     Text("Add missed hours${if (selectedTask.isNotBlank()) " for $selectedTask" else ""}", style = MaterialTheme.typography.labelLarge)
@@ -308,5 +345,259 @@ fun TimeClockDialog(
                 }
             }
         }
+    }
+}
+
+// ---------------- Clock target picker (job or client) ----------------
+
+/** What the clock goes onto: an existing job, or a new T&M job for a client. */
+sealed class ClockTarget {
+    data class Job(val estimateId: Long) : ClockTarget()
+    data class NewTm(val clientId: Long?, val clientName: String, val address: String) : ClockTarget()
+}
+
+data class ClockJobOption(val id: Long, val title: String, val subtitle: String, val clientId: Long?, val clientName: String)
+data class ClockClientOption(val id: Long, val name: String, val address: String)
+
+@Composable
+fun ClockTargetPickerDialog(
+    jobs: List<ClockJobOption>,
+    clients: List<ClockClientOption>,
+    onPick: (ClockTarget) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var clientForChoice by remember { mutableStateOf<ClockClientOption?>(null) }
+    val q = query.trim().lowercase()
+    val shownJobs = jobs.filter { q.isEmpty() || "${it.title} ${it.subtitle}".lowercase().contains(q) }
+    val shownClients = clients.filter { q.isEmpty() || "${it.name} ${it.address}".lowercase().contains(q) }
+    fun jobsFor(c: ClockClientOption) = jobs.filter {
+        it.clientId == c.id || (it.clientName.isNotBlank() && it.clientName.trim().equals(c.name.trim(), ignoreCase = true))
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp)
+        ) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val chosen = clientForChoice
+                if (chosen != null) {
+                    Text(chosen.name, style = MaterialTheme.typography.titleLarge)
+                    Text("Pick one of their jobs, or start a new Time & Materials job.", style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
+                        jobsFor(chosen).forEach { j -> PickRow(j.title, j.subtitle) { onPick(ClockTarget.Job(j.id)) } }
+                        PickRow("+ New T&M job for ${chosen.name}", chosen.address.ifBlank { "Billed by the hour + materials" }) {
+                            onPick(ClockTarget.NewTm(chosen.id, chosen.name, chosen.address))
+                        }
+                    }
+                    TextButton(onClick = { clientForChoice = null }) { Text("Back") }
+                } else {
+                    Text("Clock into…", style = MaterialTheme.typography.titleLarge)
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it.take(60) },
+                        label = { Text("Search jobs or clients") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
+                        if (shownJobs.isNotEmpty()) {
+                            Text("Jobs", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                            shownJobs.take(40).forEach { j -> PickRow(j.title, j.subtitle) { onPick(ClockTarget.Job(j.id)) } }
+                        }
+                        if (shownClients.isNotEmpty()) {
+                            Text("Clients", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
+                            shownClients.take(60).forEach { c ->
+                                val theirJobs = jobsFor(c)
+                                PickRow(
+                                    c.name,
+                                    if (theirJobs.isEmpty()) "No job yet — clocks in as a new Time & Materials job"
+                                    else "${theirJobs.size} open job(s)"
+                                ) {
+                                    if (theirJobs.isEmpty()) onPick(ClockTarget.NewTm(c.id, c.name, c.address)) else clientForChoice = c
+                                }
+                            }
+                        }
+                        if (shownJobs.isEmpty() && shownClients.isEmpty()) {
+                            Text("Nothing matches.", style = MaterialTheme.typography.bodyMedium)
+                            if (q.isNotEmpty()) {
+                                PickRow("+ New T&M job for \"${query.trim()}\"", "Creates the job and client name") {
+                                    onPick(ClockTarget.NewTm(null, query.trim(), ""))
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Cancel") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 10.dp, horizontal = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+// ---------------- Clock-out wrap-up: what was done, what was used, photos ----------------
+
+/**
+ * Shown when someone clocks out: asks what they did, what they used, and for photos. Saving stops
+ * the clock, keeps the notes on the time entry, and adds the photos to the job's gallery.
+ */
+@Composable
+fun ClockOutWrapUpDialog(
+    entry: LaborEntryEntity,
+    jobTitle: String,
+    viewModel: JobSiteViewModel,
+    onFinished: () -> Unit
+) {
+    val context = LocalContext.current
+    var work by rememberSaveable { mutableStateOf("") }
+    var used by rememberSaveable { mutableStateOf("") }
+    var cameraShots by remember { mutableStateOf(listOf<Pair<Uri, File>>()) }
+    var galleryPicks by remember { mutableStateOf(listOf<Uri>()) }
+    var pendingShot by remember { mutableStateOf<Pair<Uri, File>?>(null) }
+    var askSkip by remember { mutableStateOf(false) }
+    val now = rememberNow(true)
+
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val shot = pendingShot
+        pendingShot = null
+        if (ok && shot != null) cameraShots = cameraShots + shot else runCatching { shot?.second?.delete() }
+    }
+    fun launchCamera() {
+        runCatching {
+            val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+            val file = File(dir, "clockout_${UUID.randomUUID()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingShot = uri to file
+            takePicture.launch(uri)
+        }.onFailure { viewModel.notifyMessage("Unable to open the camera right now.") }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else viewModel.notifyMessage("Camera permission is needed to take job photos.")
+    }
+    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        if (uris.isNotEmpty()) galleryPicks = (galleryPicks + uris).distinct()
+    }
+
+    fun finish(save: Boolean) {
+        val detail = if (save) {
+            listOfNotNull(
+                work.trim().takeIf { it.isNotEmpty() },
+                used.trim().takeIf { it.isNotEmpty() }?.let { "Used: $it" }
+            ).joinToString("; ")
+        } else ""
+        viewModel.clockOut(detail)
+        if (save) {
+            val caption = buildString {
+                append("Work log")
+                laborTaskOf(entry).takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                work.trim().takeIf { it.isNotEmpty() }?.let { append(": ").append(it.take(120)) }
+            }
+            cameraShots.forEach { (uri, file) ->
+                viewModel.addProjectGalleryPhotos(
+                    uris = listOf(uri), category = ProjectPhotoCategory.DURING, caption = caption,
+                    tempFileToDelete = file, targetEstimateId = entry.estimateId
+                )
+            }
+            if (galleryPicks.isNotEmpty()) {
+                viewModel.addProjectGalleryPhotos(
+                    uris = galleryPicks, category = ProjectPhotoCategory.DURING, caption = caption,
+                    targetEstimateId = entry.estimateId
+                )
+            }
+        } else {
+            cameraShots.forEach { runCatching { it.second.delete() } }
+        }
+        onFinished()
+    }
+
+    val photoCount = cameraShots.size + galleryPicks.size
+    Dialog(onDismissRequest = onFinished, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 700.dp)
+        ) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Before you clock out", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "$jobTitle · ${formatClock(now - entry.startedAt)}" +
+                        (laborTaskOf(entry).takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = work, onValueChange = { work = it.take(300) },
+                    label = { Text("What did you get done?") }, minLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("wrapup_work")
+                )
+                OutlinedTextField(
+                    value = used, onValueChange = { used = it.take(180) },
+                    label = { Text("Materials / things used") },
+                    placeholder = { Text("e.g. 3 sheets drywall, 1 box screws, mud") },
+                    minLines = 2, modifier = Modifier.fillMaxWidth()
+                )
+                Text("Photos of the work", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+                            else cameraPermission.launch(Manifest.permission.CAMERA)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text("Take photo")
+                    }
+                    OutlinedButton(
+                        onClick = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text("From gallery")
+                    }
+                }
+                Text(
+                    if (photoCount == 0) "No photos added yet." else "$photoCount photo(s) ready — they'll be added to this job's gallery.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (photoCount == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = { if (work.isBlank() && used.isBlank() && photoCount == 0) askSkip = true else finish(save = true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("wrapup_save_clock_out")
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save & clock out")
+                }
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = onFinished) { Text("Keep working") }
+                    TextButton(onClick = { askSkip = true }) { Text("Skip & clock out") }
+                }
+            }
+        }
+    }
+    if (askSkip) {
+        AlertDialog(
+            onDismissRequest = { askSkip = false },
+            title = { Text("Clock out without details?") },
+            text = { Text("The office uses these notes and photos for invoices and the daily report. You can still add photos later on the job's Field tab.") },
+            confirmButton = { TextButton(onClick = { askSkip = false; finish(save = false) }) { Text("Clock out anyway") } },
+            dismissButton = { TextButton(onClick = { askSkip = false }) { Text("Add details") } }
+        )
     }
 }
