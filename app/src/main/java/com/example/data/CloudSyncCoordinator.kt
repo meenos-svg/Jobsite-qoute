@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -2049,9 +2050,15 @@ class CloudSyncCoordinator(
             )
             activeJobs.add(
                 scope.launch {
+                    // Jobs a crew member started from the time clock ("T&M – client") are marked
+                    // Time & Materials here, since only admins can write billing flags.
+                    val tmTitledIds = localRepository.allEstimates
+                        .map { list -> list.filter { it.projectTitle.startsWith(EstimateEntity.TM_TITLE_PREFIX) }.map { it.id }.toSet() }
+                        .distinctUntilChanged()
                     cloudRepository.observeBilling(currentUserId, companyId)
                         .catch { error -> Log.w(SYNC_TAG, "Billing listener unavailable: ${error.message}") }
-                        .collectLatest { remote ->
+                        .combine(tmTitledIds) { remote, tmIds -> remote to tmIds }
+                        .collectLatest { (remote, tmIds) ->
                             if (isStopped) return@collectLatest
                             val estimatesById = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
                             val remoteJobIds = mutableSetOf<Long>()
@@ -2074,9 +2081,11 @@ class CloudSyncCoordinator(
                                     }
                                 }
                             }
+                            val autoTm = tmIds.filter { id -> id !in remoteJobIds && estimatesById[id]?.isTimeAndMaterials == false }
+                            autoTm.forEach { localRepository.setEstimateTimeAndMaterials(it, true) }
                             // Push T&M / closed-out flags set on this phone that the cloud doesn't have yet
                             estimatesById.values
-                                .filter { (it.isTimeAndMaterials || it.isClosedOut) && it.id !in remoteJobIds }
+                                .filter { (it.isTimeAndMaterials || it.isClosedOut || it.id in autoTm) && it.id !in remoteJobIds }
                                 .forEach { pushJobBillingNow(it.id) }
                             if (remote.none { it.id == CloudDocIds.BILLING_SETTINGS_DOC_ID }) {
                                 val (localCost, localUpdated) = localRepository.getCrewCost()

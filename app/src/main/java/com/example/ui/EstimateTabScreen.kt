@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.data.LaborEntryEntity
 import com.example.data.EstimateEntity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -234,6 +235,7 @@ fun EstimateTabScreen(
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
     val laborEntries by viewModel.laborEntries.collectAsState()
     val savedInvoices by viewModel.invoices.collectAsState()
+    var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
     val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()
     // Clock reminders need notification permission on Android 13+; asked the first time a clock starts.
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1136,7 +1138,11 @@ fun EstimateTabScreen(
                                         }
                                         viewModel.clockIn(activeEstimate.id)
                                     },
-                                    onStop = { viewModel.clockOut() },
+                                    onStop = {
+                                        // Ask what was done / used + photos before stopping
+                                        laborWrapUpEntry = laborEntries.firstOrNull { it.isRunning && it.workerUid == myUid }
+                                        if (laborWrapUpEntry == null) viewModel.clockOut()
+                                    },
                                     onAddManual = { hours, note -> viewModel.addManualLaborHours(activeEstimate.id, hours, note = note) },
                                     onDelete = { viewModel.deleteLaborEntry(it) }
                                 )
@@ -1373,6 +1379,16 @@ fun EstimateTabScreen(
 
     // Project details (client, address, title, scope notes, status) — opens for new estimates
     // and when the job header is tapped. Replaces the old Details tab.
+    laborWrapUpEntry?.let { entry ->
+        ClockOutWrapUpDialog(
+            entry = entry,
+            jobTitle = state.allEstimateSummaries.firstOrNull { it.estimate.id == entry.estimateId }?.estimate
+                ?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } } } ?: "Job",
+            viewModel = viewModel,
+            onFinished = { laborWrapUpEntry = null }
+        )
+    }
+
     if (showProjectDetails && activeEstimate != null) {
         Dialog(
             onDismissRequest = { showProjectDetails = false },
