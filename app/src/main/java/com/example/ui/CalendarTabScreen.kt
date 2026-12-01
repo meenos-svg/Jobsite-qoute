@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Work
@@ -138,6 +139,8 @@ fun CalendarTabScreen(
     var selectedDay by rememberSaveable { mutableLongStateOf(CalendarPlanner.dayStart(System.currentTimeMillis())) }
     var editingMeeting by remember { mutableStateOf<CalendarEventEntity?>(null) }
     var newMeeting by rememberSaveable { mutableStateOf(false) }
+    var newWalkthrough by rememberSaveable { mutableStateOf(false) }
+    val clients by viewModel.clientsList.collectAsState()
     var jobDialogFor by remember { mutableStateOf<EstimateEntity?>(null) }
     var pickJobToSchedule by rememberSaveable { mutableStateOf(false) }
     var showDefaults by rememberSaveable { mutableStateOf(false) }
@@ -224,7 +227,7 @@ fun CalendarTabScreen(
                                                 Modifier.size(6.dp).clip(CircleShape).background(
                                                     when (item) {
                                                         is CalendarItem.JobStart -> MaterialTheme.colorScheme.primary
-                                                        is CalendarItem.Meeting -> MaterialTheme.colorScheme.tertiary
+                                                        is CalendarItem.Meeting -> if (item.event.isWalkthrough) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
                                                         is CalendarItem.QuoteExpires -> MaterialTheme.colorScheme.error
                                                     }
                                                 )
@@ -235,8 +238,9 @@ fun CalendarTabScreen(
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(start = 8.dp, top = 6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(start = 8.dp, top = 6.dp)) {
                         LegendDot(MaterialTheme.colorScheme.primary, "Job starts")
+                        LegendDot(MaterialTheme.colorScheme.secondary, "Walkthroughs")
                         LegendDot(MaterialTheme.colorScheme.tertiary, "Meetings")
                         LegendDot(MaterialTheme.colorScheme.error, "Quote expires")
                     }
@@ -244,16 +248,24 @@ fun CalendarTabScreen(
             }
         }
         item(key = "cal_actions") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { newMeeting = true }, modifier = Modifier.weight(1f).testTag("calendar_add_meeting")) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text("Meeting")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { newWalkthrough = true }, modifier = Modifier.weight(1f).testTag("calendar_add_walkthrough")) {
+                        Icon(Icons.Default.HomeWork, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text("Estimate walkthrough")
+                    }
+                    InfoTip(HelpTopics.CalendarTab)
                 }
-                OutlinedButton(onClick = { pickJobToSchedule = true }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Work, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text("Schedule job")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { newMeeting = true }, modifier = Modifier.weight(1f).testTag("calendar_add_meeting")) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text("Meeting")
+                    }
+                    OutlinedButton(onClick = { pickJobToSchedule = true }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Work, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text("Schedule job")
+                    }
                 }
-                InfoTip(HelpTopics.CalendarTab)
             }
         }
         item(key = "cal_day_title") {
@@ -289,7 +301,32 @@ fun CalendarTabScreen(
                         TextButton(onClick = { jobDialogFor = item.estimate }) { Text("Reminder / date") }
                     }
                 )
-                is CalendarItem.Meeting -> AgendaCard(
+                is CalendarItem.Meeting -> if (item.event.isWalkthrough) {
+                    val linked = estimates.firstOrNull { it.id == item.event.estimateId }
+                    AgendaCard(
+                        icon = { Icon(Icons.Default.HomeWork, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                        title = "Estimate walkthrough: ${item.event.title}",
+                        subtitle = listOfNotNull(
+                            "${timeFmt.format(Date(item.event.startMs))} – ${timeFmt.format(Date(item.event.endMs))}",
+                            item.event.location.takeIf { it.isNotBlank() },
+                            linked?.let { "Estimate: ${jobName(it)} (${it.estimateStatus().shortLabel})" }
+                        ).joinToString(" • "),
+                        detail = listOfNotNull(
+                            item.event.notes.takeIf { it.isNotBlank() },
+                            if (item.event.reminderMinutes >= 0 && item.event.notifyUidList.isNotEmpty())
+                                "🔔 ${CalendarPlanner.leadLabel(item.event.reminderMinutes, CalendarPlanner.MEETING_REMINDER_OPTIONS)} → " +
+                                    item.event.notifyUidList.joinToString { nameOf(it) }
+                            else "No reminder"
+                        ).joinToString("\n"),
+                        onClick = { editingMeeting = item.event },
+                        actions = {
+                            TextButton(onClick = { viewModel.startEstimateFromWalkthrough(item.event) }) {
+                                Text(if (linked != null) "Open estimate" else "Start estimate")
+                            }
+                            TextButton(onClick = { editingMeeting = item.event }) { Text("Edit") }
+                        }
+                    )
+                } else AgendaCard(
                     icon = { Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
                     title = item.event.title,
                     subtitle = listOfNotNull(
@@ -333,21 +370,23 @@ fun CalendarTabScreen(
         }
     }
 
-    if (newMeeting || editingMeeting != null) {
+    if (newMeeting || newWalkthrough || editingMeeting != null) {
         MeetingDialog(
             initial = editingMeeting,
+            walkthrough = editingMeeting?.isWalkthrough ?: newWalkthrough,
+            clients = clients.map { it.name to it.address },
             defaultDayLocalMs = selectedDay,
             estimates = estimates.filter { !it.isArchived },
             people = people,
             myUid = myUid,
-            onSave = { ev ->
+            onSave = { ev, startEstimate ->
                 if (ev.reminderMinutes >= 0 && ev.notifies(myUid)) askNotifications()
-                viewModel.saveCalendarEvent(ev)
-                newMeeting = false; editingMeeting = null
+                if (startEstimate) viewModel.saveWalkthroughAndStartEstimate(ev) else viewModel.saveCalendarEvent(ev)
+                newMeeting = false; newWalkthrough = false; editingMeeting = null
                 selectedDay = CalendarPlanner.dayStart(ev.startMs)
             },
             onDelete = editingMeeting?.let { m -> { viewModel.deleteCalendarEvent(m.id); editingMeeting = null } },
-            onDismiss = { newMeeting = false; editingMeeting = null }
+            onDismiss = { newMeeting = false; newWalkthrough = false; editingMeeting = null }
         )
     }
 
@@ -547,15 +586,19 @@ private fun DateTimeButtons(dateUtc: Long, minutes: Int, onDate: (Long) -> Unit,
 @Composable
 private fun MeetingDialog(
     initial: CalendarEventEntity?,
+    walkthrough: Boolean,
+    clients: List<Pair<String, String>>,
     defaultDayLocalMs: Long,
     estimates: List<EstimateEntity>,
     people: List<NotifyPerson>,
     myUid: String,
-    onSave: (CalendarEventEntity) -> Unit,
+    onSave: (CalendarEventEntity, startEstimate: Boolean) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     var title by remember { mutableStateOf(initial?.title ?: "") }
+    var startEstimateNow by remember { mutableStateOf(false) }
+    var clientMenu by remember { mutableStateOf(false) }
     var dateUtc by remember { mutableLongStateOf(utcDateOf(initial?.startMs ?: defaultDayLocalMs)) }
     var minutes by remember { mutableIntStateOf(initial?.let { minutesOfDay(it.startMs) } ?: (9 * 60)) }
     var duration by remember { mutableIntStateOf(initial?.durationMinutes ?: 60) }
@@ -568,20 +611,59 @@ private fun MeetingDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "New meeting" else "Edit meeting") },
+        title = {
+            Text(
+                when {
+                    walkthrough && initial == null -> "New estimate walkthrough"
+                    walkthrough -> "Edit walkthrough"
+                    initial == null -> "New meeting"
+                    else -> "Edit meeting"
+                }
+            )
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it.take(200) }, label = { Text("What (e.g. Site visit with client)") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (walkthrough) {
+                    Box {
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it.take(200) },
+                            label = { Text("Client name") },
+                            singleLine = true,
+                            trailingIcon = if (clients.isNotEmpty()) {
+                                { TextButton(onClick = { clientMenu = true }) { Text("Pick") } }
+                            } else null,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        DropdownMenu(expanded = clientMenu, onDismissRequest = { clientMenu = false }) {
+                            clients.sortedBy { it.first.lowercase() }.take(80).forEach { (name, address) ->
+                                DropdownMenuItem(
+                                    text = { Text(if (address.isNotBlank()) "$name — $address" else name, maxLines = 1) },
+                                    onClick = {
+                                        title = name
+                                        if (address.isNotBlank()) location = address
+                                        clientMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(value = title, onValueChange = { title = it.take(200) }, label = { Text("What (e.g. Site visit with client)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
                 DateTimeButtons(dateUtc, minutes, { dateUtc = it }, { minutes = it })
                 ChoiceDropdown("How long", listOf(15 to "15 min", 30 to "30 min", 60 to "1 hour", 90 to "1½ hours", 120 to "2 hours", 240 to "4 hours", 480 to "All day (8 hrs)"), duration) { duration = it }
+                if (walkthrough) {
+                    OutlinedTextField(value = location, onValueChange = { location = it.take(300) }, label = { Text("Job address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
                 val jobChoices = remember(estimates, initial) {
                     // Linked job first (even if older), then the most recent jobs
                     val linked = estimates.filter { it.id == initial?.estimateId }
                     (linked + estimates.sortedByDescending { it.updatedAt }).distinctBy { it.id }.take(60)
                 }
-                ChoiceDropdown(
-                    "Job (optional)",
+                if (!(walkthrough && initial == null && startEstimateNow)) ChoiceDropdown(
+                    if (walkthrough) "Estimate (optional — or start one below)" else "Job (optional)",
                     listOf(0 to "None") + jobChoices.mapIndexed { i, e -> (i + 1) to jobName(e) },
                     jobChoices.indexOfFirst { it.id == jobId } + 1
                 ) { picked ->
@@ -589,12 +671,20 @@ private fun MeetingDialog(
                     jobId = e?.id ?: 0L
                     if (e != null && location.isBlank()) location = e.jobAddress
                 }
-                OutlinedTextField(value = location, onValueChange = { location = it.take(300) }, label = { Text("Where") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (!walkthrough) {
+                    OutlinedTextField(value = location, onValueChange = { location = it.take(300) }, label = { Text("Where") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                if (walkthrough && initial == null && jobId == 0L) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { startEstimateNow = !startEstimateNow }) {
+                        androidx.compose.material3.Checkbox(checked = startEstimateNow, onCheckedChange = { startEstimateNow = it })
+                        Text("Start a draft estimate now (client + address filled in)", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
                 OutlinedTextField(value = notes, onValueChange = { notes = it.take(2000) }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 ChoiceDropdown("Reminder", CalendarPlanner.MEETING_REMINDER_OPTIONS, reminder) { reminder = it }
                 if (reminder >= 0) NotifyPicker(people, notify) { notify = it }
                 if (onDelete != null) {
-                    TextButton(onClick = { confirmDelete = true }) { Text("Delete meeting", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { confirmDelete = true }) { Text(if (walkthrough) "Delete walkthrough" else "Delete meeting", color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
@@ -605,7 +695,7 @@ private fun MeetingDialog(
                     val start = CalendarPlanner.jobStartLocalMs(dateUtc, minutes / 60, minutes % 60)
                     onSave(
                         (initial ?: CalendarEventEntity(title = title, startMs = start)).copy(
-                            kind = CalendarEventEntity.KIND_MEETING,
+                            kind = if (walkthrough) CalendarEventEntity.KIND_WALKTHROUGH else CalendarEventEntity.KIND_MEETING,
                             title = title.trim(),
                             startMs = start,
                             durationMinutes = duration,
@@ -614,7 +704,8 @@ private fun MeetingDialog(
                             estimateId = jobId,
                             reminderMinutes = reminder,
                             notifyUids = CalendarEventEntity.joinUids(notify)
-                        )
+                        ),
+                        walkthrough && initial == null && jobId == 0L && startEstimateNow
                     )
                 }
             ) { Text("Save") }
@@ -624,7 +715,7 @@ private fun MeetingDialog(
     if (confirmDelete && onDelete != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this meeting?") },
+            title = { Text(if (walkthrough) "Delete this walkthrough?" else "Delete this meeting?") },
             text = { Text("It's removed from everyone's calendar and reminders.") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }

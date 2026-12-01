@@ -1,5 +1,6 @@
 package com.example.ui
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.example.domain.CalendarPlanner
 import com.example.data.CalendarEventEntity
@@ -4820,6 +4821,7 @@ class JobSiteViewModel(
             _snackbarEvents.tryEmit(
                 when {
                     saved.isJobReminder -> if (saved.reminderMinutes >= 0) "Job reminder saved." else "Job start time saved."
+                    saved.isWalkthrough -> "Walkthrough scheduled."
                     else -> "Meeting saved."
                 }
             )
@@ -4836,6 +4838,60 @@ class JobSiteViewModel(
 
     fun setJobReminderDefaults(startHour: Int, leadMinutes: Int) {
         viewModelScope.launch { repository.setJobReminderPrefs(startHour, leadMinutes) }
+    }
+
+    val clientsList: StateFlow<List<ClientEntity>> = repository.allClients
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Walkthrough → estimate: opens the linked estimate, or creates a draft estimate filled in with the
+     * walkthrough's client and address, links it to the walkthrough, and opens it.
+     */
+    fun startEstimateFromWalkthrough(event: CalendarEventEntity) {
+        viewModelScope.launch { openOrCreateWalkthroughEstimate(event) }
+    }
+
+    /** Saves a new walkthrough, then starts its draft estimate (in that order, so the link isn't lost). */
+    fun saveWalkthroughAndStartEstimate(event: CalendarEventEntity) {
+        viewModelScope.launch {
+            val saved = event.copy(
+                createdByName = event.createdByName.ifBlank { resolveCurrentUserDisplayLabel() },
+                updatedAt = System.currentTimeMillis()
+            )
+            repository.upsertCalendarEvent(saved)
+            cloudSyncCoordinator?.pushCalendarEventNow(saved)
+            openOrCreateWalkthroughEstimate(saved)
+        }
+    }
+
+    private suspend fun openOrCreateWalkthroughEstimate(event: CalendarEventEntity) {
+        run {
+            val existing = event.estimateId.takeIf { it > 0L }
+                ?.let { id -> uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == id } }
+            if (existing != null) {
+                switchEstimate(existing.estimate.id)
+                selectTab(AppTab.ESTIMATE)
+                return
+            }
+            val client = repository.allClients.first().firstOrNull { it.name.trim().equals(event.title.trim(), ignoreCase = true) }
+            val address = event.location.trim().ifBlank { client?.address.orEmpty() }
+            val newId = repository.createNewEstimate(
+                projectTitle = if (address.isNotBlank()) "Walkthrough – $address".take(200) else "Walkthrough – ${event.title}".take(200),
+                clientId = client?.id,
+                clientName = client?.name ?: event.title.trim(),
+                jobAddress = address,
+                createdByName = resolveCurrentUserDisplayLabel(),
+                createdByUid = resolveCurrentActorUid()
+            )
+            if (newId > 0L) {
+                val linked = event.copy(estimateId = newId, updatedAt = System.currentTimeMillis())
+                repository.upsertCalendarEvent(linked)
+                cloudSyncCoordinator?.pushCalendarEventNow(linked)
+                _pendingProjectDetailsEstimateId.value = newId
+                selectTab(AppTab.ESTIMATE)
+                _snackbarEvents.tryEmit("Draft estimate started for ${event.title.ifBlank { "this walkthrough" }}.")
+            }
+        }
     }
 
     /** The current user's id for the Notify pickers ("local" when not in a company). */

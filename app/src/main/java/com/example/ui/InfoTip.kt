@@ -195,7 +195,7 @@ object HelpTopics {
     )
     val CalendarTab = HelpTopic(
         "calendar_tab", "Calendar",
-        "Shows when jobs start (blue), meetings (purple) and when sent quotes expire (red). Tap a day to see it. \"Meeting\" adds a site visit or appointment; \"Schedule job\" sets a job's start date and time. For each one, pick when to remind and WHO gets the notification — only the people you pick are notified, on their own phones. The gear sets the default start time and reminder for new jobs."
+        "Shows when jobs start, estimate walkthroughs, meetings and when sent quotes expire (red). Tap a day to see it. \"Estimate walkthrough\" books a visit with a client (pick a saved client or type one) and can start the draft estimate for you; \"Meeting\" adds any other appointment; \"Schedule job\" sets a job's start date and time. For each one, pick when to remind and WHO gets the notification — only the people you pick are notified, on their own phones. The gear sets the default start time and reminder for new jobs."
     )
     val CloseOut = HelpTopic(
         "close_out", "Close out an estimate",

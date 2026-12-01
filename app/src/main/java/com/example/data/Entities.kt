@@ -325,6 +325,8 @@ data class ProjectPhotoEntity(
 /**
  * A calendar entry (synced under /companies/{id}/calendarEvents):
  * - kind "meeting": a meeting / site visit / appointment at [startMs].
+ * - kind "walkthrough": an estimate walkthrough with a client ([title] = client, [location] = address);
+ *   [estimateId] links the estimate once it's started.
  * - kind "job": reminder settings for a job's start. The DATE always comes from the job's scheduled
  *   date; only the time of day in [startMs] is used.
  * Only the people in [notifyUids] get a notification (on their own phones).
@@ -350,12 +352,14 @@ data class CalendarEventEntity(
 ) {
     val endMs: Long get() = startMs + durationMinutes.coerceAtLeast(0) * 60_000L
     val isJobReminder: Boolean get() = kind == KIND_JOB
+    val isWalkthrough: Boolean get() = kind == KIND_WALKTHROUGH
     val notifyUidList: List<String> get() = notifyUids.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     fun notifies(uid: String): Boolean = uid.isNotBlank() && uid in notifyUidList
 
     companion object {
         const val KIND_MEETING = "meeting"
         const val KIND_JOB = "job"
+        const val KIND_WALKTHROUGH = "walkthrough"
         fun joinUids(uids: Collection<String>): String = uids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
     }
 }

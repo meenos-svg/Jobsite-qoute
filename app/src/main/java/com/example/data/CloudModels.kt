@@ -1378,7 +1378,10 @@ data class CloudCalendarEvent(
 ) {
     fun toLocalEntity(): CalendarEventEntity = CalendarEventEntity(
         id = localId.coerceAtLeast(1L),
-        kind = if (kind == CalendarEventEntity.KIND_JOB) CalendarEventEntity.KIND_JOB else CalendarEventEntity.KIND_MEETING,
+        kind = when (kind) {
+            CalendarEventEntity.KIND_JOB, CalendarEventEntity.KIND_WALKTHROUGH -> kind
+            else -> CalendarEventEntity.KIND_MEETING
+        },
         notifyUids = CalendarEventEntity.joinUids(notifyUids),
         estimateId = estimateLocalId.coerceAtLeast(0L),
         title = title,
@@ -1395,7 +1398,10 @@ data class CloudCalendarEvent(
     companion object {
         private fun common(updatedByUid: String, e: CalendarEventEntity): Map<String, Any> = mapOf(
             "updatedByUid" to updatedByUid.clampStr(128),
-            "kind" to (if (e.isJobReminder) CalendarEventEntity.KIND_JOB else CalendarEventEntity.KIND_MEETING),
+            "kind" to when (e.kind) {
+                CalendarEventEntity.KIND_JOB, CalendarEventEntity.KIND_WALKTHROUGH -> e.kind
+                else -> CalendarEventEntity.KIND_MEETING
+            },
             "notifyUids" to e.notifyUidList.take(50).map { it.clampStr(128) },
             "estimateLocalId" to e.estimateId.coerceAtLeast(0L),
             "title" to e.title.trim().ifBlank { "Meeting" }.clampStr(200),

@@ -166,7 +166,7 @@ object CalendarPlanner {
                 out += PlannedReminder(
                     key = "evt_${ev.id}",
                     triggerAtMs = trigger,
-                    title = ev.title.ifBlank { "Meeting" },
+                    title = if (ev.isWalkthrough) "Estimate walkthrough: ${ev.title.ifBlank { "client" }}" else ev.title.ifBlank { "Meeting" },
                     text = "${timeFmt.format(Date(ev.startMs))}$where"
                 )
             }

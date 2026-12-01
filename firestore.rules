@@ -352,7 +352,7 @@ service cloud.firestore {
       return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
              data.localId is int && data.localId >= 1 &&
-             data.kind in ['meeting', 'job'] &&
+             data.kind in ['meeting', 'job', 'walkthrough'] &&
              data.notifyUids is list && data.notifyUids.size() <= 50 &&
              data.estimateLocalId is int && data.estimateLocalId >= 0 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
