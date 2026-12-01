@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -518,4 +520,84 @@ private fun formatDeltaNum(value: Double): String {
     } else {
         String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
     }
+}
+
+/**
+ * "Refine quote with AI" window: shows progress, then every proposed addition and quantity change
+ * (plus the AI's notes about lines that may not be needed). Apply also rewrites the client scope.
+ */
+@Composable
+fun RefineQuoteDialog(
+    aiState: AiTaskState,
+    pending: PendingScopeModification?,
+    onApply: () -> Unit,
+    onCancel: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (aiState !is AiTaskState.Loading) onCancel() },
+        title = { Text("Refine quote with AI") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when {
+                    aiState is AiTaskState.Loading -> {
+                        androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            "Checking your quote against scope notes, site notes, voice memos, walkthrough notes, crew work logs and photo captions…",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    aiState is AiTaskState.Error -> Text(aiState.message, color = MaterialTheme.colorScheme.error)
+                    pending == null -> Text(
+                        "Looks complete — nothing to add or change. Your client scope is unchanged.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    else -> {
+                        if (pending.additions.isNotEmpty()) {
+                            Text("Add (${pending.additions.size})", style = MaterialTheme.typography.titleSmall)
+                            pending.additions.forEach { a ->
+                                Text(
+                                    "+ ${a.itemName} — ${formatDeltaNum(a.qty)} ${a.unit}" +
+                                        (if (a.unitMaterialCost > 0.0) " @ ${EstimateCalculator.formatCurrency(a.unitMaterialCost)}" else "") +
+                                        (if (a.laborHours > 0.0) " • ${formatDeltaNum(a.laborHours)} labor hrs" else ""),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        if (pending.updates.isNotEmpty()) {
+                            Text("Change (${pending.updates.size})", style = MaterialTheme.typography.titleSmall)
+                            pending.updates.forEach { u ->
+                                Text(
+                                    "• ${u.itemName}: ${formatDeltaNum(u.oldQty)} → ${formatDeltaNum(u.newQty)} ${u.unit}" +
+                                        (if (u.reason.isNotBlank()) " (${u.reason})" else ""),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        if (pending.assistantNote.isNotBlank()) {
+                            Text("AI notes (check these yourself)", style = MaterialTheme.typography.titleSmall)
+                            Text(pending.assistantNote, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(
+                            "Applying adds/changes these lines, keeps everything else, and rewrites the client-ready Scope of Work for the proposal. Nothing is deleted.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (pending != null && aiState !is AiTaskState.Loading) {
+                androidx.compose.material3.TextButton(onClick = onApply) { Text("Apply & rewrite scope") }
+            }
+        },
+        dismissButton = {
+            if (aiState !is AiTaskState.Loading) {
+                androidx.compose.material3.TextButton(onClick = onCancel) { Text(if (pending != null) "Cancel" else "Close") }
+            }
+        }
+    )
 }

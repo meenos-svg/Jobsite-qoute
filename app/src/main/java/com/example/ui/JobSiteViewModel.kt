@@ -3244,8 +3244,12 @@ class JobSiteViewModel(
             val verb = if (useReplace) "Replaced estimate with" else "Compiled"
             val formattedMat = EstimateCalculator.formatCurrency(summary.totalMaterialCost)
             _snackbarEvents.tryEmit(
-                "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}."
+                "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}. Rewriting the client scope…"
             )
+            // Keep the client-ready Scope of Work in step with the new line items
+            if (entities.isNotEmpty()) {
+                generateDetailedProposalScope(targetId)
+            }
         }
     }
 
@@ -3488,7 +3492,61 @@ class JobSiteViewModel(
         }
     }
 
-    fun applyPendingScopeModification() {
+    /**
+     * "Refine quote with AI": gathers everything known about the job (scope notes, site/quick notes,
+     * voice memo transcripts, walkthrough notes, crew work logs, photo captions) and asks the AI to
+     * check the current quote against it — add what's missing, fix quantities, and flag (not delete)
+     * anything that looks unnecessary. Results come back as a review before anything changes.
+     */
+    fun refineQuoteWithAi() {
+        val state = uiState.value
+        val current = state.activeEstimate ?: return
+        val context = buildString {
+            fun section(title: String, lines: List<String>) {
+                val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
+                if (clean.isEmpty()) return
+                appendLine("## $title")
+                clean.forEach { appendLine("- ${it.take(600)}") }
+                appendLine()
+            }
+            section("Scope notes", listOf(current.scopeNotes))
+            section("Site / quick notes", state.quickNotes.map { it.noteText })
+            section("Voice memo transcripts", state.voiceMemos.map { it.transcript })
+            section(
+                "Walkthrough notes",
+                calendarEvents.value.filter { it.isWalkthrough && it.estimateId == current.id }.map { it.notes }
+            )
+            section(
+                "Crew work logs (what was done / used)",
+                laborEntries.value.filter { it.estimateId == current.id && it.note.contains(" — ") }
+                    .map { it.note.substringAfter(" — ") }
+            )
+            section(
+                "Photo captions",
+                state.projectPhotos.map { p ->
+                    listOf(p.photoCategory().label, p.lineItemName, p.caption).filter { it.isNotBlank() }.joinToString(": ")
+                }.filter { it.contains(':') }
+            )
+        }.trim().take(9000)
+        if (context.isBlank()) {
+            _snackbarEvents.tryEmit("Add scope notes, site notes, a voice memo or photo captions first — the AI checks the quote against them.")
+            return
+        }
+        requestScopeModification(
+            """
+            REFINE THIS QUOTE against everything we know about the job (below). Make sure the quote covers ALL the work and materials described:
+            - Add any materials, fixtures, consumables, prep/protection, demo, disposal or labor tasks that are described or clearly needed but missing.
+            - Adjust quantities or labor hours on existing lines when the notes show different amounts (use the line_item_id).
+            - Do not add anything already covered by an existing line.
+            - In assistant_note, briefly list existing lines that look unnecessary or duplicated (the estimator will decide whether to delete them) and anything to verify on site.
+
+            JOB INFORMATION:
+            $context
+            """.trimIndent()
+        )
+    }
+
+    fun applyPendingScopeModification(rewriteClientScope: Boolean = false) {
         if (!requireAdminPermission("modify quote scope with AI")) return
         val pending = _pendingScopeModification.value ?: return
         val current = uiState.value.activeEstimate ?: return
@@ -3549,11 +3607,13 @@ class JobSiteViewModel(
             }
             _snackbarEvents.tryEmit(
                 if (summaryParts.isNotEmpty()) {
-                    "${summaryParts.joinToString(" • ")} while preserving existing edits."
+                    "${summaryParts.joinToString(" • ")} while preserving existing edits." +
+                        if (rewriteClientScope) " Rewriting the client scope…" else ""
                 } else {
                     "No changes applied."
                 }
             )
+            if (rewriteClientScope) generateDetailedProposalScope(current.id)
         }
     }
 
@@ -5623,24 +5683,30 @@ class JobSiteViewModel(
 
     // --- Tab 3: Global Settings, AI Proposal Scope Writer & Exports ---
 
-    fun generateDetailedProposalScope() {
+    /**
+     * AI Proposal Scope Writer: rewrites the job into a client-ready Scope of Work (prices unchanged).
+     * Reads the estimate and its line items fresh from the database, so it can run right after the
+     * AI adds or updates lines ([estimateId] defaults to the open estimate).
+     */
+    fun generateDetailedProposalScope(estimateId: Long? = null) {
         val state = uiState.value
-        val current = state.activeEstimate ?: return
-        val lineItems = state.lineItems
-        if (lineItems.isEmpty() && current.scopeNotes.isBlank()) {
-            _proposalScopeAiState.value = AiTaskState.Error(
-                "Add line items or field scope notes on the Estimate tab before arranging the proposal scope."
-            )
-            return
-        }
+        val targetId = estimateId ?: state.activeEstimate?.id ?: return
 
         viewModelScope.launch {
+            val current = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
+            val lineItems = repository.getLineItemsSnapshot(targetId)
+            if (lineItems.isEmpty() && current.scopeNotes.isBlank()) {
+                _proposalScopeAiState.value = AiTaskState.Error(
+                    "Add line items or field scope notes on the Estimate tab before arranging the proposal scope."
+                )
+                return@launch
+            }
             _proposalScopeAiState.value = AiTaskState.Loading("Preparing scope details for Gemini…")
             try {
                 val draft = aiService.arrangeDetailedProposalScope(
                     estimate = current,
                     lineItems = lineItems,
-                    totalLaborHours = state.calculation.totalLaborHours,
+                    totalLaborHours = lineItems.sumOf { it.laborHours.coerceAtLeast(0.0) },
                     emergencyMultiplier = state.settings.safeEmergencyMultiplier,
                     contractorCompany = state.settings.contractorCompany,
                     onProgress = { status -> _proposalScopeAiState.value = AiTaskState.Loading(status) }
@@ -5661,8 +5727,10 @@ class JobSiteViewModel(
                     current.projectTitle
                 }
 
+                // Re-read so edits made while the AI was writing aren't overwritten
+                val latest = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: current
                 repository.updateEstimate(
-                    current.copy(
+                    latest.copy(
                         projectTitle = updatedTitle,
                         proposalScopeNarrative = formatted,
                         lastUpdatedByName = resolveCurrentUserDisplayLabel(),
@@ -5670,7 +5738,7 @@ class JobSiteViewModel(
                     )
                 )
                 _proposalScopeAiState.value = AiTaskState.Idle
-                _snackbarEvents.tryEmit("Detailed proposal scope arranged and added to your proposal.")
+                _snackbarEvents.tryEmit("Client-ready scope of work rewritten for the proposal.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
