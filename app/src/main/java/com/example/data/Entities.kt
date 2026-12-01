@@ -426,14 +426,26 @@ data class LaborEntryEntity(
     val startedAt: Long,
     val endedAt: Long? = null,
     val note: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    /** Unpaid lunch / break taken out of this punch. */
+    val breakMinutes: Int = 0
 ) {
     val isRunning: Boolean get() = endedAt == null
 
-    /** Hours worked; a running entry counts up to [nowMs]. Capped at 24h per entry. */
+    /** Hours worked (minus breaks); a running entry counts up to [nowMs]. Capped at 24h per entry. */
     fun hours(nowMs: Long = System.currentTimeMillis()): Double {
         val end = endedAt ?: nowMs
-        return ((end - startedAt).coerceAtLeast(0L) / 3_600_000.0).coerceAtMost(24.0)
+        val elapsed = (end - startedAt).coerceAtLeast(0L) / 3_600_000.0
+        return (elapsed - breakMinutes.coerceAtLeast(0) / 60.0).coerceIn(0.0, 24.0)
+    }
+
+    companion object {
+        /** Automatic lunch: shifts at least this long get [AUTO_LUNCH_MINUTES] taken out at clock-out. */
+        const val AUTO_LUNCH_AFTER_HOURS = 6.0
+        const val AUTO_LUNCH_MINUTES = 30
+
+        fun suggestedBreakMinutes(shiftHours: Double): Int =
+            if (shiftHours >= AUTO_LUNCH_AFTER_HOURS) AUTO_LUNCH_MINUTES else 0
     }
 }
 

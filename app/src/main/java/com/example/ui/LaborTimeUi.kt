@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
@@ -83,7 +84,8 @@ fun LaborTimeCard(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onAddManual: (hours: Double, note: String) -> Unit,
-    onDelete: (LaborEntryEntity) -> Unit
+    onDelete: (LaborEntryEntity) -> Unit,
+    onEditPunch: (LaborEntryEntity?) -> Unit = {}
 ) {
     val myRunningHere = entries.firstOrNull { it.isRunning && it.workerUid == myUid }
     val anyRunning = entries.any { it.isRunning }
@@ -193,7 +195,7 @@ fun LaborTimeCard(
             }
 
             OutlinedButton(
-                onClick = { showAddDialog = true },
+                onClick = { onEditPunch(null) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -201,8 +203,9 @@ fun LaborTimeCard(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Add hours (forgot to clock in)")
+                Text("Add a missed punch")
             }
+            TextButton(onClick = { showAddDialog = true }) { Text("Or just add hours") }
 
             if (entries.isNotEmpty()) {
                 HorizontalDivider()
@@ -217,12 +220,18 @@ fun LaborTimeCard(
                             Text(
                                 text = dateFmt.format(Date(e.startedAt)) +
                                     (if (e.isRunning) " • on the clock now" else "") +
+                                    (if (e.breakMinutes > 0) " • ${e.breakMinutes} min lunch" else "") +
                                     (if (e.note.isNotBlank()) " • ${e.note}" else ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text("${formatHours(e.hours(now))} h", style = MonoNumberMedium)
+                        if (isAdmin || e.workerUid == myUid) {
+                            IconButton(onClick = { onEditPunch(e) }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit punch times")
+                            }
+                        }
                         if (isAdmin && !e.isRunning) {
                             IconButton(onClick = { pendingDelete = e }) {
                                 Icon(

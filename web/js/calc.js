@@ -291,7 +291,7 @@ export function daysUntilExpiry(est, updatedMs, nowMs = Date.now()) {
 
 export function laborHours(entry, nowMs = Date.now()) {
   const end = entry.endedAtMs > 0 ? entry.endedAtMs : nowMs;
-  const h = (end - (entry.startedAtMs || 0)) / 3600000;
+  const h = (end - (entry.startedAtMs || 0)) / 3600000 - Math.max(0, Number(entry.breakMinutes) || 0) / 60;
   return Math.max(0, Math.min(24, h));
 }
 

@@ -100,14 +100,14 @@ private val utcDateFmt = SimpleDateFormat("EEE, MMM d, yyyy", Locale.US).apply {
 private fun jobName(e: EstimateEntity) = e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } }
 
 /** UTC midnight for the local calendar day containing [localMs] (what the date picker uses). */
-private fun utcDateOf(localMs: Long): Long {
+internal fun utcDateOf(localMs: Long): Long {
     val c = Calendar.getInstance().apply { timeInMillis = localMs }
     return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
         clear(); set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
     }.timeInMillis
 }
 
-private fun minutesOfDay(localMs: Long): Int =
+internal fun minutesOfDay(localMs: Long): Int =
     Calendar.getInstance().apply { timeInMillis = localMs }.let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
 
 private fun formatMinutesOfDay(m: Int): String {
@@ -557,7 +557,7 @@ private fun NotifyPicker(people: List<NotifyPerson>, selected: Set<String>, onCh
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateTimeButtons(dateUtc: Long, minutes: Int, onDate: (Long) -> Unit, onTime: (Int) -> Unit) {
+internal fun DateTimeButtons(dateUtc: Long, minutes: Int, onDate: (Long) -> Unit, onTime: (Int) -> Unit) {
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

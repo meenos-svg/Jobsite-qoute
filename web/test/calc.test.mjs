@@ -84,3 +84,10 @@ test('P&L: T&M job uses invoices, receipts and clocked hours', () => {
   assert.equal(money(pnl.totalCollected), '500.00');
   assert.equal(money(pnl.totalOutstanding), '560.00');
 });
+
+test('labor hours take out lunch', async () => {
+  const { laborHours } = await import('../js/calc.js');
+  const start = 1_700_000_000_000;
+  assert.equal(laborHours({ startedAtMs: start, endedAtMs: start + 8 * 3600000, breakMinutes: 30 }), 7.5);
+  assert.equal(laborHours({ startedAtMs: start, endedAtMs: start + 2 * 3600000 }), 2);
+});

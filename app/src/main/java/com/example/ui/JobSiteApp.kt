@@ -560,6 +560,9 @@ fun JobSiteApp(
                         val clockJobId = (clockTarget as? ClockTarget.Job)?.estimateId
                         var showClockTargetPicker by remember { mutableStateOf(false) }
                         var wrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
+                        // Punch being edited (or a new missed punch for punchNewJobId)
+                        var punchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
+                        var punchNewJobId by remember { mutableStateOf<Long?>(null) }
                         val clockClients by viewModel.clientsList.collectAsState()
                         var showTimeClock by rememberSaveable { mutableStateOf(false) }
                         val clockContext = LocalContext.current
@@ -685,6 +688,8 @@ fun JobSiteApp(
                                     },
                                     onSetTask = { entry, task -> viewModel.setLaborEntryTask(entry, task) },
                                     onAddManual = { hours, note -> clockJobId?.let { viewModel.addManualLaborHours(it, hours, note = note) } },
+                                    onEditPunch = { entry -> punchEditing = entry },
+                                    onAddPunch = clockJobId?.let { id -> { punchNewJobId = id } },
                                     onOpenJob = if (clockJobId != null && (state.selectedTab != AppTab.ESTIMATE || state.activeEstimate?.id != clockJobId)) {
                                         {
                                             viewModel.switchEstimate(clockJobId)
@@ -723,6 +728,23 @@ fun JobSiteApp(
                                         showTimeClock = true
                                     },
                                     onDismiss = { showClockTargetPicker = false }
+                                )
+                            }
+                            val punchJobId = punchEditing?.estimateId ?: punchNewJobId
+                            if (punchJobId != null) {
+                                val editing = punchEditing
+                                PunchEditDialog(
+                                    entry = editing,
+                                    jobTitle = jobLabel(punchJobId),
+                                    onSave = { start, end, brk, note ->
+                                        if (editing != null) viewModel.editLaborEntry(editing, start, end, brk, note)
+                                        else if (end != null) viewModel.addLaborPunch(punchJobId, start, end, brk, note)
+                                        punchEditing = null; punchNewJobId = null
+                                    },
+                                    onDelete = if (editing != null && !editing.isRunning && state.cloudSyncState.isAdmin) {
+                                        { viewModel.deleteLaborEntry(editing); punchEditing = null }
+                                    } else null,
+                                    onDismiss = { punchEditing = null; punchNewJobId = null }
                                 )
                             }
                             wrapUpEntry?.let { entry ->

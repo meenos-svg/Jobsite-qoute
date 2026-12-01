@@ -1315,11 +1315,13 @@ data class CloudLaborEntry(
     val startedAtMs: Long = 0L,
     val endedAtMs: Long = 0L,
     val note: String = "",
+    val breakMinutes: Long = 0L,
     val clientUpdatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun toLocalEntity(): LaborEntryEntity = LaborEntryEntity(
+        breakMinutes = breakMinutes.coerceIn(0L, 720L).toInt(),
         id = localId.coerceAtLeast(1L),
         estimateId = estimateLocalId.coerceAtLeast(1L),
         workerUid = workerUid,
@@ -1342,15 +1344,20 @@ data class CloudLaborEntry(
             "updatedAt" to FieldValue.serverTimestamp()
         )
 
+        // breakMinutes is only sent when there is a break (and removed when cleared), so punches
+        // without a break keep syncing even before the updated Firestore rules are published.
         fun createMap(companyId: String, updatedByUid: String, e: LaborEntryEntity): Map<String, Any> =
             common(updatedByUid, e) + mapOf(
                 "companyId" to companyId.clampStr(128),
                 "localId" to e.id.coerceAtLeast(1L),
                 "workerUid" to e.workerUid.clampStr(128),
                 "createdAt" to FieldValue.serverTimestamp()
-            )
+            ) + (if (e.breakMinutes > 0) mapOf("breakMinutes" to e.breakMinutes.coerceIn(0, 720).toLong()) else emptyMap())
 
-        fun updateMap(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> = common(updatedByUid, e)
+        fun updateMap(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> =
+            common(updatedByUid, e) + mapOf(
+                "breakMinutes" to (if (e.breakMinutes > 0) e.breakMinutes.coerceIn(0, 720).toLong() else FieldValue.delete())
+            )
     }
 }
 
