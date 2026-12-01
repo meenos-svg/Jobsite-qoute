@@ -123,6 +123,42 @@ export function makeWriter(db, ctx) {
       return patch;
     },
 
+    /** Add or update a client. Renaming also updates the name on that client's linked jobs. */
+    async saveClient(client, fields, linkedEstimates = []) {
+      const now = Date.now();
+      const clean = {
+        name: (fields.name || '').trim().slice(0, 150) || 'Client',
+        companyName: (fields.companyName || '').trim().slice(0, 150),
+        phone: (fields.phone || '').trim().slice(0, 40),
+        email: (fields.email || '').trim().slice(0, 200),
+        address: (fields.address || '').trim().slice(0, 300),
+        notes: (fields.notes || '').slice(0, 5000),
+      };
+      let saved;
+      if (client) {
+        await updateDoc(doc(db, ...companyPath(), 'clients', client._id), { ...clean, clientUpdatedAtMs: now, ...actor() });
+        saved = { ...client, ...clean, clientUpdatedAtMs: now };
+      } else {
+        const localId = newLocalId();
+        const docId = `cli_${localId}`;
+        await setDoc(doc(db, ...companyPath(), 'clients', docId), {
+          companyId: ctx.companyId, localId, ...clean, clientUpdatedAtMs: now, createdAt: serverTimestamp(), ...actor(),
+        });
+        saved = { _id: docId, localId, ...clean, clientUpdatedAtMs: now };
+      }
+      const estPatches = [];
+      if (client && clean.name !== client.name) {
+        for (const est of linkedEstimates) {
+          estPatches.push([est, await touchEstimate(est, { clientName: clean.name })]);
+        }
+      }
+      return { client: saved, estPatches };
+    },
+
+    async deleteClient(client) {
+      await deleteDoc(doc(db, ...companyPath(), 'clients', client._id));
+    },
+
     /** Record money received on an invoice (amount is added, capped at the invoice total). */
     async recordPayment(inv, amount) {
       const total = Number(inv.total) || 0;

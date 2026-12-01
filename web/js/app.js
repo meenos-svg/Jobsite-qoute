@@ -27,7 +27,7 @@ const unlockedSent = new Set();
 
 const S = {
   user: null, profile: null, companyId: '', company: null, settings: settingsFromCompany({}), isAdmin: false,
-  members: [], estimates: [], lineItems: {}, receipts: [], changeOrders: [], labor: [], invoices: [],
+  members: [], clients: [], estimates: [], lineItems: {}, receipts: [], changeOrders: [], labor: [], invoices: [],
   billing: {}, crewCostPerHour: 0, loaded: false, loadError: '', warnings: [],
 };
 
@@ -88,8 +88,9 @@ async function loadAll() {
     S.company = compSnap.exists() ? compSnap.data() : {};
     S.settings = settingsFromCompany(S.company);
 
-    const [members, estimates, receipts, changeOrders, labor, invoices, billing] = await Promise.all([
+    const [members, clients, estimates, receipts, changeOrders, labor, invoices, billing] = await Promise.all([
       safeList(['companies', cid, 'members'], 'Team'),
+      safeList(['companies', cid, 'clients'], 'Clients'),
       safeList(['companies', cid, 'estimates'], 'Estimates'),
       safeList(['companies', cid, 'receipts'], 'Receipts'),
       safeList(['companies', cid, 'changeOrders'], 'Change orders'),
@@ -98,6 +99,7 @@ async function loadAll() {
       S.isAdmin ? safeList(['companies', cid, 'billing'], 'Billing', true) : [],
     ]);
     S.members = members;
+    S.clients = clients.filter((c) => c.localId >= 1);
     S.estimates = estimates.filter((e) => e.localId >= 1);
     S.receipts = receipts; S.changeOrders = changeOrders; S.labor = labor; S.invoices = invoices;
     S.billing = {}; S.crewCostPerHour = 0;
@@ -293,6 +295,81 @@ function jobActionsHtml(e, { closedOut, st, sentLocked, canEdit }) {
   </div>`;
 }
 
+// ---------------- clients ----------------
+const norm = (v) => String(v || '').trim().toLowerCase();
+
+/** Jobs for a client: linked by id, or (older jobs) by the same client name. */
+function clientJobs(c) {
+  return S.estimates
+    .filter((e) => (e.clientLocalId && e.clientLocalId === c.localId) || (!e.clientLocalId && norm(e.clientName) && norm(e.clientName) === norm(c.name)))
+    .sort((a, b) => updatedMs(b) - updatedMs(a));
+}
+
+function wonRevenue(jobs) {
+  return jobs
+    .filter((e) => ['WON_IN_PROGRESS', 'COMPLETED'].includes(estimateStatus(e.status)))
+    .reduce((a, e) => a + estimateTotals(e).co.revisedContractTotal, 0n);
+}
+
+function renderClients(params) {
+  const q = norm(params.get('q'));
+  const list = S.clients
+    .filter((c) => !q || [c.name, c.companyName, c.phone, c.email, c.address].some((v) => norm(v).includes(q)))
+    .sort((a, b) => norm(a.name).localeCompare(norm(b.name)));
+  const rows = list.map((c) => {
+    const jobs = clientJobs(c);
+    const open = jobs.filter((e) => !e.archived && ['DRAFT', 'PROPOSAL_SENT', 'WON_IN_PROGRESS'].includes(estimateStatus(e.status))).length;
+    return `<tr class="click" data-href="#/client/${c.localId}">
+      <td><strong>${esc(c.name)}</strong>${c.companyName ? `<div class="muted small">${esc(c.companyName)}</div>` : ''}</td>
+      <td class="small">${esc(c.phone || '')}${c.email ? `<div class="muted">${esc(c.email)}</div>` : ''}</td>
+      <td class="small muted">${esc(c.address || '')}</td>
+      <td class="num">${jobs.length}${open ? ` <span class="muted small">(${open} open)</span>` : ''}</td>
+      ${S.isAdmin ? `<td class="num">${formatMoney(wonRevenue(jobs))}</td>` : ''}</tr>`;
+  }).join('');
+  return `
+    ${warningsHtml()}
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="grow" style="margin:0;font-size:22px">Clients <span class="muted" style="font-size:15px">(${S.clients.length})</span></h1>
+      <input type="search" id="clientSearch" placeholder="Search name, phone, email or address" value="${esc(params.get('q') || '')}">
+      ${S.isAdmin ? '<button data-client-action="add">+ Add client</button>' : ''}
+    </div>
+    <div class="card" style="padding:4px 8px">
+      ${list.length ? `<table><thead><tr><th>Client</th><th>Contact</th><th>Address</th><th class="num">Jobs</th>${S.isAdmin ? '<th class="num">Won</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`
+        : `<div class="center muted">${q ? 'No clients match your search.' : 'No clients yet.'}</div>`}
+    </div>`;
+}
+
+function renderClient(id) {
+  const c = S.clients.find((x) => String(x.localId) === String(id));
+  if (!c) return '<a class="back" href="#/clients">← Clients</a><div class="card center muted">That client wasn\'t found. It may have been deleted.</div>';
+  const jobs = clientJobs(c);
+  const tel = (c.phone || '').replace(/[^0-9+]/g, '');
+  const mapUrl = c.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}` : '';
+  return `
+    <a class="back" href="#/clients">← Clients</a>
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="grow" style="margin:0;font-size:24px">${esc(c.name)}${c.companyName ? ` <span class="muted" style="font-size:16px">${esc(c.companyName)}</span>` : ''}</h1>
+      ${S.isAdmin ? '<button class="ghost" data-client-action="edit">Edit</button>' : ''}
+    </div>
+    <div class="grid2">
+      <div class="card"><h2>Jobs (${jobs.length})</h2>
+        ${jobs.length ? `<table><thead><tr><th>Job</th><th>Status</th>${S.isAdmin ? '<th class="num">Total</th>' : ''}<th class="num">Updated</th></tr></thead><tbody>
+          ${jobs.map((e) => `<tr class="click" data-href="#/job/${e.localId}"><td><strong>${esc(title(e))}</strong>${flagBadges(e)}<div class="muted small">${esc(e.jobAddress || '')}</div></td>
+            <td>${statusBadge(e)}</td>${S.isAdmin ? `<td class="num">${formatMoney(estimateTotals(e).co.revisedContractTotal)}</td>` : ''}<td class="num muted">${fmtDate(updatedMs(e))}</td></tr>`).join('')}
+          </tbody></table>${S.isAdmin ? `<div class="small muted" style="margin-top:8px">Won &amp; completed: <strong>${formatMoney(wonRevenue(jobs))}</strong></div>` : ''}`
+          : '<div class="muted">No jobs for this client yet. Start one in the phone app and pick this client.</div>'}
+      </div>
+      <div class="card"><h2>Contact</h2>
+        <table class="totals">
+          <tr><td class="muted">Phone</td><td>${c.phone ? `<a href="tel:${esc(tel)}">${esc(c.phone)}</a>` : '—'}</td></tr>
+          <tr><td class="muted">Email</td><td>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—'}</td></tr>
+          <tr><td class="muted">Address</td><td>${c.address ? `<a href="${mapUrl}" target="_blank" rel="noopener">${esc(c.address)}</a>` : '—'}</td></tr>
+        </table>
+        ${c.notes ? `<h2 style="margin-top:14px">Notes</h2><div class="pre small">${esc(c.notes)}</div>` : ''}
+      </div>
+    </div>`;
+}
+
 function companyHeader() {
   const c = S.company || {};
   const lines = [
@@ -447,12 +524,15 @@ function render() {
   const [path, query = ''] = (location.hash.replace(/^#/, '') || '/jobs').split('?');
   const params = new URLSearchParams(query);
   const parts = path.split('/').filter(Boolean);
-  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (parts[0] === 'pnl' ? 'pnl' : 'jobs')));
+  const section = parts[0] === 'pnl' ? 'pnl' : (parts[0] === 'clients' || parts[0] === 'client') ? 'clients' : 'jobs';
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === section));
   let html;
   if (parts[0] === 'pnl') html = renderPnl(params);
   else if (parts[0] === 'job' && parts[2] === 'proposal') html = renderProposal(parts[1]);
   else if (parts[0] === 'job' && parts[2] === 'invoice') html = renderInvoice(parts[1], parts[3]);
   else if (parts[0] === 'job') html = renderJob(parts[1]);
+  else if (parts[0] === 'clients') html = renderClients(params);
+  else if (parts[0] === 'client') html = renderClient(parts[1]);
   else html = renderJobs(params);
   $app.innerHTML = html;
   bind();
@@ -481,7 +561,7 @@ function bind() {
   }));
   $app.querySelectorAll('[data-folder]').forEach((el) => el.addEventListener('click', () => setQuery({ folder: el.dataset.folder })));
   $app.querySelectorAll('[data-filter]').forEach((el) => el.addEventListener('change', () => setQuery({ [el.dataset.filter]: el.value })));
-  const search = document.getElementById('jobSearch');
+  const search = document.getElementById('jobSearch') || document.getElementById('clientSearch');
   if (search) {
     let t;
     search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => setQuery({ q: search.value.trim() }), 300); });
@@ -654,6 +734,51 @@ $app.addEventListener('click', (ev) => {
   const fn = actions[el.dataset.action];
   if (e && fn) { ev.stopPropagation(); fn(e, el); }
 });
+function clientForm(client) {
+  openForm({
+    title: client ? 'Edit client' : 'Add client',
+    fields: [
+      { name: 'name', label: 'Name', value: client?.name || '' },
+      { name: 'companyName', label: 'Company (optional)', value: client?.companyName || '' },
+      { name: 'phone', label: 'Phone', type: 'tel', value: client?.phone || '' },
+      { name: 'email', label: 'Email', type: 'email', value: client?.email || '' },
+      { name: 'address', label: 'Address', value: client?.address || '' },
+      { name: 'notes', label: 'Notes', type: 'textarea', value: client?.notes || '' },
+    ],
+    extra: client ? [{
+      label: 'Delete', danger: true,
+      onClick: async () => {
+        const jobs = clientJobs(client).length;
+        if (!confirm(`Delete ${client.name}?${jobs ? ` Their ${jobs} job(s) are kept.` : ''}`)) throw new Error('Not deleted.');
+        await writer.deleteClient(client);
+        S.clients = S.clients.filter((x) => x._id !== client._id);
+        location.hash = '#/clients';
+        toast('Client deleted.');
+      },
+    }] : [],
+    onSubmit: async (v) => {
+      if (!v.name.trim()) throw new Error('Enter the client\'s name.');
+      const linked = client ? S.estimates.filter((e) => e.clientLocalId === client.localId) : [];
+      const { client: saved, estPatches } = await writer.saveClient(client, v, linked);
+      estPatches.forEach(([est, patch]) => Object.assign(est, patch));
+      S.clients = client ? S.clients.map((x) => (x._id === client._id ? saved : x)) : [...S.clients, saved];
+      if (!client) location.hash = `#/client/${saved.localId}`; else render();
+      toast(client ? 'Client saved.' : 'Client added.');
+    },
+  });
+}
+
+$app.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-client-action]');
+  if (!el || !S.isAdmin) return;
+  if (el.dataset.clientAction === 'add') clientForm(null);
+  else {
+    const id = (location.hash.split('?')[0]).split('/')[2];
+    const c = S.clients.find((x) => String(x.localId) === id);
+    if (c) clientForm(c);
+  }
+});
+
 $app.addEventListener('change', (ev) => {
   const el = ev.target.closest('select[data-action="status"]');
   const e = currentEstimate();
