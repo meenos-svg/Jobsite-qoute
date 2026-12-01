@@ -236,6 +236,7 @@ fun EstimateTabScreen(
     val laborEntries by viewModel.laborEntries.collectAsState()
     val savedInvoices by viewModel.invoices.collectAsState()
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
+    var showRefineQuote by rememberSaveable { mutableStateOf(false) }
     var laborPunchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var laborPunchNew by remember { mutableStateOf(false) }
     val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()
@@ -621,6 +622,24 @@ fun EstimateTabScreen(
                                         Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text("AI Estimate • describe or photograph the job", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (state.lineItems.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                showRefineQuote = true
+                                                viewModel.refineQuoteWithAi()
+                                            },
+                                            enabled = state.scopeModifyAiState !is AiTaskState.Loading,
+                                            shape = MaterialTheme.shapes.medium,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("quote_refine_ai_button")
+                                        ) {
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Refine quote with AI • checks all notes", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                     val isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading
                                     Row(
@@ -1399,6 +1418,22 @@ fun EstimateTabScreen(
                 { viewModel.deleteLaborEntry(editing); laborPunchEditing = null }
             } else null,
             onDismiss = { laborPunchEditing = null; laborPunchNew = false }
+        )
+    }
+
+    if (showRefineQuote) {
+        RefineQuoteDialog(
+            aiState = state.scopeModifyAiState,
+            pending = state.pendingScopeModification?.takeIf { it.estimateId == activeEstimate?.id },
+            onApply = {
+                viewModel.applyPendingScopeModification(rewriteClientScope = true)
+                showRefineQuote = false
+            },
+            onCancel = {
+                viewModel.dismissPendingScopeModification()
+                viewModel.dismissScopeModifyError()
+                showRefineQuote = false
+            }
         )
     }
 
