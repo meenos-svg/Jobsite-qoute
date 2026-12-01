@@ -1,7 +1,7 @@
 // Office web app — writes. Each write uses exactly the fields the Firestore rules allow and bumps
 // clientUpdatedAtMs so the phone apps pick the change up (newest timestamp wins on the phones).
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 const EPOCH_2024_MS = 1704067200000;
@@ -17,6 +17,43 @@ export const WEB_STATUSES = [
   ['completed', 'Completed'],
   ['denied', 'Denied'],
 ];
+
+/**
+ * Joins the signed-in Google account to a company with its 6-character invite code — the same
+ * two writes the phone app makes (member record + user profile, in one batch). Joins as crew;
+ * an admin can promote the person from the phone app (Account → Team).
+ */
+export async function joinCompanyWithInvite(db, user, rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error('Enter the 6-character invite code (letters and numbers).');
+  const inviteSnap = await getDoc(doc(db, 'companyInvites', code));
+  if (!inviteSnap.exists()) throw new Error(`Invite code "${code}" wasn't found. Ask your admin for the latest code (Account → Team in the phone app).`);
+  const companyId = String(inviteSnap.data().companyId || '').trim();
+  if (!companyId) throw new Error('That invite code isn\'t linked to a company.');
+  const displayName = (user.displayName || user.email || 'Office').trim().slice(0, 120);
+  const email = (user.email || '').trim().slice(0, 200);
+  const userRef = doc(db, 'users', user.uid);
+  const existing = await getDoc(userRef);
+  const existingCreatedAt = existing.exists() ? existing.data().createdAt : null;
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'companies', companyId, 'members', user.uid), {
+    userId: user.uid, companyId, displayName, email, role: 'member', inviteCodeUsed: code,
+    joinedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  batch.set(userRef, {
+    userId: user.uid, displayName, email, companyId, role: 'member',
+    createdAt: existingCreatedAt || serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    if (String(err?.code || '').includes('permission-denied')) {
+      throw new Error('That invite code is no longer active. Ask your admin for the latest code.');
+    }
+    throw err;
+  }
+  return inviteSnap.data().companyName || '';
+}
 
 export function makeWriter(db, ctx) {
   const companyPath = () => ['companies', ctx.companyId];
