@@ -762,7 +762,7 @@ fun ProposalTabScreen(
                                 InfoTip(HelpTopics.AiProposalWriter)
                             }
                             Text(
-                                text = "Arranges your field notes & line items into a phased, client-ready Scope of Work (fills in prep, protection, schedule, and exclusions without changing prices).",
+                                text = "Rewords your field notes into a phased, client-ready Scope of Work (fills in prep, protection, schedule, and exclusions). It describes the work — it never lists your line items or changes prices.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
