@@ -7,7 +7,7 @@ import {
   getFirestore, doc, getDoc, collection, getDocs,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
-import { makeWriter, WEB_STATUSES } from './edit.js';
+import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, folderFor, FOLDERS,
   estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
@@ -72,14 +72,14 @@ function friendlyError(err) {
 
 // ---------------- data ----------------
 async function loadAll() {
-  S.loaded = false; S.loadError = ''; S.warnings = [];
+  S.loaded = false; S.loadError = ''; S.warnings = []; S.needsJoin = false;
   render();
   try {
     const profSnap = await getDoc(doc(db, 'users', S.user.uid));
     S.profile = profSnap.exists() ? profSnap.data() : null;
     S.companyId = S.profile?.companyId || '';
     if (!S.companyId) {
-      S.loadError = 'This Google account isn\'t linked to a company yet. Sign in to the JobSite Quote phone app with it first (or join with your company\'s invite code), then come back.';
+      S.needsJoin = true;
       S.loaded = true; render(); return;
     }
     S.isAdmin = S.profile.role === 'admin';
@@ -499,6 +499,40 @@ function warningsHtml() {
   return S.warnings.length ? `<div class="error small" style="margin-bottom:14px">Some data couldn't load:<br>${S.warnings.map(esc).join('<br>')}</div>` : '';
 }
 
+function renderJoin() {
+  return `<div class="card" style="max-width:520px;margin:50px auto">
+    <h1 style="margin-top:0;font-size:22px">Join your company</h1>
+    <p>You're signed in as <strong>${esc(S.user.email || S.user.displayName || '')}</strong>, but this account isn't part of a company yet.</p>
+    <p class="muted small">Enter your company's 6-character invite code. An admin can find it in the phone app under <strong>Account → Team</strong>.</p>
+    <form id="joinForm" class="row">
+      <input id="inviteCode" maxlength="8" placeholder="ABC123" autocomplete="off"
+        style="font:inherit;font-size:20px;letter-spacing:4px;text-transform:uppercase;padding:8px 12px;border:1px solid var(--line);border-radius:8px;width:170px">
+      <button type="submit">Join</button>
+    </form>
+    <p id="joinErr" class="small neg"></p>
+    <p class="muted small">You'll join as a crew member. For prices, the P&amp;L and invoices, an admin promotes you in the phone app (Account → Team → Promote to Admin).</p>
+    <p class="small"><a href="#" id="switchAccount">Use a different Google account</a></p>
+  </div>`;
+}
+
+function bindJoin() {
+  document.getElementById('switchAccount')?.addEventListener('click', (ev) => { ev.preventDefault(); signOut(auth); });
+  document.getElementById('joinForm')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector('button');
+    const err = document.getElementById('joinErr');
+    btn.disabled = true; err.textContent = '';
+    try {
+      const name = await joinCompanyWithInvite(db, S.user, document.getElementById('inviteCode').value);
+      toast(name ? `Joined ${name}.` : 'Joined your company.');
+      await loadAll();
+    } catch (e) {
+      err.textContent = e.message || friendlyError(e);
+      btn.disabled = false;
+    }
+  });
+}
+
 function renderSignIn() {
   return `<div class="card center" style="max-width:460px;margin:60px auto">
     <h1 style="margin-top:0">JobSite Quote — Office</h1>
@@ -519,6 +553,7 @@ function render() {
 
   if (!S.user) { $app.innerHTML = renderSignIn(); bind(); return; }
   if (!S.loaded) { $app.innerHTML = '<div class="center muted">Loading your company\'s jobs…</div>'; return; }
+  if (S.needsJoin) { $app.innerHTML = renderJoin(); bindJoin(); return; }
   if (S.loadError) { $app.innerHTML = `<div class="error" style="max-width:640px;margin:40px auto">${esc(S.loadError)}</div>`; return; }
 
   const [path, query = ''] = (location.hash.replace(/^#/, '') || '/jobs').split('?');
