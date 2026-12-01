@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -52,6 +53,8 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_GEMINI_KEY_COMPANY_ID = stringPreferencesKey("admin_custom_gemini_key_company_id")
         val CUSTOM_GEMINI_TEST_STATUS = stringPreferencesKey("admin_custom_gemini_test_status")
         val CREW_COST_PER_HOUR = doublePreferencesKey("crew_cost_per_hour")
+        val JOB_START_HOUR = intPreferencesKey("calendar_job_start_hour")
+        val JOB_REMINDER_LEAD_MIN = intPreferencesKey("calendar_job_reminder_lead_min")
         val CREW_COST_UPDATED_AT = longPreferencesKey("crew_cost_updated_at")
         val CUSTOM_GEMINI_TEST_MESSAGE = stringPreferencesKey("admin_custom_gemini_test_message")
         val CUSTOM_GEMINI_TESTED_AT_MS = longPreferencesKey("admin_custom_gemini_tested_at_ms")
@@ -89,6 +92,18 @@ class SettingsStore(private val context: Context) {
     /** What one crew hour costs the company (wages + burden). Used for T&M job profit on the P&L. */
     val crewCostPerHourFlow: Flow<Double> = context.jobSiteDataStore.data.map { prefs ->
         prefs[Keys.CREW_COST_PER_HOUR] ?: 0.0
+    }
+
+    /** Calendar: what time jobs start on their scheduled day, and how long before to remind (-1 = off). */
+    val jobReminderPrefsFlow: Flow<Pair<Int, Int>> = context.jobSiteDataStore.data.map { prefs ->
+        (prefs[Keys.JOB_START_HOUR] ?: 7) to (prefs[Keys.JOB_REMINDER_LEAD_MIN] ?: 1440)
+    }
+
+    suspend fun setJobReminderPrefs(startHour: Int, leadMinutes: Int) {
+        context.jobSiteDataStore.edit { prefs ->
+            prefs[Keys.JOB_START_HOUR] = startHour.coerceIn(0, 23)
+            prefs[Keys.JOB_REMINDER_LEAD_MIN] = leadMinutes.coerceIn(-1, 10080)
+        }
     }
 
     suspend fun getCrewCost(): Pair<Double, Long> {

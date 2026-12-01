@@ -348,6 +348,25 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidCalendarEvent(data, companyId) {
+      return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.localId is int && data.localId >= 1 &&
+             data.kind in ['meeting', 'job'] &&
+             data.notifyUids is list && data.notifyUids.size() <= 50 &&
+             data.estimateLocalId is int && data.estimateLocalId >= 0 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.startMs is int && data.startMs >= 0 &&
+             data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 10080 &&
+             data.location is string && data.location.size() <= 300 &&
+             data.notes is string && data.notes.size() <= 2000 &&
+             data.reminderMinutes is int && data.reminderMinutes >= -1 && data.reminderMinutes <= 10080 &&
+             data.createdByName is string && data.createdByName.size() <= 120 &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidInvoice(data, companyId) {
       return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
@@ -1130,6 +1149,32 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isCompanyAdmin(companyId) && isValidId(entryId);
+      }
+
+      // --- Calendar meetings / appointments (whole company) ---
+      match /calendarEvents/{eventId} {
+        allow get: if isCompanyMember(companyId) && isValidId(eventId);
+        allow list: if isCompanyMember(companyId);
+
+        allow create: if isCompanyMember(companyId) &&
+                         isValidId(eventId) &&
+                         isValidCalendarEvent(incoming(), companyId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().keys().hasOnly([
+                           'companyId', 'updatedByUid', 'localId', 'kind', 'notifyUids', 'estimateLocalId', 'title',
+                           'startMs', 'durationMinutes', 'location', 'notes', 'reminderMinutes', 'createdByName',
+                           'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isCompanyMember(companyId) &&
+                         isValidId(eventId) &&
+                         isValidCalendarEvent(incoming(), companyId) &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid;
+
+        allow delete: if isCompanyMember(companyId) && isValidId(eventId);
       }
 
       // --- Saved T&M invoices (admins only: billing & payment amounts) ---

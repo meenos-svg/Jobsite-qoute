@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -571,6 +573,14 @@ fun JobSiteApp(
                                     onJumpToPriceBook = { viewModel.selectTab(AppTab.PRICE_BOOK) },
                                     onJumpToProposal = { viewModel.selectTab(AppTab.PROPOSAL) }
                                 )
+                                AppTab.CALENDAR -> CalendarTabScreen(
+                                    state = state,
+                                    viewModel = viewModel,
+                                    onOpenEstimate = { id ->
+                                        viewModel.switchEstimate(id)
+                                        viewModel.selectTab(AppTab.ESTIMATE)
+                                    }
+                                )
                                 AppTab.CLIENTS -> ClientsTabScreen(
                                     state = state,
                                     viewModel = viewModel,
@@ -795,6 +805,7 @@ private fun TabIconWithSyncBadge(
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.HUB -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
     AppTab.ESTIMATE -> if (selected) Icons.Filled.Construction else Icons.Outlined.Construction
+    AppTab.CALENDAR -> if (selected) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth
     AppTab.CLIENTS -> if (selected) Icons.Filled.Groups else Icons.Outlined.Groups
     AppTab.PRICE_BOOK -> if (selected) Icons.Filled.Inventory2 else Icons.Outlined.Inventory2
     AppTab.PROPOSAL -> if (selected) Icons.Filled.Description else Icons.Outlined.Description

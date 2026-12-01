@@ -322,6 +322,44 @@ data class ProjectPhotoEntity(
  * One stretch of time a team member worked on a job. [endedAt] is null while they're on the clock.
  * Hours compare against the estimate's labor hours in P&L.
  */
+/**
+ * A calendar entry (synced under /companies/{id}/calendarEvents):
+ * - kind "meeting": a meeting / site visit / appointment at [startMs].
+ * - kind "job": reminder settings for a job's start. The DATE always comes from the job's scheduled
+ *   date; only the time of day in [startMs] is used.
+ * Only the people in [notifyUids] get a notification (on their own phones).
+ */
+@Entity(tableName = "calendar_events", indices = [Index(value = ["startMs"])])
+data class CalendarEventEntity(
+    @PrimaryKey val id: Long = UniqueIds.next(),
+    val kind: String = KIND_MEETING,
+    /** Linked job (0 = none). */
+    val estimateId: Long = 0L,
+    val title: String,
+    val startMs: Long,
+    val durationMinutes: Int = 60,
+    val location: String = "",
+    val notes: String = "",
+    /** Minutes before the start to remind (-1 = no reminder). */
+    val reminderMinutes: Int = 30,
+    /** Comma-separated user ids of the people to notify. */
+    val notifyUids: String = "",
+    val createdByName: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val endMs: Long get() = startMs + durationMinutes.coerceAtLeast(0) * 60_000L
+    val isJobReminder: Boolean get() = kind == KIND_JOB
+    val notifyUidList: List<String> get() = notifyUids.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    fun notifies(uid: String): Boolean = uid.isNotBlank() && uid in notifyUidList
+
+    companion object {
+        const val KIND_MEETING = "meeting"
+        const val KIND_JOB = "job"
+        fun joinUids(uids: Collection<String>): String = uids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
+    }
+}
+
 /** A saved Time & Materials invoice for a job (admin-only, synced under /companies/{id}/invoices). */
 @Entity(
     tableName = "invoices",
