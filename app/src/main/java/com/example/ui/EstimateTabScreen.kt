@@ -236,6 +236,8 @@ fun EstimateTabScreen(
     val laborEntries by viewModel.laborEntries.collectAsState()
     val savedInvoices by viewModel.invoices.collectAsState()
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
+    var laborPunchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
+    var laborPunchNew by remember { mutableStateOf(false) }
     val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()
     // Clock reminders need notification permission on Android 13+; asked the first time a clock starts.
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1138,6 +1140,10 @@ fun EstimateTabScreen(
                                         }
                                         viewModel.clockIn(activeEstimate.id)
                                     },
+                                    onEditPunch = { entry ->
+                                        laborPunchEditing = entry
+                                        laborPunchNew = entry == null
+                                    },
                                     onStop = {
                                         // Ask what was done / used + photos before stopping
                                         laborWrapUpEntry = laborEntries.firstOrNull { it.isRunning && it.workerUid == myUid }
@@ -1379,6 +1385,23 @@ fun EstimateTabScreen(
 
     // Project details (client, address, title, scope notes, status) — opens for new estimates
     // and when the job header is tapped. Replaces the old Details tab.
+    if ((laborPunchEditing != null || laborPunchNew) && activeEstimate != null) {
+        val editing = laborPunchEditing
+        PunchEditDialog(
+            entry = editing,
+            jobTitle = activeEstimate.projectTitle.ifBlank { activeEstimate.jobAddress.ifBlank { "Job" } },
+            onSave = { start, end, brk, note ->
+                if (editing != null) viewModel.editLaborEntry(editing, start, end, brk, note)
+                else if (end != null) viewModel.addLaborPunch(activeEstimate.id, start, end, brk, note)
+                laborPunchEditing = null; laborPunchNew = false
+            },
+            onDelete = if (editing != null && !editing.isRunning && isAdmin) {
+                { viewModel.deleteLaborEntry(editing); laborPunchEditing = null }
+            } else null,
+            onDismiss = { laborPunchEditing = null; laborPunchNew = false }
+        )
+    }
+
     laborWrapUpEntry?.let { entry ->
         ClockOutWrapUpDialog(
             entry = entry,

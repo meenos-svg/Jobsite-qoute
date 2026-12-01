@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.LaborEntryEntity
 import com.example.data.ProjectPhotoCategory
+import com.example.domain.CalendarPlanner
 import java.io.File
 import java.util.UUID
 import com.example.ui.theme.MonoNumberLarge
@@ -161,6 +163,8 @@ fun TimeClockDialog(
     onClockOut: () -> Unit,
     onSetTask: (LaborEntryEntity, String) -> Unit,
     onAddManual: (hours: Double, note: String) -> Unit,
+    onEditPunch: (LaborEntryEntity) -> Unit,
+    onAddPunch: (() -> Unit)?,
     onOpenJob: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
@@ -230,7 +234,15 @@ fun TimeClockDialog(
 
                 if (runningHere != null) {
                     Text(formatClock(now - runningHere.startedAt), style = MonoNumberLarge, color = MaterialTheme.colorScheme.primary)
-                    Text("Started ${timeFmt.format(Date(runningHere.startedAt))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Started ${timeFmt.format(Date(runningHere.startedAt))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { onEditPunch(runningHere) }) { Text("Fix start time") }
+                    }
                 }
 
                 Text(
@@ -273,6 +285,11 @@ fun TimeClockDialog(
 
                 if (isNewTmTarget) {
                     // Missed hours need an existing job; clock in once to create it.
+                } else if (onAddPunch != null && !showManual) {
+                    Row {
+                        TextButton(onClick = onAddPunch) { Text("Forgot to clock in? Add a punch") }
+                        TextButton(onClick = { showManual = true }) { Text("Just hours") }
+                    }
                 } else if (!showManual) {
                     TextButton(onClick = { showManual = true }) { Text("Forgot to clock in? Add hours") }
                 } else {
@@ -327,14 +344,16 @@ fun TimeClockDialog(
                 }
                 val mine = jobEntries.filter { it.workerUid == myUid }.sortedByDescending { it.startedAt }.take(5)
                 if (mine.isNotEmpty()) {
-                    Text("My recent time", style = MaterialTheme.typography.labelLarge)
+                    Text("My recent time (tap to fix)", style = MaterialTheme.typography.labelLarge)
                     mine.forEach { e ->
                         Text(
                             "${timeFmt.format(Date(e.startedAt))} · ${formatHours(e.hours(now))} h" +
+                                (if (e.breakMinutes > 0) " · ${e.breakMinutes} min lunch" else "") +
                                 (laborTaskOf(e).takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
                                 if (e.isRunning) " · running" else "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth().clickable { onEditPunch(e) }.padding(vertical = 6.dp)
                         )
                     }
                 }
@@ -467,6 +486,10 @@ fun ClockOutWrapUpDialog(
     var pendingShot by remember { mutableStateOf<Pair<Uri, File>?>(null) }
     var askSkip by remember { mutableStateOf(false) }
     val now = rememberNow(true)
+    var breakMin by remember {
+        mutableStateOf(LaborEntryEntity.suggestedBreakMinutes((System.currentTimeMillis() - entry.startedAt) / 3_600_000.0))
+    }
+    var editStart by remember { mutableStateOf(false) }
 
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val shot = pendingShot
@@ -496,7 +519,7 @@ fun ClockOutWrapUpDialog(
                 used.trim().takeIf { it.isNotEmpty() }?.let { "Used: $it" }
             ).joinToString("; ")
         } else ""
-        viewModel.clockOut(detail)
+        viewModel.clockOut(detail, breakMin)
         if (save) {
             val caption = buildString {
                 append("Work log")
@@ -539,6 +562,17 @@ fun ClockOutWrapUpDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val shiftHours = (now - entry.startedAt).coerceAtLeast(0L) / 3_600_000.0
+                BreakChips(breakMin) { breakMin = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Paid time: ${formatHours((shiftHours - breakMin / 60.0).coerceAtLeast(0.0))} hrs",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { editStart = true }) { Text("Fix clock-in time") }
+                }
                 OutlinedTextField(
                     value = work, onValueChange = { work = it.take(300) },
                     label = { Text("What did you get done?") }, minLines = 2,
@@ -591,6 +625,19 @@ fun ClockOutWrapUpDialog(
             }
         }
     }
+    if (editStart) {
+        PunchEditDialog(
+            entry = entry,
+            jobTitle = jobTitle,
+            onSave = { start, _, brk, note ->
+                viewModel.editLaborEntry(entry, start, null, brk, note)
+                breakMin = brk
+                editStart = false
+            },
+            onDelete = null,
+            onDismiss = { editStart = false }
+        )
+    }
     if (askSkip) {
         AlertDialog(
             onDismissRequest = { askSkip = false },
@@ -598,6 +645,113 @@ fun ClockOutWrapUpDialog(
             text = { Text("The office uses these notes and photos for invoices and the daily report. You can still add photos later on the job's Field tab.") },
             confirmButton = { TextButton(onClick = { askSkip = false; finish(save = false) }) { Text("Clock out anyway") } },
             dismissButton = { TextButton(onClick = { askSkip = false }) { Text("Add details") } }
+        )
+    }
+}
+
+// ---------------- Edit / add a punch ----------------
+
+private val BREAK_CHOICES = listOf(0 to "None", 15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "1 hr")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BreakChips(selected: Int, onSelect: (Int) -> Unit) {
+    Text("Lunch / break (unpaid)", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BREAK_CHOICES.forEach { (min, label) ->
+            FilterChip(selected = selected == min, onClick = { onSelect(min) }, label = { Text(label) })
+        }
+    }
+}
+
+/**
+ * Fix a punch (wrong clock-in/out, lunch) or add a whole missed one. [entry] null = new punch.
+ * A running punch can only have its start time and break changed.
+ */
+@Composable
+fun PunchEditDialog(
+    entry: LaborEntryEntity?,
+    jobTitle: String,
+    onSave: (startMs: Long, endMs: Long?, breakMinutes: Int, note: String) -> Unit,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    val now = remember { System.currentTimeMillis() }
+    val initialStart = entry?.startedAt ?: (now - 8L * 3_600_000L)
+    val initialEnd = entry?.endedAt ?: now
+    var startDate by remember { mutableStateOf(utcDateOf(initialStart)) }
+    var startMin by remember { mutableStateOf(minutesOfDay(initialStart)) }
+    var endDate by remember { mutableStateOf(utcDateOf(initialEnd)) }
+    var endMin by remember { mutableStateOf(minutesOfDay(initialEnd)) }
+    var breakMin by remember {
+        mutableStateOf(entry?.breakMinutes ?: LaborEntryEntity.suggestedBreakMinutes((initialEnd - initialStart) / 3_600_000.0))
+    }
+    var note by remember { mutableStateOf(entry?.note ?: "") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val running = entry?.isRunning == true
+
+    val startMs = CalendarPlanner.jobStartLocalMs(startDate, startMin / 60, startMin % 60)
+    val endMs = if (running) null else CalendarPlanner.jobStartLocalMs(endDate, endMin / 60, endMin % 60)
+    val paidHours = (((endMs ?: now) - startMs).coerceAtLeast(0L) / 3_600_000.0 - breakMin / 60.0).coerceAtLeast(0.0)
+    val problem = when {
+        startMs > now + 60_000L -> "Clock-in can't be in the future."
+        endMs != null && endMs <= startMs -> "Clock-out has to be after clock-in."
+        endMs != null && endMs > now + 60_000L -> "Clock-out can't be in the future."
+        endMs != null && endMs - startMs > 24L * 3_600_000L -> "Longer than 24 hours — split it into two punches."
+        else -> null
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (entry == null) "Add a missed punch" else "Edit punch") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(jobTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (entry != null && entry.workerName.isNotBlank()) {
+                    Text(entry.workerName, style = MaterialTheme.typography.labelLarge)
+                }
+                Text("Clocked in", style = MaterialTheme.typography.labelLarge)
+                DateTimeButtons(startDate, startMin, { startDate = it }, { startMin = it })
+                Text("Clocked out", style = MaterialTheme.typography.labelLarge)
+                if (running) {
+                    Text("Still on the clock — clock out to finish this punch.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    DateTimeButtons(endDate, endMin, { endDate = it }, { endMin = it })
+                }
+                BreakChips(breakMin) { breakMin = it }
+                Text(
+                    "Lunch comes out automatically (${LaborEntryEntity.AUTO_LUNCH_MINUTES} min) on shifts of " +
+                        "${LaborEntryEntity.AUTO_LUNCH_AFTER_HOURS.toInt()}+ hours. Change it here if you took more, less or none.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = note, onValueChange = { note = it.take(500) },
+                    label = { Text("Task / what you did") }, minLines = 2, modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    if (running) "So far: ${formatHours(paidHours)} paid hrs" else "Paid time: ${formatHours(paidHours)} hrs",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (onDelete != null) {
+                    TextButton(onClick = { confirmDelete = true }) { Text("Delete punch", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = problem == null, onClick = { onSave(startMs, endMs, breakMin, note) }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+    if (confirmDelete && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this punch?") },
+            text = { Text("It's removed for the whole team.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
         )
     }
 }

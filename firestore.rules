@@ -343,6 +343,7 @@ service cloud.firestore {
              data.startedAtMs is int && data.startedAtMs >= 0 &&
              data.endedAtMs is int && (data.endedAtMs == 0 || data.endedAtMs >= data.startedAtMs) &&
              data.note is string && data.note.size() <= 500 &&
+             (!('breakMinutes' in data) || (data.breakMinutes is int && data.breakMinutes >= 0 && data.breakMinutes <= 720)) &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -1130,7 +1131,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'companyId', 'updatedByUid', 'localId', 'estimateLocalId', 'workerUid',
-                           'workerName', 'startedAtMs', 'endedAtMs', 'note', 'clientUpdatedAtMs',
+                           'workerName', 'startedAtMs', 'endedAtMs', 'note', 'breakMinutes', 'clientUpdatedAtMs',
                            'createdAt', 'updatedAt'
                          ]);
 
@@ -1145,7 +1146,7 @@ service cloud.firestore {
                          (existing().workerUid == request.auth.uid || isCompanyAdmin(companyId)) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'updatedByUid', 'estimateLocalId', 'workerName', 'startedAtMs',
-                           'endedAtMs', 'note', 'clientUpdatedAtMs', 'updatedAt'
+                           'endedAtMs', 'note', 'breakMinutes', 'clientUpdatedAtMs', 'updatedAt'
                          ]);
 
         allow delete: if isCompanyAdmin(companyId) && isValidId(entryId);

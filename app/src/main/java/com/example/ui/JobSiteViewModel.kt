@@ -4754,7 +4754,7 @@ class JobSiteViewModel(
      * Stops this person's running clock (on any job). [detail] (what was done / materials used) is
      * saved on the time entry after its task, so it syncs to the office and shows on reports.
      */
-    fun clockOut(detail: String = "") {
+    fun clockOut(detail: String = "", breakMinutes: Int? = null) {
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -4762,7 +4762,10 @@ class JobSiteViewModel(
             if (running.isEmpty()) return@launch
             running.forEach { r ->
                 val note = if (detail.isBlank()) r.note else laborNote(laborTaskOf(r), detail)
-                val stopped = r.copy(endedAt = now, note = note, updatedAt = now)
+                // Lunch comes out automatically on long shifts unless a break was picked
+                val shiftHours = (now - r.startedAt).coerceAtLeast(0L) / 3_600_000.0
+                val lunch = (breakMinutes ?: LaborEntryEntity.suggestedBreakMinutes(shiftHours)).coerceIn(0, 720)
+                val stopped = r.copy(endedAt = now, note = note, breakMinutes = lunch, updatedAt = now)
                 repository.upsertLaborEntry(stopped)
                 repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)
@@ -4805,6 +4808,73 @@ class JobSiteViewModel(
             repository.upsertLaborEntry(updated)
             cloudSyncCoordinator?.pushLaborEntryNow(updated)
         }
+    }
+
+    /**
+     * Corrects a punch: start/end times, unpaid lunch/break and note. Your own punches, or anyone's
+     * for admins. [endMs] null keeps a running clock running.
+     */
+    fun editLaborEntry(entry: LaborEntryEntity, startMs: Long, endMs: Long?, breakMinutes: Int, note: String) {
+        val isMine = entry.workerUid == currentLaborWorkerUid()
+        if (!isMine && !requireAdminPermission("edit other people's time")) return
+        val now = System.currentTimeMillis()
+        val problem = punchProblem(startMs, endMs, breakMinutes, now)
+        if (problem != null) {
+            _snackbarEvents.tryEmit(problem)
+            return
+        }
+        viewModelScope.launch {
+            val updated = entry.copy(
+                startedAt = startMs,
+                endedAt = if (entry.isRunning) null else endMs,
+                breakMinutes = breakMinutes.coerceIn(0, 720),
+                note = note.trim().take(500),
+                updatedAt = now
+            )
+            repository.upsertLaborEntry(updated)
+            if (updated.isRunning) {
+                val jobTitle = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == updated.estimateId }
+                    ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
+                repository.cancelClockReminder(updated.id)
+                repository.scheduleClockReminder(updated, jobTitle)
+            }
+            cloudSyncCoordinator?.pushLaborEntryNow(updated)
+            _snackbarEvents.tryEmit("Time updated • ${String.format(Locale.US, "%.2f", updated.hours(now))} hrs.")
+        }
+    }
+
+    /** Adds a whole missed punch (forgot to clock in) with real start/end times. */
+    fun addLaborPunch(estimateId: Long, startMs: Long, endMs: Long, breakMinutes: Int, note: String) {
+        val now = System.currentTimeMillis()
+        val problem = punchProblem(startMs, endMs, breakMinutes, now)
+        if (problem != null) {
+            _snackbarEvents.tryEmit(problem)
+            return
+        }
+        viewModelScope.launch {
+            val entry = LaborEntryEntity(
+                estimateId = estimateId,
+                workerUid = currentLaborWorkerUid(),
+                workerName = currentLaborWorkerName(),
+                startedAt = startMs,
+                endedAt = endMs,
+                note = note.trim().ifBlank { "Added manually" }.take(500),
+                breakMinutes = breakMinutes.coerceIn(0, 720),
+                updatedAt = now
+            )
+            repository.upsertLaborEntry(entry)
+            cloudSyncCoordinator?.pushLaborEntryNow(entry)
+            _snackbarEvents.tryEmit("Added ${String.format(Locale.US, "%.2f", entry.hours(now))} hrs.")
+        }
+    }
+
+    private fun punchProblem(startMs: Long, endMs: Long?, breakMinutes: Int, now: Long): String? = when {
+        startMs > now + 60_000L -> "The start time can't be in the future."
+        endMs != null && endMs <= startMs -> "Clock-out has to be after clock-in."
+        endMs != null && endMs > now + 60_000L -> "The end time can't be in the future."
+        endMs != null && endMs - startMs > 24L * 3_600_000L -> "One punch can't be longer than 24 hours — split it into two."
+        endMs != null && breakMinutes * 60_000L >= endMs - startMs -> "The break is longer than the shift."
+        else -> null
     }
 
     /** Admins can remove a mistaken time entry. */

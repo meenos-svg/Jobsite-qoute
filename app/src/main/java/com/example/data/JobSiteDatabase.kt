@@ -481,7 +481,7 @@ interface ChangeOrderDao {
         InvoiceEntity::class,
         CalendarEventEntity::class
     ],
-    version = 24,
+    version = 25,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -815,6 +815,12 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE labor_entries ADD COLUMN breakMinutes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_23_24 = object : Migration(23, 24) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -960,7 +966,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_20_21,
                         MIGRATION_21_22,
                         MIGRATION_22_23,
-                        MIGRATION_23_24
+                        MIGRATION_23_24,
+                        MIGRATION_24_25
                     )
                     .build()
                     .also { INSTANCE = it }
