@@ -28,4 +28,14 @@ class AiErrorMessageTest {
         val msg = userFacingAiError(IllegalStateException("Firebase App Check token is invalid."), "fallback")
         assertTrue(msg.contains("Manage debug tokens"))
     }
+
+    @Test
+    fun slowAnswer_isNotCalledADroppedConnection() {
+        val slow = userFacingAiError(IllegalStateException("x", java.net.SocketTimeoutException("Read timed out")), "fallback")
+        assertTrue(slow.contains("took too long"))
+        val dropped = userFacingAiError(IllegalStateException("x", java.net.SocketException("Connection reset")), "fallback")
+        assertTrue(dropped.contains("dropped"))
+        assertTrue(com.example.data.GeminiByokRestClient.isTransientNetworkError(java.net.SocketException("Connection reset")))
+        assertTrue(!com.example.data.GeminiByokRestClient.isTransientNetworkError(java.net.SocketTimeoutException("Read timed out")))
+    }
 }

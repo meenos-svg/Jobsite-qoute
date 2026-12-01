@@ -350,8 +350,15 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
                 "AI access, copy the token and add it in Firebase Console → App Check → Manage debug tokens. " +
                 "Or use your own Gemini key."
         }
-        if (cause is java.net.SocketTimeoutException || cause is java.net.ConnectException) {
-            return "The connection to the AI servers dropped. Move to better signal and try again."
+        if (cause is kotlinx.coroutines.TimeoutCancellationException ||
+            (cause is java.net.SocketTimeoutException && cause.message?.contains("connect", ignoreCase = true) != true)
+        ) {
+            return "The AI took too long to answer. Try again — fewer or smaller photos make it faster."
+        }
+        if (cause is java.net.SocketTimeoutException || cause is java.net.ConnectException ||
+            cause is java.net.SocketException || cause is javax.net.ssl.SSLException
+        ) {
+            return "The connection to the AI servers dropped (we already retried). Move to better signal and try again."
         }
         cause = cause.cause
     }
