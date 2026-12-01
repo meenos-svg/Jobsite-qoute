@@ -4688,7 +4688,7 @@ class JobSiteViewModel(
         resolveCurrentUserDisplayLabel().ifBlank { "Me" }
 
     /** Starts the clock on [estimateId]; stops any other running entry for this person first. */
-    fun clockIn(estimateId: Long) {
+    fun clockIn(estimateId: Long, task: String = "") {
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -4703,6 +4703,7 @@ class JobSiteViewModel(
                 workerUid = uid,
                 workerName = currentLaborWorkerName(),
                 startedAt = now,
+                note = task.trim().take(200),
                 updatedAt = now
             )
             repository.upsertLaborEntry(entry)
@@ -4710,7 +4711,7 @@ class JobSiteViewModel(
                 ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
             repository.scheduleClockReminder(entry, jobTitle)
             cloudSyncCoordinator?.pushLaborEntryNow(entry)
-            _snackbarEvents.tryEmit("Clock started.")
+            _snackbarEvents.tryEmit(if (task.isBlank()) "Clock started." else "Clock started • ${task.trim()}.")
         }
     }
 
@@ -4752,6 +4753,18 @@ class JobSiteViewModel(
             repository.upsertLaborEntry(entry)
             cloudSyncCoordinator?.pushLaborEntryNow(entry)
             _snackbarEvents.tryEmit("Added ${String.format(Locale.US, "%.2f", hours)} hrs.")
+        }
+    }
+
+    /** Changes what a time entry is for (your own entries, or anyone's for admins). Keeps any detail note. */
+    fun setLaborEntryTask(entry: LaborEntryEntity, task: String) {
+        val isMine = entry.workerUid == currentLaborWorkerUid()
+        if (!isMine && !requireAdminPermission("change other people's time")) return
+        viewModelScope.launch {
+            val detail = entry.note.substringAfter(" — ", "").trim()
+            val updated = entry.copy(note = laborNote(task, detail), updatedAt = System.currentTimeMillis())
+            repository.upsertLaborEntry(updated)
+            cloudSyncCoordinator?.pushLaborEntryNow(updated)
         }
     }
 

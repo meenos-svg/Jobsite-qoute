@@ -178,7 +178,7 @@ object HelpTopics {
 
     val LaborTime = HelpTopic(
         "labor_time", "Time on this job",
-        "Tap Start when you begin work on this job and Stop when you leave. Forgot? Use Add hours. Everyone's time adds up here and is compared with the estimate's labor hours, so P&L shows which jobs ran over. Starting a clock on another job stops this one."
+        "Tap the floating clock bubble (any screen) or Start here when you begin work, pick what the hours are for (Framing, Plumbing, Travel…), and Clock out when you leave. Forgot? Use Add hours. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Starting a clock on another job stops this one."
     )
     val LaborVsEstimate = HelpTopic(
         "labor_vs_estimate", "Labor: estimated vs actual",

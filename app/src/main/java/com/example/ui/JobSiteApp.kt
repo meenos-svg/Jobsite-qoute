@@ -1,5 +1,13 @@
 package com.example.ui
 
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
@@ -535,21 +543,16 @@ fun JobSiteApp(
                             }
                         }
 
-                        // On-the-clock bar (visible on every screen while this person's clock is running)
+                        // Time clock: a floating bubble on every tab (see below); state shared with the window
                         val allLabor by viewModel.laborEntries.collectAsState()
                         val myUid = viewModel.currentLaborWorkerUid()
-                        allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }?.let { running ->
-                            val job = state.allEstimateSummaries.firstOrNull { it.estimate.id == running.estimateId }?.estimate
-                            RunningClockBanner(
-                                entry = running,
-                                jobTitle = job?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "Job" } } } ?: "Job",
-                                onOpenJob = {
-                                    viewModel.switchEstimate(running.estimateId)
-                                    viewModel.selectTab(AppTab.ESTIMATE)
-                                },
-                                onStop = { viewModel.clockOut() }
-                            )
-                        }
+                        val myRunningClock = allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }
+                        val clockJobId = myRunningClock?.estimateId ?: state.activeEstimate?.id
+                        var showTimeClock by rememberSaveable { mutableStateOf(false) }
+                        val clockContext = LocalContext.current
+                        val clockNotificationPermission = rememberLauncherForActivityResult(
+                            ActivityResultContracts.RequestPermission()
+                        ) { }
 
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             when (state.selectedTab) {
@@ -609,6 +612,54 @@ fun JobSiteApp(
                                         onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) }
                                     )
                                 }
+                            }
+
+                            if (clockJobId != null) {
+                                TimeClockBubble(
+                                    running = myRunningClock,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 16.dp, bottom = 96.dp),
+                                    onClick = { showTimeClock = true }
+                                )
+                            }
+                            if (showTimeClock && clockJobId != null) {
+                                val clockJob = state.allEstimateSummaries.firstOrNull { it.estimate.id == clockJobId }?.estimate
+                                val jobLabel: (Long) -> String = { id ->
+                                    state.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate
+                                        ?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } } } ?: "Job"
+                                }
+                                val jobCategories = if (clockJobId == state.activeEstimate?.id) {
+                                    state.lineItems.map { it.category.trim() }.filter { it.isNotBlank() }
+                                } else emptyList()
+                                TimeClockDialog(
+                                    jobTitle = jobLabel(clockJobId),
+                                    jobEntries = allLabor.filter { it.estimateId == clockJobId },
+                                    myUid = myUid,
+                                    myRunning = myRunningClock,
+                                    myRunningJobTitle = myRunningClock?.let { jobLabel(it.estimateId) },
+                                    taskOptions = (jobCategories + DEFAULT_LABOR_TASKS).distinctBy { it.lowercase() },
+                                    estimatedHours = if (clockJobId == state.activeEstimate?.id) state.calculation.totalLaborHours else 0.0,
+                                    onClockIn = { task ->
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            ContextCompat.checkSelfPermission(clockContext, Manifest.permission.POST_NOTIFICATIONS) !=
+                                            PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            clockNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        viewModel.clockIn(clockJobId, task)
+                                    },
+                                    onClockOut = { viewModel.clockOut() },
+                                    onSetTask = { entry, task -> viewModel.setLaborEntryTask(entry, task) },
+                                    onAddManual = { hours, note -> viewModel.addManualLaborHours(clockJobId, hours, note = note) },
+                                    onOpenJob = if (clockJob != null && (state.selectedTab != AppTab.ESTIMATE || state.activeEstimate?.id != clockJobId)) {
+                                        {
+                                            viewModel.switchEstimate(clockJobId)
+                                            viewModel.selectTab(AppTab.ESTIMATE)
+                                        }
+                                    } else null,
+                                    onDismiss = { showTimeClock = false }
+                                )
                             }
                         }
                     }

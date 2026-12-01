@@ -52,7 +52,7 @@ import java.util.Locale
 
 /** Ticks once a second while [running] so on-the-clock timers stay live. */
 @Composable
-private fun rememberNow(running: Boolean): Long {
+internal fun rememberNow(running: Boolean): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(running) {
         while (running) {
