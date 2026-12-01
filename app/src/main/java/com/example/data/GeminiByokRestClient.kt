@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -66,14 +67,47 @@ internal object GeminiByokRestClient {
             thinkingLevel = thinkingLevel
         )
 
-        withTimeout(timeoutMs) {
-            executeHttpPostAbortable(
-                apiKey = cleanKey,
-                modelName = modelName,
-                requestBody = requestBody.toString(),
-                timeoutMs = timeoutMs.toInt().coerceIn(5_000, 60_000)
-            )
+        // The socket read timeout is set a little LONGER than the overall time budget, so a slow answer
+        // ends as a TimeoutCancellationException (callers then switch to the fast fallback model)
+        // instead of a raw SocketTimeoutException that looked like a dropped connection.
+        val body = requestBody.toString()
+        var attempt = 0
+        var result: GeminiRestResponse? = null
+        while (result == null) {
+            attempt++
+            try {
+                result = withTimeout(timeoutMs) {
+                    executeHttpPostAbortable(
+                        apiKey = cleanKey,
+                        modelName = modelName,
+                        requestBody = body,
+                        timeoutMs = (timeoutMs + 5_000L).toInt().coerceIn(5_000, 185_000)
+                    )
+                }
+            } catch (e: java.io.IOException) {
+                // Brief signal blips (reset connection, handshake failure, DNS hiccup): retry quietly.
+                if (attempt >= MAX_NETWORK_ATTEMPTS || !isTransientNetworkError(e)) throw e
+                delay(1_500L * attempt)
+            }
         }
+        checkNotNull(result)
+    }
+
+    private const val MAX_NETWORK_ATTEMPTS = 3
+
+    /** Network failures worth retrying (not slow answers and not API errors). */
+    internal fun isTransientNetworkError(e: Throwable): Boolean {
+        var c: Throwable? = e
+        while (c != null) {
+            when (c) {
+                is java.net.ConnectException, is java.net.UnknownHostException, is javax.net.ssl.SSLException,
+                is java.io.EOFException, is java.net.NoRouteToHostException -> return true
+                is java.net.SocketTimeoutException -> return c.message?.contains("connect", ignoreCase = true) == true
+                is java.net.SocketException -> return true
+            }
+            c = c.cause
+        }
+        return false
     }
 
     /**
