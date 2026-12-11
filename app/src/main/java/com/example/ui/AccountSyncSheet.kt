@@ -403,6 +403,8 @@ fun AccountSyncSheet(
                 }
             }
 
+            LocalAiSettingsCard()
+
             // Device display setting: high-contrast colors for reading in direct sunlight
             val outdoorMode = LocalOutdoorMode.current
             Row(

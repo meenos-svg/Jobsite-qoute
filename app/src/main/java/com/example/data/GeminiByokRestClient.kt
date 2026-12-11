@@ -59,6 +59,25 @@ internal object GeminiByokRestClient {
         val cleanKey = apiKey.trim()
         require(cleanKey.isNotBlank()) { "Custom Gemini API key is blank." }
 
+        // Phone AI (Field Brain) handles everything except live web searches when it's turned on.
+        if (LocalAi.shouldHandle(useGoogleSearch)) {
+            try {
+                return@withContext LocalAi.generate(parts, responseSchema, timeoutMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val canUseGemini = LocalAi.mode == LocalAi.Mode.FIRST && cleanKey != LocalAi.NO_GEMINI_KEY
+                if (!canUseGemini) throw e
+                // fall through to Gemini as the backup
+            }
+        }
+        if (cleanKey == LocalAi.NO_GEMINI_KEY) {
+            throw IllegalStateException(
+                if (useGoogleSearch) "This needs an internet price search, which needs a Gemini key. Add one in AI settings."
+                else "Turn on Phone AI or add a Gemini key in AI settings."
+            )
+        }
+
         val requestBody = buildRequestJson(
             parts = parts,
             responseSchema = responseSchema,

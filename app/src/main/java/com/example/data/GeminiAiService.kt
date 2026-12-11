@@ -31,11 +31,11 @@ import java.util.concurrent.atomic.AtomicReference
 private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
 private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val SCOPE_EXTRACTION_TIMEOUT_MS = 120_000L
-private const val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS = 70_000L
-private const val PRIMARY_STREAM_TIMEOUT_MS = 90_000L
-private const val FALLBACK_STREAM_TIMEOUT_MS = 45_000L
-private const val AI_TIMEOUT_MS = 90_000L
+private val SCOPE_EXTRACTION_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(120_000L)
+private val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS: Long get() = LocalAi.scaleTimeout(70_000L)
+private val PRIMARY_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
+private val FALLBACK_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(45_000L)
+private val AI_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
 internal const val BATCH_ITEM_TIMEOUT_MS = 15_000L
 internal const val BATCH_ITEM_PACE_DELAY_MS = 650L
 internal const val BATCH_ITEM_FAILURE_PAUSE_MS = 500L
@@ -264,7 +264,8 @@ class GeminiAiService {
      * No silent fallback: if the key's server can't be reached, the request fails with a clear
      * network message instead of switching to the built-in AI (which needs App Check approval).
      */
-    private fun requestApiKeyIfReachable(): String? = getActiveCustomApiKey()
+    private fun requestApiKeyIfReachable(): String? =
+        getActiveCustomApiKey() ?: LocalAi.NO_GEMINI_KEY.takeIf { LocalAi.isOn }
 
     /**
      * Tests either a candidate BYOK key (when supplied), the currently active Admin custom key,

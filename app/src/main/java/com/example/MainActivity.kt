@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure Firebase App Check with launch intent before UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
+        com.example.data.LocalAi.init(applicationContext)
 
         enableEdgeToEdge()
 
