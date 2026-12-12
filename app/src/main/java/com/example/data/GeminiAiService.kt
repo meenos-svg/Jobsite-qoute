@@ -333,7 +333,7 @@ class GeminiAiService {
     private val scopeItemSchema = Schema.obj(
         properties = mapOf(
             "category" to Schema.string(
-                description = "Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"
+                description = "Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, Fencing, Concrete, Hardware, Doors & Windows, Siding, Insulation, Landscaping, or General"
             ),
             "item_name" to Schema.string(
                 description = "Specific construction material or scope description including standard dimensions"
@@ -462,7 +462,7 @@ class GeminiAiService {
                     properties = mapOf(
                         "lowes_item_number" to Schema.string(description = "Lowe's item number printed on a Lowe's receipt or quote (preserving leading zeros, e.g., 00142891), or empty string if not from Lowe's or absent"),
                         "item_name" to Schema.string(description = "Clean material description from receipt line"),
-                        "category" to Schema.string(description = "Construction category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"),
+                        "category" to Schema.string(description = "Construction category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, Fencing, Concrete, Hardware, Doors & Windows, Siding, Insulation, Landscaping, or General"),
                         "qty" to Schema.double(description = "Quantity purchased or quoted"),
                         "unit" to Schema.string(description = "Unit of measure (board, sheet, box, bag, bucket, ln ft, sq ft, each)"),
                         "unit_cost" to Schema.double(description = "Exact unit price in USD for one unit"),
@@ -540,7 +540,7 @@ class GeminiAiService {
                 description = "Specific building material or hardware product name including dimensions or pack size"
             ),
             "category" to Schema.string(
-                description = "Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General"
+                description = "Trade category: Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, Fencing, Concrete, Hardware, Doors & Windows, Siding, Insulation, Landscaping, or General"
             ),
             "unit" to Schema.string(
                 description = "Pricing unit such as board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each"
@@ -1280,7 +1280,7 @@ class GeminiAiService {
                 For each item, extract:
                 - lowes_item_number (if this is a Lowe's receipt or quote, extract the exact printed Lowe's Item # preserving leading zeros; otherwise empty string)
                 - item_name (clean readable material description)
-                - category (Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, or General)
+                - category (Demo, Framing, Decking, Drywall, Bath & Shower, Tile, Plumbing, Electrical, Flooring, Painting, Cabinets, Roofing, Trim, Fasteners, Fencing, Concrete, Hardware, Doors & Windows, Siding, Insulation, Landscaping, or General)
                 - qty (numeric quantity)
                 - unit (board, sheet, box, bag, bucket, ln ft, sq ft, each)
                 - unit_cost (exact price per SINGLE unit in USD, not the extended line total)
@@ -1654,7 +1654,7 @@ class GeminiAiService {
             appendLine("- found: true if matched to a real product, false if unrecognized")
             appendLine("- lowes_item_number: Lowe's numeric Item # if found (preserving leading zeros), otherwise the cleaned UPC/barcode identifier")
             appendLine("- item_name: clean material name with size/pack count")
-            appendLine("- category: one of Framing, Decking, Drywall, Fasteners, Trim, Roofing, Electrical, Plumbing, Demo, General")
+            appendLine("- category: one of ${ConstructionCategories.ALL.joinToString(", ")}")
             appendLine("- unit: board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each")
             appendLine("- unit_cost: current US retail price in USD per single unit")
             appendLine("- default_labor_hrs: typical install labor hours per single unit (0 for boxes of fasteners/adhesives)")

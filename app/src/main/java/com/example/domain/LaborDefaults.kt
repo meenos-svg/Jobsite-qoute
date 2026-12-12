@@ -79,6 +79,7 @@ object LaborDefaults {
         ("framing" to "sheet") to 0.45,
         ("decking" to "board") to 0.25,
         ("decking" to "bag") to 0.25,
+        ("concrete" to "bag") to 0.25,
         ("drywall" to "sheet") to 0.65,
         ("fasteners" to "each") to 0.08,
         ("trim" to "ln ft") to 0.08,
