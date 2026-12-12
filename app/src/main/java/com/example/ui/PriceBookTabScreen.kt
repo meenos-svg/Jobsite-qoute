@@ -109,6 +109,7 @@ import com.example.data.PriceBookIdNormalizer
 import com.example.data.PriceBookItemEntity
 import com.example.data.ReceiptScanOutcome
 import com.example.domain.EstimateCalculator
+import com.example.domain.LaborDefaults
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
 import com.example.ui.theme.ProfitGreen
@@ -603,6 +604,22 @@ fun PriceBookTabScreen(
                             )
                         }
                     }
+                    // Items that take time to install but have no labor yet would quote at $0 labor
+                    val missingLaborCount = remember(state.priceBook) {
+                        state.priceBook.count { it.defaultLaborHrs <= 0.0 && !LaborDefaults.needsNoLabor(it.category, it.unit, it.itemName) }
+                    }
+                    if (isAdmin && missingLaborCount > 0) {
+                        OutlinedButton(
+                            onClick = { viewModel.fillMissingPriceBookLabor() },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("pricebook_fill_missing_labor_button")
+                        ) {
+                            Text("Fill missing labor ($missingLaborCount)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     val receiptAiState = state.receiptScanAiState
                     if (receiptAiState is AiTaskState.Loading) {
                         Row(
@@ -907,7 +924,7 @@ private fun PriceBookItemCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Labor: ${EstimateCalculator.formatDecimal(item.defaultLaborHrs)} hr/${item.unit} • Updated $dateLabel • ${item.sourceNote}",
+                    text = "${if (LaborDefaults.isEstimate(item)) "Labor (est.)" else "Labor"}: ${EstimateCalculator.formatDecimal(item.defaultLaborHrs)} hr/${item.unit} • Updated $dateLabel • ${item.sourceNote}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

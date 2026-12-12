@@ -219,6 +219,7 @@ object PriceBookCsvImporter {
         var skipped = 0
         var unpricedCount = 0
         var autoCustomCount = 0
+        var laborEstimatedCount = 0
 
         val defaultSource = "CSV Import (${table.fileName})"
 
@@ -243,7 +244,8 @@ object PriceBookCsvImporter {
             }
 
             val rawLabor = cellAt(cells, mapping.laborHrsCol)
-            val parsedLabor = (parseCurrencyOrDouble(rawLabor) ?: 0.0).coerceAtLeast(0.0)
+            // null = the file says nothing about labor for this row (no labor column, or an empty cell)
+            val csvLabor = parseCurrencyOrDouble(rawLabor)?.coerceAtLeast(0.0)
 
             val rawPrimaryId = PriceBookIdNormalizer.normalize(cellAt(cells, mapping.lowesItemNumberCol))
             val rawLegacySku = PriceBookIdNormalizer.normalize(cellAt(cells, mapping.legacySkuCol))
@@ -264,19 +266,27 @@ object PriceBookCsvImporter {
             val finalSource = rawSource.ifBlank { defaultSource }
 
             val existing = existingById[finalItemId]
+            // Labor: the file's number wins; otherwise keep the labor you already set; otherwise fill a general
+            // number (marked as an estimate) so a quote using this item doesn't silently show $0 labor.
+            val keptLabor = existing?.defaultLaborHrs?.takeIf { it > 0.0 }
+            val estimate = if (csvLabor == null && keptLabor == null) {
+                LaborDefaults.suggest(resolvedCategory, resolvedUnit, rawName, existingPriceBook).takeIf { it.hours > 0.0 }
+            } else null
+            if (estimate != null) laborEstimatedCount++
             val entity = PriceBookItemEntity(
                 lowes_item_number = finalItemId,
                 itemName = rawName.trim(),
                 category = resolvedCategory,
                 unit = resolvedUnit,
                 unitCost = finalCost,
-                defaultLaborHrs = if (mapping.laborHrsCol != null || existing == null) {
-                    parsedLabor
-                } else {
-                    existing.defaultLaborHrs
-                },
+                defaultLaborHrs = csvLabor ?: keptLabor ?: estimate?.hours ?: 0.0,
                 lastUpdated = nowMs,
-                sourceNote = finalSource
+                sourceNote = when {
+                    estimate != null -> LaborDefaults.tagNote(finalSource)
+                    // the labor already on this item was an estimate and the file didn't replace it: keep it marked
+                    csvLabor == null && existing != null && LaborDefaults.isEstimate(existing) -> LaborDefaults.tagNote(finalSource)
+                    else -> finalSource
+                }
             )
 
             dedupedById[finalItemId] = MappedPreviewRow(
@@ -298,6 +308,9 @@ object PriceBookCsvImporter {
         }
         if (unpricedCount > 0) {
             warnings.add("$unpricedCount row(s) had non-numeric unit costs and defaulted to $0.00.")
+        }
+        if (laborEstimatedCount > 0) {
+            warnings.add("$laborEstimatedCount item(s) had no labor and got a general labor number, marked \"${LaborDefaults.ESTIMATE_TAG}\". Check them before you rely on them.")
         }
         if (mapping.unitCostCol == null) {
             warnings.add("Unit Cost column is unmapped — imported items will default to $0.00 until priced.")
