@@ -919,15 +919,32 @@ data class BarcodeLookupResult(
 )
 
 object ConstructionCategories {
+    /**
+     * Every category an item can be filed under, in the order the pickers show them. "Framing" stays first (it is
+     * the default in several forms) and "General" stays last. Categories are saved as plain text, so adding one here
+     * never breaks items that already exist.
+     */
     val ALL = listOf(
         "Framing",
         "Decking",
+        "Fencing",
+        "Concrete",
         "Drywall",
         "Fasteners",
+        "Hardware",
         "Trim",
+        "Doors & Windows",
+        "Cabinets",
+        "Flooring",
+        "Tile",
+        "Painting",
+        "Bath & Shower",
         "Roofing",
+        "Siding",
+        "Insulation",
         "Electrical",
         "Plumbing",
+        "Landscaping",
         "Demo",
         "General"
     )

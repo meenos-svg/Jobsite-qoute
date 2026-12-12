@@ -377,16 +377,31 @@ object BarcodeMaterialParser {
                 it.equals(categoryHint.trim(), ignoreCase = true)
             }?.let { return it }
         }
+        // The first rule that fits wins, so the more specific trades come before the broad ones
+        // (a "2x4 fence rail" is Fencing, not Framing; "cement board" is Tile, not Concrete).
         val hay = "$categoryHint $itemName".lowercase()
+        fun has(pattern: String) = Regex(pattern).containsMatchIn(hay)
         return when {
+            has("\\bfenc(e|es|ing)\\b|\\bpickets?\\b|\\bchain[- ]link\\b|\\bgates?\\b(?! valve)") -> "Fencing"
+            has("\\btiles?\\b|\\bgrout\\b|\\bthinset\\b|\\b(backer|cement) board\\b") -> "Tile"
             hay.contains("stud") || hay.contains("joist") || hay.contains("plywood") || hay.contains("osb") || hay.contains("lumber") || hay.contains("2x4") || hay.contains("2x6") -> "Framing"
-            hay.contains("deck") || hay.contains("trex") || hay.contains("baluster") || hay.contains("railing") || hay.contains("concrete") -> "Decking"
+            has("\\b(concrete|cement|mortar|masonry|quikrete|sakrete|rebar)\\b") -> "Concrete"
+            hay.contains("deck") || hay.contains("trex") || hay.contains("baluster") || hay.contains("railing") -> "Decking"
             hay.contains("drywall") || hay.contains("gypsum") || hay.contains("sheetrock") || hay.contains("joint compound") || hay.contains("mud") -> "Drywall"
+            has("\\b(hinges?|latch(es)?|deadbolts?|locksets?|door ?knobs?|padlocks?)\\b") -> "Hardware"
             hay.contains("screw") || hay.contains("nail") || hay.contains("hanger") || hay.contains("bolt") || hay.contains("anchor") || hay.contains("simpson") || hay.contains("fastener") -> "Fasteners"
             hay.contains("trim") || hay.contains("baseboard") || hay.contains("casing") || hay.contains("moulding") || hay.contains("molding") || hay.contains("caulk") -> "Trim"
+            has("\\bfloor(s|ing)?\\b|\\blaminate\\b|\\bvinyl plank\\b|\\bcarpet\\b") -> "Flooring"
             hay.contains("shingle") || hay.contains("roof") || hay.contains("flashing") || hay.contains("underlayment") -> "Roofing"
+            has("\\b(siding|soffit|fascia|house ?wrap)\\b") -> "Siding"
             hay.contains("wire") || hay.contains("romex") || hay.contains("breaker") || hay.contains("outlet") || hay.contains("switch") || hay.contains("conduit") -> "Electrical"
+            has("\\b(showers?|bathtubs?|tubs?|vanit(y|ies)|toilets?|bath(room)?)\\b") -> "Bath & Shower"
             hay.contains("pvc") || hay.contains("pex") || hay.contains("copper") || hay.contains("valve") || hay.contains("pipe") || hay.contains("faucet") -> "Plumbing"
+            has("\\b(paint(s|ing)?|primer|stain|polyurethane)\\b") -> "Painting"
+            has("\\b(cabinets?|countertops?)\\b") -> "Cabinets"
+            has("\\b(doors?|windows?)\\b") -> "Doors & Windows"
+            has("\\b(insulation|batts?)\\b") -> "Insulation"
+            has("\\b(mulch|sod|topsoil|gravel|pavers?|edging|landscap(e|ing))\\b") -> "Landscaping"
             else -> "General"
         }
     }
