@@ -10,6 +10,7 @@ import com.example.data.InvoiceEntity
 import kotlinx.coroutines.delay
 import com.example.domain.LaborInsightsSummary
 import com.example.domain.LaborInsightsCalculator
+import com.example.domain.LaborDefaults
 import kotlinx.coroutines.flow.map
 import com.example.data.LaborEntryEntity
 import kotlinx.coroutines.withTimeoutOrNull
@@ -4742,6 +4743,30 @@ class JobSiteViewModel(
                 .mapValues { (_, list) -> list.sumOf { it.hours(now) } }
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LaborInsightsSummary(0, 0.0, 0.0, emptyList()))
+
+    /**
+     * Fills a general labor number on every Price Book item that has none (see [LaborDefaults]). Labor that is
+     * already set is never changed. Admin only.
+     */
+    fun fillMissingPriceBookLabor() {
+        if (!requireAdminPermission("fill Price Book labor")) return
+        viewModelScope.launch {
+            val result = LaborDefaults.fillMissing(repository.getPriceBookSnapshot())
+            if (result.filled.isEmpty()) {
+                _snackbarEvents.tryEmit(
+                    if (result.leftAtZero == 0) "Every Price Book item that needs labor already has it."
+                    else "No general labor number fits the ${result.leftAtZero} item(s) without labor. Set those by hand."
+                )
+                return@launch
+            }
+            repository.upsertPriceBookItems(result.filled)
+            runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(result.filled) }
+            _snackbarEvents.tryEmit(
+                "Filled a general labor number on ${result.filled.size} item(s), marked \"${LaborDefaults.ESTIMATE_TAG}\"." +
+                    if (result.leftAtZero > 0) " ${result.leftAtZero} left at 0: set those by hand." else ""
+            )
+        }
+    }
 
     /** Scales Price Book labor for every item in [category] by [ratio] (clamped 0.5x–2x). Admin only. */
     fun applyLaborInsight(category: String, ratio: Double) {
