@@ -19,6 +19,14 @@ android {
     versionCode = 35
     versionName = "35.0"
 
+    // For the in-app "Update available" banner. A published release knows its build number
+    // (the release workflow passes -PreleaseBuild); other GitHub builds know when they were made.
+    // Builds made anywhere else get zeros and never check for updates.
+    val releaseBuild = (project.findProperty("releaseBuild") as String?)?.toIntOrNull() ?: 0
+    val buildTimeMs = if (System.getenv("GITHUB_ACTIONS") == "true") System.currentTimeMillis() else 0L
+    buildConfigField("int", "RELEASE_BUILD", "$releaseBuild")
+    buildConfigField("long", "BUILD_TIME_MS", "${buildTimeMs}L")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
