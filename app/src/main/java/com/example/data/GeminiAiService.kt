@@ -713,6 +713,13 @@ class GeminiAiService {
         onClarifyingQuestions: (List<String>) -> Unit = {},
         onAddOnSuggestions: (List<AddOnSuggestion>) -> Unit = {}
     ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
+        // Show the AI the Price Book items that fit this job, not just the first ones in the book. The phone AI reads
+        // a shorter list so its answer stays quick.
+        val shownPriceBook = com.example.domain.PriceBookMatcher.relevantFor(
+            jobText = listOf(projectTitle, scopeNotes, photoCaptions.joinToString(" ")).joinToString(" "),
+            priceBook = priceBook,
+            limit = if (LocalAi.isOn) 40 else 80
+        )
         val promptText = buildString {
             appendLine("You are a senior residential construction estimator performing a fast field walkthrough takeoff.")
             appendLine("Analyze the attached jobsite photos and field notes and return a practical JSON scope of 5 to 25 line items.")
@@ -731,7 +738,7 @@ class GeminiAiService {
             appendLine("- estimated_unit_cost: for every material line give a realistic current US big-box retail price per ONE unit (USD). Set is_labor_only = true and estimated_unit_cost = 0 for pure labor lines like demo, removal, haul-away, or install labor.")
             appendLine("- add_on_suggestions: 3 to 5 optional upgrades or commonly forgotten extras the contractor could offer (e.g., shower niche, grab bar, new exhaust fan, upgraded trim kit). Keep these OUT of line_items.")
             if (priceBook.isNotEmpty()) {
-                appendLine("- Match detected materials against the active Company Price Book below when a listed item truly fits and copy the exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`; otherwise leave it empty. Unmatched items are fine — never skip a needed item because it is not in the Price Book.")
+                appendLine("- Check the Company Price Book below FIRST for every material. When a listed item fits, use that item: copy its exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`, use its item_name as the line's item_name, and use its unit. Only write a new item of your own when nothing listed fits, and leave `matched_lowes_item_number` empty for it. Never skip a needed item because it is not in the Price Book.")
             }
             if (projectTitle.isNotBlank()) {
                 appendLine("Project Title: $projectTitle")
@@ -749,7 +756,7 @@ class GeminiAiService {
             }
             if (priceBook.isNotEmpty()) {
                 appendLine("Company Price Book (lowes_item_number | item_name | category | unit):")
-                priceBook.take(80).forEach { pb ->
+                shownPriceBook.forEach { pb ->
                     appendLine("- ${pb.lowes_item_number} | ${pb.itemName} | ${pb.category} | ${pb.unit}")
                 }
             }
@@ -1762,7 +1769,11 @@ class GeminiAiService {
         val priceBookBlock = if (priceBook.isEmpty()) {
             "(No saved Company Price Book items yet.)"
         } else {
-            priceBook.take(120).joinToString("\n") { pb ->
+            com.example.domain.PriceBookMatcher.relevantFor(
+                jobText = cleanInstruction + " " + existingLines.joinToString(" ") { it.itemName },
+                priceBook = priceBook,
+                limit = if (LocalAi.isOn) 50 else 120
+            ).joinToString("\n") { pb ->
                 "- lowes_item_number=\"${pb.lowes_item_number}\" | name=\"${pb.itemName}\" | category=\"${pb.category}\" | unit=\"${pb.unit}\" | unit_cost=${pb.unitCost} | default_labor_hrs=${pb.defaultLaborHrs}"
             }
         }

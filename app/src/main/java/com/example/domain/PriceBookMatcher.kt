@@ -90,6 +90,38 @@ object PriceBookMatcher {
         return if (bestScore >= 0.42) bestItem else null
     }
 
+    /** Words that say what is being done, not what material it is, so they don't help pick Price Book items. */
+    private val JOB_WORDS = setOf(
+        "install", "installed", "replace", "replacing", "remove", "removal", "haul", "away", "new", "old", "existing",
+        "need", "needs", "want", "wants", "job", "work", "customer", "client", "about", "around", "total", "long", "high", "tall"
+    )
+
+    /** The first four letters of a word, so "fence", "fencing" and "fences" count as the same thing. */
+    private fun stems(text: String): Set<String> =
+        tokenize(text).filter { it !in JOB_WORDS && it.any(Char::isLetter) }.map { it.take(4) }.toSet()
+
+    /**
+     * The Price Book items worth showing the AI for this job, most relevant first, at most [limit].
+     *
+     * The whole Price Book is on the phone, but the AI can only read a short list, and a small on-device model reads an
+     * even shorter one. Instead of the first items in the book, this picks the ones whose name or category shares
+     * words with the job notes (a fence job gets pickets, posts, gates and concrete). If the notes say too little to
+     * fill the list, the rest of the book follows in its usual order, so nothing gets worse than before.
+     */
+    fun relevantFor(jobText: String, priceBook: List<PriceBookItemEntity>, limit: Int): List<PriceBookItemEntity> {
+        if (limit <= 0 || priceBook.isEmpty()) return emptyList()
+        val wanted = stems(jobText)
+        if (wanted.isEmpty()) return priceBook.take(limit)
+        val scored = priceBook.mapIndexed { index, item ->
+            val nameHits = stems(item.itemName).count { it in wanted }
+            val categoryHit = if (stems(item.category).any { it in wanted }) 1 else 0
+            Triple(item, nameHits * 2 + categoryHit, index)
+        }
+        val hits = scored.filter { it.second > 0 }.sortedWith(compareByDescending<Triple<PriceBookItemEntity, Int, Int>> { it.second }.thenBy { it.third })
+        val rest = scored.filter { it.second == 0 }
+        return (hits + rest).take(limit).map { it.first }
+    }
+
     private fun normalize(text: String): String =
         text.lowercase()
             .replace(Regex("(?<=[a-z])-(?=[a-z])"), " ")
