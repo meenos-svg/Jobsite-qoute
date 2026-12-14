@@ -56,6 +56,14 @@ class AppUpdateTest {
         assertFalse(AppUpdate.isNewer(r, 0, 101 * hour))
     }
 
+    @Test fun downloadProgressIsAPercentOrUnknown() {
+        assertEquals(0, AppUpdate.percent(0, 55_672_607))
+        assertEquals(50, AppUpdate.percent(27_836_304, 55_672_607))
+        assertEquals(100, AppUpdate.percent(55_672_607, 55_672_607))
+        assertEquals(100, AppUpdate.percent(60_000_000, 55_672_607))
+        assertEquals(-1, AppUpdate.percent(1000, -1))
+    }
+
     @Test fun buildsMadeOutsideGitHubNeverCheck() {
         val r = AppRelease("v35.0-build16", 16, 2_000_000_000_000L, "https://example.com/a.apk")
         assertFalse(AppUpdate.canCheck(0, 0L))

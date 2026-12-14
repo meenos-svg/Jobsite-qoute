@@ -76,6 +76,10 @@ object AppUpdate {
         else -> false
     }
 
+    /** Download progress as 0..100, or -1 when the server didn't say how big the file is. */
+    fun percent(doneBytes: Long, totalBytes: Long): Int =
+        if (totalBytes <= 0L) -1 else (doneBytes * 100 / totalBytes).toInt().coerceIn(0, 100)
+
     private fun parseTimestamp(iso: String): Long = try {
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
             .apply { timeZone = TimeZone.getTimeZone("UTC") }
