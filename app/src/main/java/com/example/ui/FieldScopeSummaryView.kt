@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.Inventory2
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -41,8 +44,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -313,6 +318,10 @@ fun FieldScopeSummaryView(
     onUpdateChangeOrder: ((co: ChangeOrderEntity, title: String, reasonNote: String, items: List<ChangeOrderItem>, status: ChangeOrderStatus, photoIds: List<String>) -> Unit)? = null,
     onToggleChangeOrderStatus: ((co: ChangeOrderEntity, newStatus: ChangeOrderStatus) -> Unit)? = null,
     onDeleteChangeOrder: ((co: ChangeOrderEntity) -> Unit)? = null,
+    /** Saves corrected site notes. Null hides the Edit button (crew, or a closed-out job). */
+    onEditSiteNotes: ((String) -> Unit)? = null,
+    /** Saves a corrected scope narrative. Null hides the Edit button. */
+    onEditScopeNarrative: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1112,7 +1121,9 @@ fun FieldScopeSummaryView(
             }
         }
 
-        // 5. Read-Only Site Notes & Phased Scope Instructions
+        // 5. Site Notes & Phased Scope Instructions (admins can correct the wording)
+        var editingSiteNotes by remember(estimate?.id) { mutableStateOf(false) }
+        var editingNarrative by remember(estimate?.id) { mutableStateOf(false) }
         val cleanNotes = estimate?.scopeNotes?.trim().orEmpty()
         val cleanNarrative = estimate?.proposalScopeNarrative?.trim().orEmpty()
         if (cleanNotes.isNotEmpty() || cleanNarrative.isNotEmpty()) {
@@ -1172,8 +1183,15 @@ fun FieldScopeSummaryView(
                                     Text(
                                         text = "Field Site Notes",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    if (onEditSiteNotes != null) {
+                                        ScopeTextEditButton(
+                                            testTag = "edit_site_notes_button",
+                                            onClick = { editingSiteNotes = true }
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = cleanNotes,
@@ -1193,11 +1211,20 @@ fun FieldScopeSummaryView(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = "Approved Scope Narrative",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Approved Scope Narrative",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (onEditScopeNarrative != null) {
+                                        ScopeTextEditButton(
+                                            testTag = "edit_scope_narrative_button",
+                                            onClick = { editingNarrative = true }
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = cleanNarrative,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1209,7 +1236,96 @@ fun FieldScopeSummaryView(
                 }
             }
         }
+
+        if (editingSiteNotes && onEditSiteNotes != null) {
+            ScopeTextEditDialog(
+                title = "Edit Field Site Notes",
+                fieldLabel = "Field Site Notes",
+                initialText = estimate?.scopeNotes.orEmpty(),
+                testTagPrefix = "edit_site_notes",
+                onDismiss = { editingSiteNotes = false },
+                onSave = { updated ->
+                    onEditSiteNotes(updated)
+                    editingSiteNotes = false
+                }
+            )
+        }
+        if (editingNarrative && onEditScopeNarrative != null) {
+            ScopeTextEditDialog(
+                title = "Edit Scope Narrative",
+                fieldLabel = "Scope Narrative",
+                initialText = estimate?.proposalScopeNarrative.orEmpty(),
+                testTagPrefix = "edit_scope_narrative",
+                onDismiss = { editingNarrative = false },
+                onSave = { updated ->
+                    onEditScopeNarrative(updated)
+                    editingNarrative = false
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun ScopeTextEditButton(testTag: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Edit,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text("Edit")
+    }
+}
+
+/**
+ * Lets an admin fix wording the AI or a teammate got wrong. The draft is kept for as long as the
+ * dialog is open, so a background sync of the estimate doesn't wipe what's being typed.
+ */
+@Composable
+private fun ScopeTextEditDialog(
+    title: String,
+    fieldLabel: String,
+    initialText: String,
+    testTagPrefix: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var draftText by remember { mutableStateOf(initialText) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = { draftText = it },
+                label = { Text(fieldLabel) },
+                minLines = 10,
+                maxLines = 18,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_text_field")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(draftText.trim()) },
+                modifier = Modifier.testTag("${testTagPrefix}_save_button")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

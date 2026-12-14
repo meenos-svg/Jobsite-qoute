@@ -1065,7 +1065,17 @@ fun EstimateTabScreen(
                                 },
                                 onDeleteChangeOrder = { co ->
                                     viewModel.deleteChangeOrder(co)
-                                }
+                                },
+                                // Same rule as the Quote tab's scope box: admins only, not on closed-out jobs
+                                onEditSiteNotes = if (canEditDetails) {
+                                    { updated ->
+                                        scopeNotes = updated
+                                        viewModel.updateEstimateHeader(clientName, jobAddress, projectTitle, updated)
+                                    }
+                                } else null,
+                                onEditScopeNarrative = if (canEditDetails) {
+                                    { updated -> viewModel.updateProposalScopeNarrative(updated) }
+                                } else null
                             )
                         }
                     }
