@@ -498,6 +498,7 @@ fun JobSiteApp(
                             .fillMaxWidth()
                             .widthIn(max = 880.dp)
                     ) {
+                        AppUpdateBanner()
                         val currentEst = state.activeEstimate
                         if (currentEst != null && currentEst.isArchived) {
                             Surface(

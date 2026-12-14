@@ -54,7 +54,8 @@ jobs:
         run: gradle testDebugUnitTest -Pksp.useKSP2=true --no-daemon
 
       - name: Build APK
-        run: gradle assembleDebug -Pksp.useKSP2=true --no-daemon --stacktrace
+        # releaseBuild lets the installed app tell when a newer release is out (the update banner)
+        run: gradle assembleDebug -Pksp.useKSP2=true -PreleaseBuild=${{ github.run_number }} --no-daemon --stacktrace
 
       - name: Publish release
         env:
