@@ -93,6 +93,7 @@ import com.example.domain.ScopeModifierEngine
 import com.example.domain.ScopeReviewAggregator
 import com.example.domain.StagedScopeReviewItem
 import com.example.domain.TemplateApplyMode
+import com.example.domain.TrainingNotesExporter
 import com.example.domain.WeatherDelayAssessment
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
@@ -3792,6 +3793,10 @@ class JobSiteViewModel(
 
     suspend fun generatePriceBookCsvExport(): String =
         PriceBookCsvImporter.exportToCsv(repository.getPriceBookSnapshot())
+
+    /** Every job's site notes and scope as training text for Field Brain, with client details removed. */
+    suspend fun generateTrainingNotesExport(): TrainingNotesExporter.Result =
+        TrainingNotesExporter.export(repository.getAllEstimatesSnapshot(), repository.getAllLineItemsSnapshot())
 
     fun importPriceBookJson(rawJson: String) {
         viewModelScope.launch {

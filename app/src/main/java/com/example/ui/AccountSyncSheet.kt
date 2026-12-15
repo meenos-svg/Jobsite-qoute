@@ -64,6 +64,7 @@ import com.example.R
 import com.example.data.CloudCompanyMember
 import com.example.data.CloudSyncStatus
 import com.example.data.CloudSyncUiState
+import com.example.domain.TrainingNotesExporter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,7 +84,8 @@ fun AccountSyncSheet(
     onTestCustomGeminiKey: (String) -> Unit,
     onClearCustomGeminiKey: () -> Unit,
     onSignOut: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onGenerateTrainingNotes: (suspend () -> TrainingNotesExporter.Result)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
@@ -404,6 +406,11 @@ fun AccountSyncSheet(
             }
 
             LocalAiSettingsCard()
+
+            // Every job in one file: owners and admins only
+            if (onGenerateTrainingNotes != null && syncState.isAdmin) {
+                TrainingNotesExportCard(onGenerate = onGenerateTrainingNotes)
+            }
 
             // Device display setting: high-contrast colors for reading in direct sunlight
             val outdoorMode = LocalOutdoorMode.current
