@@ -8,6 +8,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
 import com.example.domain.InvoicePdfExporter
 import com.example.domain.DailyJobReport
+import com.example.domain.DuplicateLineItemChecker
 import androidx.compose.material.icons.filled.Share
 import android.content.Intent
 import android.os.Build
@@ -223,6 +224,7 @@ fun EstimateTabScreen(
     var activeSection by remember { mutableStateOf(defaultSection) }
     var editingLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
     var showAddLineDialog by remember { mutableStateOf(false) }
+    var pendingDuplicateAdd by remember { mutableStateOf<PendingDuplicateAdd?>(null) }
     var showClientPickerMenu by remember { mutableStateOf(false) }
     var showTemplatesLibrary by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
@@ -1769,22 +1771,74 @@ fun EstimateTabScreen(
         AddLineItemBottomSheet(
             priceBook = state.priceBook,
             onAddFromPriceBook = { pbItem, qty ->
-                viewModel.addLineItemFromPriceBook(item = pbItem, qty = qty)
+                val addAsNew = { viewModel.addLineItemFromPriceBook(item = pbItem, qty = qty) }
+                val duplicate = DuplicateLineItemChecker.findDuplicate(
+                    existing = state.lineItems,
+                    itemName = pbItem.itemName,
+                    unit = pbItem.unit,
+                    skuCode = pbItem.lowes_item_number
+                )
+                if (duplicate != null) {
+                    pendingDuplicateAdd = PendingDuplicateAdd(
+                        existing = duplicate,
+                        addQty = qty,
+                        addLaborHours = pbItem.defaultLaborHrs.coerceAtLeast(0.0) * qty,
+                        addAsNew = addAsNew
+                    )
+                } else {
+                    addAsNew()
+                }
                 showAddLineDialog = false
             },
             onAddCustomItem = { category, name, qty, unit, unitCost, laborHrs, alsoSaveToPriceBook ->
-                viewModel.addCustomLineItem(
-                    category = category,
+                val addAsNew = {
+                    viewModel.addCustomLineItem(
+                        category = category,
+                        itemName = name,
+                        qty = qty,
+                        unit = unit,
+                        unitCost = unitCost,
+                        laborHours = laborHrs,
+                        alsoSaveToPriceBook = alsoSaveToPriceBook
+                    )
+                }
+                val duplicate = DuplicateLineItemChecker.findDuplicate(
+                    existing = state.lineItems,
                     itemName = name,
-                    qty = qty,
-                    unit = unit,
-                    unitCost = unitCost,
-                    laborHours = laborHrs,
-                    alsoSaveToPriceBook = alsoSaveToPriceBook
+                    unit = unit
                 )
+                if (duplicate != null) {
+                    pendingDuplicateAdd = PendingDuplicateAdd(
+                        existing = duplicate,
+                        addQty = qty,
+                        addLaborHours = laborHrs,
+                        addAsNew = addAsNew
+                    )
+                } else {
+                    addAsNew()
+                }
                 showAddLineDialog = false
             },
             onDismiss = { showAddLineDialog = false }
+        )
+    }
+
+    pendingDuplicateAdd?.let { pending ->
+        DuplicateLineItemDialog(
+            pending = pending,
+            onCombine = {
+                viewModel.combineIntoLineItem(
+                    existing = pending.existing,
+                    addQty = pending.addQty,
+                    addLaborHours = pending.addLaborHours
+                )
+                pendingDuplicateAdd = null
+            },
+            onAddSeparate = {
+                pending.addAsNew()
+                pendingDuplicateAdd = null
+            },
+            onCancel = { pendingDuplicateAdd = null }
         )
     }
 
@@ -2978,4 +3032,56 @@ private fun ClosedOutEstimateBanner(canReopen: Boolean, onReopen: () -> Unit, on
             }
         }
     }
+}
+
+/** An add that matched a line already on the quote, waiting for the estimator to choose. */
+private data class PendingDuplicateAdd(
+    val existing: EstimateLineItemEntity,
+    val addQty: Double,
+    val addLaborHours: Double,
+    val addAsNew: () -> Unit
+)
+
+@Composable
+private fun DuplicateLineItemDialog(
+    pending: PendingDuplicateAdd,
+    onCombine: () -> Unit,
+    onAddSeparate: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val existing = pending.existing
+    fun qtyLabel(q: Double): String =
+        if (q == Math.floor(q)) q.toLong().toString() else String.format(java.util.Locale.US, "%.2f", q).trimEnd('0').trimEnd('.')
+    val unit = existing.unit.ifBlank { "each" }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        modifier = Modifier.testTag("duplicate_line_item_dialog"),
+        icon = { Icon(Icons.Default.WarningAmber, contentDescription = null) },
+        title = { Text("Already on this quote") },
+        text = {
+            Text(
+                "\"${existing.itemName}\" is already on this quote (${qtyLabel(existing.qty)} $unit). " +
+                    "Combine to make it ${qtyLabel(existing.qty + pending.addQty)} $unit on one line, " +
+                    "or add a separate line?"
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onCombine,
+                modifier = Modifier.testTag("duplicate_line_item_combine")
+            ) { Text("Combine") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("duplicate_line_item_cancel")
+                ) { Text("Cancel") }
+                TextButton(
+                    onClick = onAddSeparate,
+                    modifier = Modifier.testTag("duplicate_line_item_add_separate")
+                ) { Text("Add separate") }
+            }
+        }
+    )
 }
