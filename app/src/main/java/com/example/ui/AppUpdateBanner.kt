@@ -1,10 +1,15 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,33 +42,32 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
+import com.example.data.AppUpdateCache
 import com.example.data.AppUpdateProgress
 import com.example.data.AppUpdateService
 import com.example.data.AppUpdater
-import com.example.domain.AppRelease
 import com.example.domain.AppUpdate
 
 private const val RECHECK_AFTER_MS = 60 * 60 * 1000L
 
-/** When GitHub last answered; kept outside the composable so rotating the phone doesn't re-ask. */
-private var lastCheckedAtMs = 0L
-private var lastFoundUpdate: AppRelease? = null
 
 /**
  * A strip across the top of every tab when a newer build has been released. Tapping it downloads
  * the new build inside the app and hands it to Android's installer (see AppUpdater); the X hides
  * it until the app is next opened. Checks when the app opens and when it
- * comes back to the front, at most once an hour, and stays hidden when offline.
+ * comes back to the front, at most once an hour, and stays hidden when offline. While the app is
+ * closed, AppUpdateCheckWorker checks once a day and posts a phone notification instead.
  */
 @Composable
 fun AppUpdateBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var update by remember { mutableStateOf(lastFoundUpdate) }
+    var update by remember { mutableStateOf(AppUpdateCache.found) }
     var dismissedTag by rememberSaveable { mutableStateOf("") }
     var resumeCount by remember { mutableStateOf(0) }
 
@@ -77,16 +81,34 @@ fun AppUpdateBanner(modifier: Modifier = Modifier) {
 
     LaunchedEffect(resumeCount) {
         if (resumeCount == 0) return@LaunchedEffect
+        // The daily background check may have found one since this screen last looked
+        update = AppUpdateCache.found
         if (!AppUpdate.canCheck(BuildConfig.RELEASE_BUILD, BuildConfig.BUILD_TIME_MS)) return@LaunchedEffect
         val now = SystemClock.elapsedRealtime()
-        if (lastCheckedAtMs != 0L && now - lastCheckedAtMs < RECHECK_AFTER_MS) return@LaunchedEffect
+        val checkedAt = AppUpdateCache.checkedAtMs
+        if (checkedAt != 0L && now - checkedAt < RECHECK_AFTER_MS) return@LaunchedEffect
         // Offline or an error: keep whatever was showing and try again next time
         val latest = AppUpdateService.fetchLatestRelease() ?: return@LaunchedEffect
-        lastCheckedAtMs = now
-        lastFoundUpdate = latest.takeIf {
+        AppUpdateCache.checkedAtMs = now
+        AppUpdateCache.found = latest.takeIf {
             AppUpdate.isNewer(it, BuildConfig.RELEASE_BUILD, BuildConfig.BUILD_TIME_MS)
         }
-        update = lastFoundUpdate
+        update = AppUpdateCache.found
+    }
+
+    // Ask once, the first time an update shows, so the next one can arrive as a phone notification
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(update) {
+        if (update == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return@LaunchedEffect
+        val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notifications", false)) return@LaunchedEffect
+        prefs.edit().putBoolean("asked_notifications", true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     val release = update ?: return

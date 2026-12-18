@@ -1,8 +1,11 @@
 name: Publish Test Release
 
 # Builds the app and posts it on the GitHub Releases page so the office can
-# download and install it from a link. Run it from the Actions tab on main.
+# download and install it from a link, and so installed apps offer the update.
+# Runs on every merge to main; can also be run by hand from the Actions tab.
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       notes:
@@ -12,6 +15,11 @@ on:
 
 permissions:
   contents: write
+
+# Two quick merges: let each finish so every build gets its own release
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -60,8 +68,11 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
+          MANUAL_NOTES: ${{ inputs.notes }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
+          # A run by hand uses the notes typed in; a merge uses its commit message
+          NOTES="${MANUAL_NOTES:-$COMMIT_MESSAGE}"
           VERSION=$(grep -E '^\s*versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
           TAG="v${VERSION}-build${GITHUB_RUN_NUMBER}"
           APK="JobSiteQuote-${VERSION}-build${GITHUB_RUN_NUMBER}.apk"

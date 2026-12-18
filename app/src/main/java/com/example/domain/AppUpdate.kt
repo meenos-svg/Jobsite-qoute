@@ -76,6 +76,14 @@ object AppUpdate {
         else -> false
     }
 
+    /** Post a phone notification only for a newer build, and only once per release. */
+    fun shouldNotify(
+        release: AppRelease,
+        installedReleaseBuild: Int,
+        installedBuildTimeMs: Long,
+        lastNotifiedTag: String
+    ): Boolean = release.tag != lastNotifiedTag && isNewer(release, installedReleaseBuild, installedBuildTimeMs)
+
     /** Download progress as 0..100, or -1 when the server didn't say how big the file is. */
     fun percent(doneBytes: Long, totalBytes: Long): Int =
         if (totalBytes <= 0L) -1 else (doneBytes * 100 / totalBytes).toInt().coerceIn(0, 100)
