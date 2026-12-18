@@ -3686,6 +3686,34 @@ class JobSiteViewModel(
         }
     }
 
+    /**
+     * Adds quantity (and its labor) onto a line already on the quote, used when the estimator
+     * picks "Combine" after the duplicate item check instead of adding a second line.
+     */
+    fun combineIntoLineItem(existing: EstimateLineItemEntity, addQty: Double, addLaborHours: Double) {
+        if (!requireAdminPermission("edit scope line items")) return
+        val cleanQty = addQty.takeIf { !it.isNaN() && it > 0.0 } ?: return
+        val cleanLabor = addLaborHours.takeIf { !it.isNaN() && it > 0.0 } ?: 0.0
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+        viewModelScope.launch {
+            // Re-read so we add onto the latest quantity, not a stale copy from the UI.
+            val latest = repository.getLineItemsSnapshot(existing.estimateId)
+                .firstOrNull { it.id == existing.id } ?: existing
+            val newQty = latest.qty + cleanQty
+            repository.updateLineItem(
+                latest.copy(qty = newQty, laborHours = latest.laborHours + cleanLabor)
+            )
+            repository.touchEstimateAttribution(latest.estimateId, actorName, actorUid)
+            _snackbarEvents.tryEmit(
+                "Combined: ${latest.itemName} is now ${formatQtyForMessage(newQty)} ${latest.unit}."
+            )
+        }
+    }
+
+    private fun formatQtyForMessage(qty: Double): String =
+        if (qty == Math.floor(qty)) qty.toLong().toString() else String.format(Locale.US, "%.2f", qty).trimEnd('0').trimEnd('.')
+
     fun updateLineItemDetails(updated: EstimateLineItemEntity) {
         if (!requireAdminPermission("edit scope line items")) return
         val actorName = resolveCurrentUserDisplayLabel()
