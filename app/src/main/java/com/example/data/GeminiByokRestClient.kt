@@ -3,8 +3,9 @@ package com.example.data
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -338,29 +339,41 @@ internal object GeminiByokRestClient {
         return match.groupValues.getOrNull(1)?.toIntOrNull()
     }
 
+    /**
+     * Runs the blocking HTTP call so that a timeout or cancel really stops it. The call runs in a child
+     * job, and this coroutine waits on it; when the wait is cancelled (for example by withTimeout), the
+     * connection is closed right away, which ends the blocked read. Before, the close only happened once
+     * the read finished on its own, so a timed-out request still waited for the full socket timeout.
+     */
     private suspend fun executeHttpPostAbortable(
         apiKey: String,
         modelName: String,
         requestBody: String,
         timeoutMs: Int
-    ): GeminiRestResponse {
+    ): GeminiRestResponse = coroutineScope {
         val activeConnRef = AtomicReference<HttpsURLConnection?>(null)
-        val completionHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) {
-                // Immediately abort the underlying socket when timed out or canceled (AbortController equivalent)
-                runCatching { activeConnRef.getAndSet(null)?.disconnect() }
+        val call = async(Dispatchers.IO) {
+            try {
+                executeHttpPost(
+                    apiKey = apiKey,
+                    modelName = modelName,
+                    requestBody = requestBody,
+                    timeoutMs = timeoutMs,
+                    activeConnRef = activeConnRef
+                )
+            } catch (e: java.io.IOException) {
+                // If we closed the socket because of a timeout or cancel, report that, not "Socket closed",
+                // so callers see a timeout and don't retry it as a dropped connection.
+                ensureActive()
+                throw e
             }
         }
-        return try {
-            executeHttpPost(
-                apiKey = apiKey,
-                modelName = modelName,
-                requestBody = requestBody,
-                timeoutMs = timeoutMs,
-                activeConnRef = activeConnRef
-            )
+        try {
+            call.await()
+        } catch (e: CancellationException) {
+            runCatching { activeConnRef.getAndSet(null)?.disconnect() }
+            throw e
         } finally {
-            completionHandle?.dispose()
             runCatching { activeConnRef.getAndSet(null)?.disconnect() }
         }
     }

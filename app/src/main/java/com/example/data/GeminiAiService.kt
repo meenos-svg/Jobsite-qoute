@@ -39,6 +39,11 @@ private val PRIMARY_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L
 private val FALLBACK_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(45_000L)
 private val AI_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
 internal const val BATCH_ITEM_TIMEOUT_MS = 15_000L
+// AI Find (Add Item): each store search gets this long on the main model, then one try on the fast model.
+private const val ITEM_LOOKUP_PRIMARY_TIMEOUT_MS = 40_000L
+private const val ITEM_LOOKUP_FALLBACK_TIMEOUT_MS = 30_000L
+private const val ITEM_LOOKUP_TIMEOUT_MESSAGE =
+    "The search took too long. Check your signal and try again, try more specific words, or add it as a Custom item."
 internal const val BATCH_ITEM_PACE_DELAY_MS = 650L
 internal const val BATCH_ITEM_FAILURE_PAUSE_MS = 500L
 internal const val RATE_LIMIT_RETRY_DELAY_MS = 1_500L
@@ -716,6 +721,18 @@ class GeminiAiService {
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
+            }
+        )
+    }
+
+    private val groundedRetailItemFallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FAST_FALLBACK_MODEL_NAME,
+            tools = listOf(Tool.googleSearch()),
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = retailItemLookupResponseSchema
+                maxOutputTokens = 1024
             }
         )
     }
@@ -1817,6 +1834,7 @@ class GeminiAiService {
                 appendLine()
                 appendLine("Search ONLY Lowe's (lowes.com), for example with a search like: site:lowes.com $query")
                 appendLine("Pick the Lowe's product that best matches what the contractor typed, and price that exact Lowe's product.")
+                appendLine("Be quick: use at most 2 searches. If the request is general (like \"baseboard\"), pick the most common item a contractor would buy (for example, primed MDF baseboard 3-1/4 in x 8 ft) instead of comparing many options.")
                 appendLine("Do NOT use Home Depot, Menards, Amazon, or any other store in this answer.")
                 appendLine("If Lowe's doesn't carry it or you can't find it on lowes.com, set found = false and leave the other fields empty or 0.")
                 appendLine()
@@ -1826,7 +1844,7 @@ class GeminiAiService {
                 appendLine("- lowes_item_number: the numeric Lowe's Item # shown on the product page (keep leading zeros). This is NOT the model # or UPC.")
                 append(fieldGuide)
             }
-            val lowes = runRetailItemSearch(lowesPrompt)
+            val lowes = runRetailItemSearch(lowesPrompt) { onProgress("Lowe's is slow. Trying a quicker search…") }
             val lowesRoot = lowes.first
             val lowesSources = lowes.second
             val lowesName = lowesRoot.optString("item_name", "").trim()
@@ -1861,6 +1879,7 @@ class GeminiAiService {
                 appendLine()
                 appendLine("Lowe's was already checked and doesn't carry it. Find it at Home Depot first, then Menards, then a building supply house, manufacturer, or other US retailer.")
                 appendLine("Price the exact product you pick, from the store you name.")
+                appendLine("Be quick: use at most 2 searches. If the request is general, pick the most common item a contractor would buy.")
                 appendLine("If nothing close exists anywhere, set found = false.")
                 appendLine()
                 appendLine("Return:")
@@ -1869,7 +1888,7 @@ class GeminiAiService {
                 appendLine("- lowes_item_number: empty string")
                 append(fieldGuide)
             }
-            val other = runRetailItemSearch(otherPrompt)
+            val other = runRetailItemSearch(otherPrompt) { onProgress("Still looking. Trying a quicker search…") }
             val otherRoot = other.first
             val otherName = otherRoot.optString("item_name", "").trim()
             if (!otherRoot.optBoolean("found", false) || otherName.isBlank()) {
@@ -1889,36 +1908,67 @@ class GeminiAiService {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Lowe's-first item lookup timed out", e)
-            throw IllegalStateException("Item lookup timed out. Check your connection or add it as a Custom item.", e)
+            throw IllegalStateException(ITEM_LOOKUP_TIMEOUT_MESSAGE, e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalStateException) {
             throw e
         } catch (e: Exception) {
+            if (isSlowAnswer(e)) {
+                Log.e(TAG, "Lowe's-first item lookup timed out (socket)", e)
+                throw IllegalStateException(ITEM_LOOKUP_TIMEOUT_MESSAGE, e)
+            }
             Log.e(TAG, "Lowe's-first item lookup failed", e)
             throw IllegalStateException(formatApiError(e, "Could not look up that item."), e)
         }
     }
 
-    private suspend fun runRetailItemSearch(promptText: String): Pair<JSONObject, List<GroundingSource>> {
+    /**
+     * One grounded search for the item lookup. Tries the main model with a short time limit, and if
+     * it's too slow, tries the fast model once, so a slow search doesn't leave the user waiting
+     * a minute and a half for an error.
+     */
+    private suspend fun runRetailItemSearch(
+        promptText: String,
+        onSlow: () -> Unit = {}
+    ): Pair<JSONObject, List<GroundingSource>> {
+        return try {
+            runRetailItemSearchOnce(promptText, useFastModel = false, timeoutMs = ITEM_LOOKUP_PRIMARY_TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            onSlow()
+            runRetailItemSearchOnce(promptText, useFastModel = true, timeoutMs = ITEM_LOOKUP_FALLBACK_TIMEOUT_MS)
+        } catch (e: Exception) {
+            if (!isSlowAnswer(e)) throw e
+            onSlow()
+            runRetailItemSearchOnce(promptText, useFastModel = true, timeoutMs = ITEM_LOOKUP_FALLBACK_TIMEOUT_MS)
+        }
+    }
+
+    private suspend fun runRetailItemSearchOnce(
+        promptText: String,
+        useFastModel: Boolean,
+        timeoutMs: Long
+    ): Pair<JSONObject, List<GroundingSource>> {
         val customApiKey = requestApiKeyIfReachable()
         if (customApiKey != null) {
             val restRes = GeminiByokRestClient.generateContent(
                 apiKey = customApiKey,
-                modelName = PRIMARY_MODEL_NAME,
+                modelName = if (useFastModel) FAST_FALLBACK_MODEL_NAME else PRIMARY_MODEL_NAME,
                 parts = listOf(GeminiRestPart(text = promptText)),
                 responseSchema = GeminiByokRestClient.retailItemLookupResponseSchemaJson(),
                 maxOutputTokens = 1024,
                 useGoogleSearch = true,
-                thinkingLevel = "LOW",
-                timeoutMs = AI_TIMEOUT_MS
+                thinkingLevel = if (useFastModel) null else "LOW",
+                timeoutMs = timeoutMs
             )
             val text = restRes.text.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Gemini returned an empty item lookup response.")
             return JSONObject(text) to restRes.sources
         }
-        val response = withTimeout(AI_TIMEOUT_MS) {
-            groundedRetailItemModel.generateContent(promptText)
+        val model = if (useFastModel) groundedRetailItemFallbackModel else groundedRetailItemModel
+        val response = withTimeout(timeoutMs) {
+            model.generateContent(promptText)
         }
         val text = response.text
             ?: throw IllegalStateException("Gemini returned an empty item lookup response.")
@@ -1932,6 +1982,17 @@ class GeminiAiService {
             }
             .distinctBy { it.uri }
         return JSONObject(text) to sources
+    }
+
+    /** A read that ran out of time (not a dropped connection or an API error). */
+    private fun isSlowAnswer(e: Throwable): Boolean {
+        var c: Throwable? = e
+        while (c != null) {
+            if (c is TimeoutCancellationException) return true
+            if (c is java.net.SocketTimeoutException && c.message?.contains("connect", ignoreCase = true) != true) return true
+            c = c.cause
+        }
+        return false
     }
 
     private fun buildRetailItemResult(
