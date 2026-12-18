@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AiItemLookupResult
 import com.example.data.ConstructionCategories
 import com.example.data.PriceBookItemEntity
 import com.example.domain.EstimateCalculator
@@ -71,6 +72,7 @@ import java.util.Locale
 
 private enum class AddLineItemMode {
     PRICE_BOOK,
+    AI_FIND,
     CUSTOM
 }
 
@@ -88,8 +90,11 @@ fun AddLineItemBottomSheet(
         laborHours: Double,
         alsoSaveToPriceBook: Boolean
     ) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAiFind: (suspend (query: String, onProgress: (String) -> Unit) -> AiItemLookupResult)? = null,
+    onAddAiItem: ((result: AiItemLookupResult, qty: Double, laborHours: Double, alsoSaveToPriceBook: Boolean) -> Unit)? = null
 ) {
+    val aiFindEnabled = onAiFind != null && onAddAiItem != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedMode by remember {
         mutableStateOf(
@@ -101,6 +106,9 @@ fun AddLineItemBottomSheet(
     var pbSearchQuery by remember { mutableStateOf("") }
     var selectedPbItem by remember { mutableStateOf<PriceBookItemEntity?>(null) }
     var pbQtyText by remember { mutableStateOf("1") }
+
+    // AI Find: carries the Price Book search over when the user jumps to it
+    var aiFindSeed by remember { mutableStateOf("") }
 
     // Custom One-Off Mode State
     var customName by remember { mutableStateOf("") }
@@ -168,7 +176,7 @@ fun AddLineItemBottomSheet(
                 SegmentedButton(
                     selected = selectedMode == AddLineItemMode.PRICE_BOOK,
                     onClick = { selectedMode = AddLineItemMode.PRICE_BOOK },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = if (aiFindEnabled) 3 else 2),
                     modifier = Modifier.testTag("add_item_mode_pricebook")
                 ) {
                     Text(
@@ -177,10 +185,30 @@ fun AddLineItemBottomSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (aiFindEnabled) {
+                    SegmentedButton(
+                        selected = selectedMode == AddLineItemMode.AI_FIND,
+                        onClick = {
+                            aiFindSeed = pbSearchQuery.trim()
+                            selectedMode = AddLineItemMode.AI_FIND
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                        modifier = Modifier.testTag("add_item_mode_ai_find")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.estimate_add_mode_ai_find),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 SegmentedButton(
                     selected = selectedMode == AddLineItemMode.CUSTOM,
                     onClick = { selectedMode = AddLineItemMode.CUSTOM },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(
+                        index = if (aiFindEnabled) 2 else 1,
+                        count = if (aiFindEnabled) 3 else 2
+                    ),
                     modifier = Modifier.testTag("add_item_mode_custom")
                 ) {
                     Text(
@@ -241,6 +269,18 @@ fun AddLineItemBottomSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (aiFindEnabled && pbSearchQuery.isNotBlank()) {
+                                Button(
+                                    onClick = {
+                                        aiFindSeed = pbSearchQuery.trim()
+                                        selectedMode = AddLineItemMode.AI_FIND
+                                    },
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.testTag("add_item_pb_try_ai_find")
+                                ) {
+                                    Text("Find \"${pbSearchQuery.trim()}\" at Lowe's", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 } else {
@@ -443,6 +483,12 @@ fun AddLineItemBottomSheet(
                         }
                     }
                 }
+            } else if (selectedMode == AddLineItemMode.AI_FIND && onAiFind != null && onAddAiItem != null) {
+                AiFindItemSection(
+                    initialQuery = aiFindSeed,
+                    onFind = onAiFind,
+                    onAdd = onAddAiItem
+                )
             } else {
                 // Custom One-Off Item Mode
                 Column(

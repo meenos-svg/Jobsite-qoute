@@ -1,8 +1,10 @@
 package com.example.data
 
 import android.util.Log
+import com.example.domain.LowesFirstLookup
 import com.example.domain.RawScopeModificationResult
 import com.example.domain.RawScopeModificationUpdate
+import com.example.domain.RetailStore
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
@@ -557,6 +559,21 @@ class GeminiAiService {
         )
     )
 
+    private val retailItemLookupResponseSchema = Schema.obj(
+        properties = mapOf(
+            "found" to Schema.boolean(description = "True only if a matching product was found at the store(s) you were told to search"),
+            "store" to Schema.string(description = "Store the price came from: Lowe's, Home Depot, Menards, or the store name"),
+            "lowes_item_number" to Schema.string(description = "Lowe's numeric Item # (leading zeros kept) if the product is from Lowe's, else empty string"),
+            "item_name" to Schema.string(description = "Specific product name with size or pack count"),
+            "category" to Schema.string(description = "Trade category"),
+            "unit" to Schema.string(description = "Pricing unit such as board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each"),
+            "unit_cost" to Schema.double(description = "Current US retail price in USD for one unit"),
+            "default_labor_hrs" to Schema.double(description = "Typical install labor hours per single unit (0 for fasteners/consumables)"),
+            "standard_spec" to Schema.string(description = "Short brand, model, or pack size summary"),
+            "product_url" to Schema.string(description = "Product page link at that store, or empty string")
+        )
+    )
+
     // Note: Keep temperature at Gemini 3's default (1.0) — overriding temperature < 1.0
     // on Gemini 3 models can cause generation loops and timeouts.
     private val scopeModel by lazy {
@@ -695,6 +712,21 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = barcodeLookupResponseSchema
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val groundedRetailItemModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            tools = listOf(Tool.googleSearch()),
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = retailItemLookupResponseSchema
                 maxOutputTokens = 1024
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
@@ -1741,6 +1773,194 @@ class GeminiAiService {
             Log.e(TAG, "Barcode product lookup failed", e)
             throw IllegalStateException(e.localizedMessage ?: "Could not identify barcode online.", e)
         }
+    }
+
+    /**
+     * "AI Find" for the Add Item sheet. Searches Lowe's first, and only if Lowe's doesn't
+     * carry the item does a second search at Home Depot, Menards, then other suppliers.
+     * The Lowe's pass only counts when the search results include a Lowe's page or a real
+     * Lowe's Item #, so the AI can't just claim it came from Lowe's.
+     */
+    suspend fun lookupItemLowesFirst(
+        description: String,
+        localZipCode: String = "",
+        localRegionHint: String = "",
+        onProgress: (String) -> Unit = {}
+    ): AiItemLookupResult = withContext(Dispatchers.IO) {
+        val query = LowesFirstLookup.cleanQuery(description)
+        if (query.isBlank()) throw IllegalStateException("Type what you're looking for first.")
+
+        val cleanZip = localZipCode.trim()
+        val cleanRegion = localRegionHint.trim()
+        val locationLine = when {
+            cleanZip.isNotBlank() && cleanRegion.isNotBlank() -> "Use store pricing near ZIP $cleanZip ($cleanRegion) where available."
+            cleanZip.isNotBlank() -> "Use store pricing near US ZIP $cleanZip where available."
+            cleanRegion.isNotBlank() -> "Use store pricing near $cleanRegion where available."
+            else -> ""
+        }
+        val fieldGuide = buildString {
+            appendLine("- item_name: the exact product name with size or pack count")
+            appendLine("- category: one of ${ConstructionCategories.ALL.joinToString(", ")}")
+            appendLine("- unit: board, sheet, box, bag, bucket, roll, bundle, ln ft, sq ft, gal, tube, or each")
+            appendLine("- unit_cost: current price in USD for one unit")
+            appendLine("- default_labor_hrs: typical install labor hours per single unit (0 for fasteners/consumables)")
+            appendLine("- standard_spec: brand/model/pack summary")
+            appendLine("- product_url: the product page link, or empty string")
+        }
+
+        try {
+            // Pass 1: Lowe's only.
+            onProgress("Checking Lowe's…")
+            val lowesPrompt = buildString {
+                appendLine("A construction contractor wants to add this material to a quote: \"$query\"")
+                appendLine(locationLine)
+                appendLine()
+                appendLine("Search ONLY Lowe's (lowes.com), for example with a search like: site:lowes.com $query")
+                appendLine("Pick the Lowe's product that best matches what the contractor typed, and price that exact Lowe's product.")
+                appendLine("Do NOT use Home Depot, Menards, Amazon, or any other store in this answer.")
+                appendLine("If Lowe's doesn't carry it or you can't find it on lowes.com, set found = false and leave the other fields empty or 0.")
+                appendLine()
+                appendLine("Return:")
+                appendLine("- found: true only if found at Lowe's")
+                appendLine("- store: \"Lowe's\"")
+                appendLine("- lowes_item_number: the numeric Lowe's Item # shown on the product page (keep leading zeros). This is NOT the model # or UPC.")
+                append(fieldGuide)
+            }
+            val lowes = runRetailItemSearch(lowesPrompt)
+            val lowesRoot = lowes.first
+            val lowesSources = lowes.second
+            val lowesName = lowesRoot.optString("item_name", "").trim()
+            val lowesCost = lowesRoot.optDouble("unit_cost", 0.0)
+            val lowesNumberRaw = lowesRoot.optString("lowes_item_number", "").trim()
+            val lowesUrl = LowesFirstLookup.cleanProductUrl(lowesRoot.optString("product_url", ""))
+            if (LowesFirstLookup.acceptLowesHit(
+                    found = lowesRoot.optBoolean("found", false),
+                    itemName = lowesName,
+                    unitCost = lowesCost,
+                    lowesItemNumber = lowesNumberRaw,
+                    productUrl = lowesUrl,
+                    sources = lowesSources
+                )
+            ) {
+                return@withContext buildRetailItemResult(
+                    root = lowesRoot,
+                    store = RetailStore.LOWES,
+                    lowesItemNumber = if (LowesFirstLookup.isLowesItemNumber(lowesNumberRaw)) {
+                        PriceBookIdNormalizer.normalize(lowesNumberRaw)
+                    } else "",
+                    sources = lowesSources,
+                    lowesMissed = false
+                )
+            }
+
+            // Pass 2: Lowe's didn't have it, so try other stores.
+            onProgress("Not at Lowe's. Checking other stores…")
+            val otherPrompt = buildString {
+                appendLine("A construction contractor wants to add this material to a quote: \"$query\"")
+                appendLine(locationLine)
+                appendLine()
+                appendLine("Lowe's was already checked and doesn't carry it. Find it at Home Depot first, then Menards, then a building supply house, manufacturer, or other US retailer.")
+                appendLine("Price the exact product you pick, from the store you name.")
+                appendLine("If nothing close exists anywhere, set found = false.")
+                appendLine()
+                appendLine("Return:")
+                appendLine("- found: true if matched to a real product")
+                appendLine("- store: the store name you priced it from")
+                appendLine("- lowes_item_number: empty string")
+                append(fieldGuide)
+            }
+            val other = runRetailItemSearch(otherPrompt)
+            val otherRoot = other.first
+            val otherName = otherRoot.optString("item_name", "").trim()
+            if (!otherRoot.optBoolean("found", false) || otherName.isBlank()) {
+                throw IllegalStateException("Couldn't find \"$query\" at Lowe's or other stores. Try different words, or add it as a Custom item.")
+            }
+            val reportedStore = LowesFirstLookup.storeFrom(otherRoot.optString("store", ""))
+                .takeIf { it != RetailStore.LOWES }
+                ?: LowesFirstLookup.storeFrom(otherRoot.optString("product_url", "")).takeIf { it != RetailStore.LOWES }
+                ?: RetailStore.OTHER
+            buildRetailItemResult(
+                root = otherRoot,
+                store = reportedStore,
+                lowesItemNumber = "",
+                sources = other.second,
+                lowesMissed = true,
+                otherStoreName = otherRoot.optString("store", "").trim()
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Lowe's-first item lookup timed out", e)
+            throw IllegalStateException("Item lookup timed out. Check your connection or add it as a Custom item.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Lowe's-first item lookup failed", e)
+            throw IllegalStateException(formatApiError(e, "Could not look up that item."), e)
+        }
+    }
+
+    private suspend fun runRetailItemSearch(promptText: String): Pair<JSONObject, List<GroundingSource>> {
+        val customApiKey = requestApiKeyIfReachable()
+        if (customApiKey != null) {
+            val restRes = GeminiByokRestClient.generateContent(
+                apiKey = customApiKey,
+                modelName = PRIMARY_MODEL_NAME,
+                parts = listOf(GeminiRestPart(text = promptText)),
+                responseSchema = GeminiByokRestClient.retailItemLookupResponseSchemaJson(),
+                maxOutputTokens = 1024,
+                useGoogleSearch = true,
+                thinkingLevel = "LOW",
+                timeoutMs = AI_TIMEOUT_MS
+            )
+            val text = restRes.text.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gemini returned an empty item lookup response.")
+            return JSONObject(text) to restRes.sources
+        }
+        val response = withTimeout(AI_TIMEOUT_MS) {
+            groundedRetailItemModel.generateContent(promptText)
+        }
+        val text = response.text
+            ?: throw IllegalStateException("Gemini returned an empty item lookup response.")
+        val sources = response.candidates.firstOrNull()?.groundingMetadata?.groundingChunks
+            .orEmpty()
+            .mapNotNull { chunk ->
+                val web = chunk.web ?: return@mapNotNull null
+                val uri = web.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val title = web.title?.takeIf { it.isNotBlank() } ?: uri
+                GroundingSource(title = title, uri = uri)
+            }
+            .distinctBy { it.uri }
+        return JSONObject(text) to sources
+    }
+
+    private fun buildRetailItemResult(
+        root: JSONObject,
+        store: RetailStore,
+        lowesItemNumber: String,
+        sources: List<GroundingSource>,
+        lowesMissed: Boolean,
+        otherStoreName: String = ""
+    ): AiItemLookupResult {
+        val unitCost = root.optDouble("unit_cost", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+        val labor = root.optDouble("default_labor_hrs", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+        val spec = root.optString("standard_spec", "").trim()
+        val specWithStore = if (store == RetailStore.OTHER && otherStoreName.isNotBlank() && !spec.contains(otherStoreName, ignoreCase = true)) {
+            listOf(otherStoreName, spec).filter { it.isNotBlank() }.joinToString(" • ")
+        } else spec
+        return AiItemLookupResult(
+            store = store,
+            lowesItemNumber = lowesItemNumber,
+            itemName = root.optString("item_name", "").trim(),
+            category = root.optString("category", "General").ifBlank { "General" },
+            unit = root.optString("unit", "each").ifBlank { "each" },
+            unitCost = unitCost,
+            defaultLaborHrs = labor,
+            standardSpec = specWithStore,
+            productUrl = LowesFirstLookup.cleanProductUrl(root.optString("product_url", "")),
+            sources = LowesFirstLookup.sortSourcesLowesFirst(sources),
+            lowesMissed = lowesMissed
+        )
     }
 
     /**
