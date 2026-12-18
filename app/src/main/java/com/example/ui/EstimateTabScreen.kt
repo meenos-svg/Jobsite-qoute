@@ -1819,7 +1819,35 @@ fun EstimateTabScreen(
                 }
                 showAddLineDialog = false
             },
-            onDismiss = { showAddLineDialog = false }
+            onDismiss = { showAddLineDialog = false },
+            onAiFind = { query, onProgress -> viewModel.findItemLowesFirst(query, onProgress) },
+            onAddAiItem = { found, qty, laborHrs, alsoSaveToPriceBook ->
+                val addAsNew = {
+                    viewModel.addAiFoundLineItem(
+                        result = found,
+                        qty = qty,
+                        laborHours = laborHrs,
+                        alsoSaveToPriceBook = alsoSaveToPriceBook
+                    )
+                }
+                val duplicate = DuplicateLineItemChecker.findDuplicate(
+                    existing = state.lineItems,
+                    itemName = found.itemName,
+                    unit = found.unit,
+                    skuCode = found.lowesItemNumber.ifBlank { null }
+                )
+                if (duplicate != null) {
+                    pendingDuplicateAdd = PendingDuplicateAdd(
+                        existing = duplicate,
+                        addQty = qty,
+                        addLaborHours = laborHrs,
+                        addAsNew = addAsNew
+                    )
+                } else {
+                    addAsNew()
+                }
+                showAddLineDialog = false
+            }
         )
     }
 

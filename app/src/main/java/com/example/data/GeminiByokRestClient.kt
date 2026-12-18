@@ -592,6 +592,25 @@ internal object GeminiByokRestClient {
         )
     )
 
+    fun retailItemLookupResponseSchemaJson(): JSONObject = objSchema(
+        properties = mapOf(
+            "found" to boolSchema("True only if a matching product was found at the store(s) you were told to search"),
+            "store" to stringSchema("Store the price came from: Lowe's, Home Depot, Menards, or the store name"),
+            "lowes_item_number" to stringSchema("Lowe's numeric Item # (leading zeros kept) if the product is from Lowe's, else empty string"),
+            "item_name" to stringSchema("Specific product name with size or pack count"),
+            "category" to stringSchema("Trade category"),
+            "unit" to stringSchema("Pricing unit"),
+            "unit_cost" to numberSchema("Current US retail price in USD for one unit"),
+            "default_labor_hrs" to numberSchema("Typical install labor hours per single unit"),
+            "standard_spec" to stringSchema("Short brand, model, or pack size summary"),
+            "product_url" to stringSchema("Product page link at that store, or empty string")
+        ),
+        required = listOf(
+            "found", "store", "lowes_item_number", "item_name", "category", "unit",
+            "unit_cost", "default_labor_hrs", "standard_spec", "product_url"
+        )
+    )
+
     private fun objSchema(properties: Map<String, JSONObject>, required: List<String>): JSONObject {
         val propsJson = JSONObject()
         properties.forEach { (k, v) -> propsJson.put(k, v) }

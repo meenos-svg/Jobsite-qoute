@@ -918,6 +918,25 @@ data class BarcodeLookupResult(
     val sources: List<GroundingSource> = emptyList()
 )
 
+/**
+ * One item found by the "AI Find" add-item flow. [store] says where the price came from;
+ * Lowe's is always searched first. [lowesItemNumber] is blank when Lowe's doesn't carry it.
+ */
+data class AiItemLookupResult(
+    val store: com.example.domain.RetailStore,
+    val lowesItemNumber: String,
+    val itemName: String,
+    val category: String,
+    val unit: String,
+    val unitCost: Double,
+    val defaultLaborHrs: Double,
+    val standardSpec: String,
+    val productUrl: String,
+    val sources: List<GroundingSource> = emptyList(),
+    /** True when Lowe's was searched and didn't have it, so another store was used. */
+    val lowesMissed: Boolean = false
+)
+
 object ConstructionCategories {
     /**
      * Every category an item can be filed under, in the order the pickers show them. "Framing" stays first (it is

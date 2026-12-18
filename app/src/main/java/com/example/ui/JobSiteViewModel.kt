@@ -45,6 +45,7 @@ import com.example.data.FirestoreCloudSyncRepository
 import com.example.data.GeminiAiService
 import com.example.data.GlobalSettings
 import com.example.data.GroundingSource
+import com.example.data.AiItemLookupResult
 import com.example.data.HubCurrentWeather
 import com.example.data.JobChecklistManager
 import com.example.data.JobReceiptEntity
@@ -3450,6 +3451,120 @@ class JobSiteViewModel(
             )
             repository.touchEstimateAttribution(current.id, actorName, actorUid)
             val suffix = if (savedToBook) " & saved to Company Price Book." else " to quote."
+            _snackbarEvents.tryEmit("Added $cleanName$suffix")
+        }
+    }
+
+    /**
+     * "AI Find" in the Add Item sheet: looks the item up at Lowe's first, then other stores.
+     * Uses the job's ZIP (or the company ZIP) for local pricing. Throws with a readable
+     * message when offline or nothing is found.
+     */
+    suspend fun findItemLowesFirst(
+        description: String,
+        onProgress: (String) -> Unit = {}
+    ): AiItemLookupResult {
+        if (!uiState.value.priceBookSync.isOnline) {
+            throw IllegalStateException("You're offline. Add it as a Custom item, or try again once you're back online.")
+        }
+        val settings = uiState.value.settings
+        val jobAddress = uiState.value.activeEstimate?.jobAddress.orEmpty()
+        val jobZip = Regex("\\b\\d{5}\\b").findAll(jobAddress).lastOrNull()?.value.orEmpty()
+        val zip = jobZip.ifBlank { settings.cleanZipCode }
+        val region = if (jobZip.isNotBlank()) "" else settings.formattedCityStateZip
+        return aiService.lookupItemLowesFirst(
+            description = description,
+            localZipCode = zip,
+            localRegionHint = region,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Adds an item found by [findItemLowesFirst] to the active quote. When it came from Lowe's
+     * its Lowe's Item # is kept, and saving it to the Price Book uses that # as the ID.
+     */
+    fun addAiFoundLineItem(
+        result: AiItemLookupResult,
+        qty: Double,
+        laborHours: Double,
+        alsoSaveToPriceBook: Boolean
+    ) {
+        if (!requireAdminPermission("add scope line items")) return
+        val current = uiState.value.activeEstimate ?: return
+        val cleanName = result.itemName.trim()
+        if (cleanName.isBlank()) return
+        val cleanCategory = ConstructionCategories.normalizeCategory(result.category)
+        val cleanUnit = result.unit.trim().ifBlank { "each" }
+        val cleanQty = qty.takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
+        val cleanUnitCost = result.unitCost.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+        val cleanLabor = laborHours.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+        val lowesNumber = PriceBookIdNormalizer.normalize(result.lowesItemNumber)
+        val wastePct = ConstructionCategories.defaultWastePct(cleanCategory, cleanUnit, cleanName)
+        val actorName = resolveCurrentUserDisplayLabel()
+        val actorUid = resolveCurrentActorUid()
+
+        viewModelScope.launch {
+            val priceBook = repository.getPriceBookSnapshot()
+            var linkedSku: String? = lowesNumber.takeIf { id ->
+                id.isNotBlank() && priceBook.any { PriceBookIdNormalizer.normalize(it.lowes_item_number) == id }
+            }
+            var savedToBook = false
+
+            if (alsoSaveToPriceBook) {
+                val existingIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toSet()
+                val itemId = lowesNumber.ifBlank {
+                    priceBook.firstOrNull {
+                        it.itemName.equals(cleanName, ignoreCase = true) && it.unit.equals(cleanUnit, ignoreCase = true)
+                    }?.lowes_item_number ?: PriceBookIdNormalizer.generateCustomId(
+                        seed = "$cleanCategory|$cleanName",
+                        existingIds = existingIds
+                    )
+                }
+                val newPbItem = PriceBookItemEntity(
+                    lowes_item_number = itemId,
+                    itemName = cleanName,
+                    category = cleanCategory,
+                    unit = cleanUnit,
+                    unitCost = cleanUnitCost,
+                    defaultLaborHrs = if (cleanQty > 0.0) cleanLabor / cleanQty else 0.0,
+                    lastUpdated = System.currentTimeMillis(),
+                    sourceNote = listOf("AI Find: ${result.store.label}", result.standardSpec)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                )
+                repository.upsertPriceBookItems(listOf(newPbItem))
+                runCatching {
+                    cloudSyncCoordinator?.pushPriceBookItemsNow(listOf(newPbItem))
+                }.onFailure { err ->
+                    Log.w(TAG, "Deferred Firestore push for AI Find Price Book item: ${err.message}")
+                }
+                linkedSku = itemId
+                savedToBook = true
+            }
+
+            val existing = repository.getLineItemsSnapshot(current.id)
+            val nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            repository.addLineItem(
+                EstimateLineItemEntity(
+                    estimateId = current.id,
+                    category = cleanCategory,
+                    itemName = cleanName,
+                    qty = cleanQty,
+                    unit = cleanUnit,
+                    wastePct = wastePct,
+                    unitMaterialCost = cleanUnitCost,
+                    laborHours = cleanLabor,
+                    confidence = ConfidenceLevel.HIGH.wireValue,
+                    needsVerification = false,
+                    verificationNote = "",
+                    matchedSkuCode = linkedSku,
+                    sortOrder = nextOrder
+                )
+            )
+            repository.touchEstimateAttribution(current.id, actorName, actorUid)
+            val from = "from ${result.store.label}"
+            val suffix = if (savedToBook) " $from & saved to Company Price Book." else " $from."
             _snackbarEvents.tryEmit("Added $cleanName$suffix")
         }
     }
