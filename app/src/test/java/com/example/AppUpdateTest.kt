@@ -71,4 +71,13 @@ class AppUpdateTest {
         assertTrue(AppUpdate.canCheck(15, 0L))
         assertTrue(AppUpdate.canCheck(0, 5L))
     }
+
+    @Test fun notifiesOncePerNewerRelease() {
+        val r = AppRelease("v35.0-build17", 17, 2_000_000_000_000L, "https://example.com/a.apk")
+        assertTrue(AppUpdate.shouldNotify(r, 16, 0L, lastNotifiedTag = ""))
+        assertTrue(AppUpdate.shouldNotify(r, 16, 0L, lastNotifiedTag = "v35.0-build16"))
+        assertFalse(AppUpdate.shouldNotify(r, 16, 0L, lastNotifiedTag = "v35.0-build17"))
+        assertFalse(AppUpdate.shouldNotify(r, 17, 0L, lastNotifiedTag = ""))
+        assertFalse(AppUpdate.shouldNotify(r, 0, 0L, lastNotifiedTag = ""))
+    }
 }
