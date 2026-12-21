@@ -1466,7 +1466,25 @@ fun EstimateTabScreen(
                 onEditRoof = { roofPlanEditing = result },
                 onEditFloor = { floorPlanEditing = result },
                 onEditFrame = { framePlanEditing = result },
-                onEditConcrete = { concretePlanEditing = result }
+                onEditConcrete = { concretePlanEditing = result },
+                onBlueprint = result.plan?.let { plan -> {
+                    coroutineScope.launch {
+                        android.widget.Toast.makeText(context, "Asking Verax to draw it…", android.widget.Toast.LENGTH_SHORT).show()
+                        val facts = com.example.data.LocalAi.deckFacts()
+                        val bp = com.example.data.LocalAi.blueprint(com.example.domain.DeckBlueprint.request(plan, facts))
+                        val pdf = bp.pdf
+                        if (pdf == null) {
+                            android.widget.Toast.makeText(context, bp.message, android.widget.Toast.LENGTH_LONG).show()
+                        } else runCatching {
+                            val f = java.io.File(java.io.File(context.cacheDir, "shared_proposals").apply { mkdirs() }, bp.file + ".pdf")
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.writeBytes(pdf) }
+                            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", f)
+                            val view = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
+                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            context.startActivity(android.content.Intent.createChooser(view, "Open the blueprint"))
+                        }.onFailure { e -> android.widget.Toast.makeText(context, "Couldn't open it: ${e.message}", android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                } }
             )
         }
     }

@@ -76,6 +76,25 @@ object DeckTakeoff {
         return sqrt(riseFt * riseFt + run * run) + 1.0
     }
 
+    /** Rough most span (ft) of a level's beam between posts (rule of thumb, see [Rules.BEAM_SPAN_2PLY]). */
+    fun beamSpanFt(l: DeckPlan.Level): Double {
+        var span = (Rules.BEAM_SPAN_2PLY[l.beam] ?: 6.5) * (if (l.beamPlies >= 3) 1.2 else 1.0)
+        if (l.depthFt > 8.0) span *= sqrt(8.0 / l.depthFt)
+        return span
+    }
+
+    /** Posts under each beam of a level: enough that no span is over [beamSpanFt]. */
+    fun postsPerBeam(l: DeckPlan.Level): Int = ceil(l.widthFt / beamSpanFt(l) - 1e-9).toInt() + 1
+
+    /** A level's post height (ft): its deck height less joist, beam and decking. */
+    fun postHeightFt(l: DeckPlan.Level, facts: DeckFacts = DeckFacts.DEFAULT): Double {
+        fun depthFt(nominal: Int) = (facts.lumberDepthIn[nominal] ?: (nominal - 0.75)) / 12.0
+        return l.heightFt - (depthFt(l.joist) + depthFt(l.beam) + 1.0 / 12.0)
+    }
+
+    /** 4 or 6: the smallest post allowed at that height (a bigger post is fine). */
+    fun postSize(l: DeckPlan.Level, facts: DeckFacts = DeckFacts.DEFAULT): Int = if (postHeightFt(l, facts) > facts.max4x4PostFt) 6 else 4
+
     fun compute(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT): Takeoff {
         val notes = mutableListOf<String>()
         val warnings = mutableListOf<String>()
@@ -93,14 +112,11 @@ object DeckTakeoff {
             plan.levels.all { it.widthFt == plan.levels[0].widthFt && it.depthFt == plan.levels[0].depthFt }
         val postLevels = if (stacked) listOf(plan.levels.maxBy { it.heightFt }) else plan.levels
         postLevels.forEach { l ->
-            val span2 = Rules.BEAM_SPAN_2PLY[l.beam] ?: 6.5
-            var span = span2 * (if (l.beamPlies >= 3) 1.2 else 1.0)
-            if (l.depthFt > 8.0) span *= sqrt(8.0 / l.depthFt)
-            val perBeam = ceil(l.widthFt / span - 1e-9).toInt() + 1
+            val span = beamSpanFt(l)
+            val perBeam = postsPerBeam(l)
             val beams = if (l.attached) 1 else 2
-            val framing = depthFt(l.joist) + depthFt(l.beam) + 1.0 / 12.0 // + decking
-            val postFt = l.heightFt - framing
-            val size = if (postFt > facts.max4x4PostFt) 6 else 4 // smallest allowed; a bigger post is fine
+            val postFt = postHeightFt(l, facts)
+            val size = postSize(l, facts)
             posts += PostGroup(
                 if (stacked) "${plan.levels.joinToString("/") { it.name.lowercase() }} deck posts" else "${l.name.lowercase()} deck posts",
                 perBeam * beams, size, stock(postFt), l.heightFt

@@ -30,7 +30,8 @@ fun DeckCheckDialog(
     onEditRoof: () -> Unit = {},
     onEditFloor: () -> Unit = {},
     onEditFrame: () -> Unit = {},
-    onEditConcrete: () -> Unit = {}
+    onEditConcrete: () -> Unit = {},
+    onBlueprint: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -98,6 +99,11 @@ fun DeckCheckDialog(
                         style = MaterialTheme.typography.bodySmall
                     )
                     TextButton(onClick = onEditPlan) { Text(if (result.plan == null) "Type in the deck plan" else "Change the deck plan") }
+                    if (result.plan != null && onBlueprint != null) {
+                        Text("Want a blueprint? Verax's CAD draws this plan: framing per level, posts, guard posts, stairs.",
+                            style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onBlueprint) { Text("Build a blueprint") }
+                    }
                 }
                 result.factsNote?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
