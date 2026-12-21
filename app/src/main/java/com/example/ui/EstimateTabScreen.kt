@@ -726,17 +726,11 @@ fun EstimateTabScreen(
                                         InfoTip(HelpTopics.MaterialListPdf)
                                     }
                                     when (val aiState = state.scopeAiState) {
-                                        is AiTaskState.Loading -> Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                            Text(
-                                                text = aiState.statusMessage,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        is AiTaskState.Loading -> AiProgressPanel(
+                                            label = "AI Estimate",
+                                            state = aiState,
+                                            expectedSeconds = com.example.domain.AiProgress.ESTIMATE_SECONDS
+                                        )
                                         is AiTaskState.Error -> Surface(
                                             color = MaterialTheme.colorScheme.errorContainer,
                                             shape = MaterialTheme.shapes.small,
@@ -1437,6 +1431,7 @@ fun EstimateTabScreen(
         RefineQuoteDialog(
             aiState = state.scopeModifyAiState,
             pending = state.pendingScopeModification?.takeIf { it.estimateId == activeEstimate?.id },
+            scopeWriterState = state.proposalScopeAiState,
             onApply = {
                 viewModel.applyPendingScopeModification()
                 showRefineQuote = false
