@@ -65,9 +65,10 @@ fun BlueprintAskDialog(
                 if (stairs) {
                     Text("Stairs come off the", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((word, label) in listOf("front" to "Front", "left" to "Left side", "right" to "Right side"))
+                        for ((word, label) in listOf("front" to "Front (away from house)", "left" to "Left side", "right" to "Right side"))
                             FilterChip(a.stairSide == word, { a = a.copy(stairSide = word) }, { Text(label) })
                     }
+                    Text("Left and right as you stand in the yard looking at the house.", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(save, { save = it })
