@@ -1457,6 +1457,9 @@ fun EstimateTabScreen(
         BlueprintAskDialog(
             facts = facts,
             stairs = plan.flights.isNotEmpty(),
+            widthFt = plan.levels.firstOrNull()?.widthFt ?: 0.0,
+            depthFt = plan.levels.firstOrNull()?.depthFt ?: 0.0,
+            attached = plan.levels.firstOrNull()?.attached ?: true,
             onClose = { blueprintAsk = null },
             onDraw = { answers, save ->
                 blueprintAsk = null
@@ -1465,7 +1468,7 @@ fun EstimateTabScreen(
                     if (save) for (c in answers.newRules(facts)) {
                         com.example.data.LocalAi.suggestCard(c.thing, c.kind, c.value, "your answer in JobSite's blueprint questions")
                     }
-                    val bp = com.example.data.LocalAi.blueprint(com.example.domain.DeckBlueprint.request(plan, answers.apply(facts), stairSide = answers.stairSide))
+                    val bp = com.example.data.LocalAi.blueprint(com.example.domain.DeckBlueprint.request(answers.applyTo(plan), answers.apply(facts), stairSide = answers.stairSide))
                     val pdf = bp.pdf
                     if (pdf == null) {
                         android.widget.Toast.makeText(context, bp.message, android.widget.Toast.LENGTH_LONG).show()

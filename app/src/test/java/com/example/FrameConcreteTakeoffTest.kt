@@ -48,4 +48,17 @@ class FrameConcreteTakeoffTest {
         // bagged footings: 6 x 12 in x 36 in = 6 x 2.356 cu ft = 14.1 + 10% = 15.55 / 0.6 = 26 bags
         assertEquals(26, ConcreteTakeoff.compute(ConcretePlan(emptyList(), 6, bagged = true)).bags)
     }
+
+    @Test
+    fun applyTwiceChangesNothingTheSecondTime() {
+        val fp = FramePlanReader.read(listOf(line("Frame new partition walls", 1.0, note = "24 ft of interior walls, 8 ft walls, 16 in oc, 2 door openings")))!!
+        nextId = 1L
+        var frame = listOf(line("2-in x 4-in x 8-ft Stud", 10.0, "board"))
+        frame = ApplyFixes.apply(frame, FrameChecker.check(frame, plan = fp))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(FrameChecker.check(frame, plan = fp)))
+        val cp = ConcretePlanReader.read(listOf(line("Pour concrete pad", 1.0, note = "10x12 concrete pad, 4 in thick, ready-mix")))!!
+        var pad = listOf(line("Ready-mix concrete", 1.0, "cu yd"))
+        pad = ApplyFixes.apply(pad, ConcreteChecker.check(pad, plan = cp))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(ConcreteChecker.check(pad, plan = cp)))
+    }
 }

@@ -530,7 +530,7 @@ object DeckChecker {
     }
 
     private fun isWoodRail(line: EstimateLineItemEntity): Boolean =
-        lumberDepth(line.itemName) == 4 && Regex("""\b(top|bottom|guard)\s+rails?\b|\brails?\b""").containsMatchIn(lcAll(line)) && !isHandrail(line)
+        Regex("""\b2\s*(?:-?\s*in\.?|")?\s*x\s*4(?:\s*-?\s*in\.?)?\b""").containsMatchIn(lc(line)) && Regex("""\b(top|bottom|guard)\s+rails?\b|\brails?\b""").containsMatchIn(lcAll(line)) && !isHandrail(line)
 
     /** Everything else the plan needs: framing, hangers and ties, ledger parts, decking, stairs, guards. */
     private fun comparePlan(

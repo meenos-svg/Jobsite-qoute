@@ -135,6 +135,39 @@ class DeckTakeoffTest {
         assertNotNull(r.plan)
     }
 
+    /** What Apply changes does to the lines (JobSiteViewModel.applyPendingScopeModification). */
+    private fun applyFixes(lines: List<EstimateLineItemEntity>, r: com.example.domain.DeckCheckResult): List<EstimateLineItemEntity> {
+        val byId = r.updates.associateBy { it.lineItemId }
+        val kept = lines.map { l ->
+            val u = byId[l.id] ?: return@map l
+            val swapped = u.newItemName?.takeIf { it.isNotBlank() && it != l.itemName }
+            l.copy(qty = u.newQty.coerceAtLeast(0.01), laborHours = u.newLaborHours, itemName = swapped ?: l.itemName,
+                unitMaterialCost = u.newUnitMaterialCost ?: l.unitMaterialCost,
+                verificationNote = if (swapped != null && u.reason.isNotBlank()) listOf(l.verificationNote, u.reason).filter { it.isNotBlank() }.joinToString(" ") else l.verificationNote)
+        }
+        return kept + r.additions.map { a ->
+            EstimateLineItemEntity(id = nextId++, estimateId = 1L, category = a.category, itemName = a.itemName, qty = a.qty.coerceAtLeast(0.01),
+                unit = a.unit, wastePct = a.wastePct, unitMaterialCost = a.unitMaterialCost, laborHours = a.laborHours, verificationNote = a.verificationNote)
+        }
+    }
+
+    private fun leftOver(r: com.example.domain.DeckCheckResult) =
+        r.additions.map { "add ${it.itemName} x${it.qty}" } + r.updates.map { "set ${it.itemName} ${it.oldQty}->${it.newQty} ${it.newItemName ?: ""}" }
+
+    @Test
+    fun applyTwiceChangesNothingTheSecondTime() {
+        for (withPlan in listOf(true, false)) {
+            var lines = quote()
+            val plan = DeckPlanReader.read(lines)
+            val first = DeckChecker.check(lines, "", "", emptyList(), DeckFacts.DEFAULT, plan)
+            assertTrue(first.hasFixes)
+            lines = applyFixes(lines, first)
+            // the app re-reads the plan from the quote unless one was saved
+            val again = DeckChecker.check(lines, "", "", emptyList(), DeckFacts.DEFAULT, if (withPlan) plan else DeckPlanReader.read(lines))
+            assertEquals("saved plan=$withPlan", emptyList<String>(), leftOver(again))
+        }
+    }
+
     @Test
     fun compositeAndCableChangeTheRules() {
         val p = DeckPlanReader.read(quote())!!.copy(decking = DeckFacts.Decking.COMPOSITE, railing = DeckFacts.Railing.CABLE, joistOcIn = 24)

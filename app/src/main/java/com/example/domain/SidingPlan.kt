@@ -201,7 +201,11 @@ object SidingChecker {
                 perUnit = perUnit, addQty = addQty, confidence = ConfidenceLevel.MEDIUM)
         }
         /** Linear feet one unit of a trim line covers: its length in the name, else a 12.5 ft stick. */
-        fun stickFt(l: EstimateLineItemEntity): Double = DeckChecker.stockLengthFt(l.itemName) ?: if (l.unit.lowercase(Locale.US) in listOf("ft", "lf", "ln ft")) 1.0 else SidingTakeoff.Rules.STICK_FT
+        fun stickFt(l: EstimateLineItemEntity): Double =
+            // "12-ft 6-in" is 12.5 ft, not 12 (else the second check finds it short again)
+            Regex("""\b(\d+)\s*-?\s*ft\.?\s+(\d{1,2})\s*-?\s*in\b""").find(l.itemName.lowercase(Locale.US))
+                ?.let { it.groupValues[1].toDouble() + it.groupValues[2].toDouble() / 12.0 } ?:
+            DeckChecker.stockLengthFt(l.itemName) ?: if (l.unit.lowercase(Locale.US) in listOf("ft", "lf", "ln ft")) 1.0 else SidingTakeoff.Rules.STICK_FT
         /** Square feet one unit of a siding line covers: a square (box of vinyl) is 100; a lap board by its length and exposure. */
         fun sidingSqFt(l: EstimateLineItemEntity): Double {
             val u = (l.unit + " " + l.itemName).lowercase(Locale.US)

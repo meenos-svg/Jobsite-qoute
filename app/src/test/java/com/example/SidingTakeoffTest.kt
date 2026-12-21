@@ -51,4 +51,15 @@ class SidingTakeoffTest {
             SidingPlan.Wall("Left", 30.0, 9.0, 8.0), SidingPlan.Wall("Right", 30.0, 9.0, 8.0)))
         assertTrue(SidingChecker.check(lines, plan = plan).updates.isEmpty())
     }
+
+    @Test
+    fun applyTwiceChangesNothingTheSecondTime() {
+        val plan = SidingPlan(listOf(
+            SidingPlan.Wall("Front", 40.0, 9.0, 0.0, 1, 6), SidingPlan.Wall("Back", 40.0, 9.0, 0.0, 1, 6),
+            SidingPlan.Wall("Left", 30.0, 9.0, 8.0), SidingPlan.Wall("Right", 30.0, 9.0, 8.0)))
+        nextId = 1L
+        var lines = listOf(line("Vinyl Siding Double 4 Lap", 10.0, "square"))
+        lines = ApplyFixes.apply(lines, SidingChecker.check(lines, plan = plan))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(SidingChecker.check(lines, plan = plan)))
+    }
 }

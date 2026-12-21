@@ -75,4 +75,13 @@ class DoorTakeoffTest {
         assertEquals(4, t.foamKits); assertEquals(0, t.sillPans); assertEquals(12, t.casingSticks); assertEquals(0, t.entrySets)
         assertEquals(DoorPlan.Kind.WINDOW, DoorPlanReader.kindOf("Pella 36-in x 60-in Vinyl Double Hung Window"))
     }
+
+    @Test
+    fun applyTwiceChangesNothingTheSecondTime() {
+        var lines = quote()
+        val plan = DoorPlanReader.read(lines, "enlarge rough openings")
+        lines = ApplyFixes.apply(lines, DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), plan))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), plan)))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), DoorPlanReader.read(lines, "enlarge rough openings"))))
+    }
 }
