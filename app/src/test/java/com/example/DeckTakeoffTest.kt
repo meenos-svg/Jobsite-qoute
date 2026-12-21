@@ -110,7 +110,7 @@ class DeckTakeoffTest {
         val swap = r.updates.single { it.itemName.startsWith("Severe Weather 4-in x 4-in") }
         assertEquals("6-in x 6-in x 12-ft Ground Contact Pressure-Treated Support Posts", swap.newItemName)
         // a third beam post and footing
-        assertTrue(r.additions.any { it.itemName.startsWith("6-in x 6-in") && it.qty == 1.0 })
+        assertEquals(3.0, r.updates.single { it.itemName.startsWith("6-in x 6-in x 16-ft") }.newQty, 0.0)
         assertEquals(7.0, r.updates.single { it.itemName.startsWith("Excavation") }.newQty, 0.0)
         // hangers and ties
         assertEquals(20.0, r.additions.single { it.itemName.contains("Joist Hanger") }.qty, 0.0)
@@ -124,7 +124,11 @@ class DeckTakeoffTest {
         assertTrue(r.updates.single { it.itemName.contains("Balusters") }.newQty > 202.0)
         assertNotNull(r.additions.single { it.itemName.contains("Top and Bottom Rails") })
         // caps and bases follow the posts: 6x6 now everywhere (3 deck + 4 landing)
-        assertEquals(5.0, r.additions.single { it.itemName.contains("LPC6Z") }.qty, 0.0)
+        assertEquals(7.0, r.updates.single { it.itemName.contains("LPC6Z") }.newQty, 0.0)
+        assertEquals(7.0, r.updates.single { it.itemName.contains("ABU66Z") }.newQty, 0.0)
+        assertEquals(0.0, r.updates.single { it.itemName.contains("LPC4Z") }.newQty, 0.0)
+        assertEquals(0.0, r.updates.single { it.itemName.contains("E Z Base") }.newQty, 0.0)
+        assertTrue(r.additions.none { it.itemName.contains("LPC6Z") || it.itemName.contains("ABU66Z") })
         // things it had right stay alone
         assertFalse(r.updates.any { it.itemName.contains("LSCZ") })
         assertFalse(r.additions.any { it.itemName.contains("Flashing") })

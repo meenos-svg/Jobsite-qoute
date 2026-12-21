@@ -47,6 +47,7 @@ class DeckFactsTest {
             Card("fourbyfour", "maxheight", "10", "feet"),          // over the 8 ft limit
             Card("sixbysix", "cap", "lpc4z"),                        // a 4x4 part on a 6x6
             Card("baluster", "spacing", "6", "inches"),               // a 4-inch ball would pass
+            Card("baluster", "spacing", "4", "inches"),               // the 4 in sphere rule is the gap, not the spacing
             Card("guardpost", "spacing", "4", "feet", checked = false),
         ))
         assertEquals(DeckFacts.DEFAULT, f)

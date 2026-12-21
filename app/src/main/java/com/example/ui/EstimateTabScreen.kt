@@ -1445,15 +1445,35 @@ fun EstimateTabScreen(
 
     // Opens by itself after AI changes are applied when the rules find something to fix
     var deckPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var doorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var roomPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     deckCheck?.let { result ->
-        if (!showRefineQuote && deckPlanEditing == null) {
+        if (!showRefineQuote && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null) {
             DeckCheckDialog(
                 result = result,
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
-                onEditPlan = { deckPlanEditing = result }
+                onEditPlan = { deckPlanEditing = result },
+                onEditDoors = { doorPlanEditing = result },
+                onEditRooms = { roomPlanEditing = result }
             )
         }
+    }
+    roomPlanEditing?.let { result ->
+        RoomPlanDialog(
+            start = result.roomPlan,
+            onSave = { plan -> roomPlanEditing = null; viewModel.saveRoomPlan(plan) },
+            onUseQuote = { roomPlanEditing = null; viewModel.saveRoomPlan(null) },
+            onClose = { roomPlanEditing = null }
+        )
+    }
+    doorPlanEditing?.let { result ->
+        DoorPlanDialog(
+            start = result.doorPlan,
+            onSave = { plan -> doorPlanEditing = null; viewModel.saveDoorPlan(plan) },
+            onUseQuote = { doorPlanEditing = null; viewModel.saveDoorPlan(null) },
+            onClose = { doorPlanEditing = null }
+        )
     }
     deckPlanEditing?.let { result ->
         DeckPlanDialog(

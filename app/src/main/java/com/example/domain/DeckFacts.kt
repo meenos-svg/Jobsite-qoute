@@ -138,7 +138,8 @@ data class DeckFacts(
             connector("fourbyfour", "cap", '4', "4x4 cap") { f.copy(cap4 = it) }
             connector("fourbyfour", "base", '4', "4x4 base") { f.copy(base4 = it) }
             card("guardpost", "spacing")?.let { c -> feet(c.text)?.takeIf { it in 2.0..8.0 }?.let { f = f.copy(guardPostSpacingFt = it); names += "guard post spacing" } }
-            card("baluster", "spacing")?.let { c -> inches(c.text)?.takeIf { it in 3.0..5.5 }?.let { f = f.copy(balusterSpacingIn = it); names += "baluster spacing" } }
+            // on center; a 4 in card is usually the code's 4 in sphere (largest gap), not the spacing, so it's skipped
+            card("baluster", "spacing")?.let { c -> inches(c.text)?.takeIf { it in 4.5..5.5 }?.let { f = f.copy(balusterSpacingIn = it); names += "baluster spacing" } }
             card("handrail", "brackets")?.let { c ->
                 Regex("""\d+""").find(c.text)?.value?.toIntOrNull()?.takeIf { it in 2..10 }?.let { f = f.copy(handrailBracketsPerFlight = it); names += "handrail brackets" }
             }

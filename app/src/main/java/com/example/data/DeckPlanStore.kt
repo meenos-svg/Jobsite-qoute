@@ -28,4 +28,20 @@ object DeckPlanStore {
     }
 
     private fun key(id: Long) = "plan_$id"
+
+    /** Room lists for drywall and paint jobs, the same way. */
+    fun loadRooms(estimateId: Long): com.example.domain.RoomPlan? =
+        prefs?.getString("rooms_$estimateId", null)?.let { com.example.domain.RoomPlan.parse(it) }
+
+    fun saveRooms(estimateId: Long, plan: com.example.domain.RoomPlan?) {
+        prefs?.edit()?.apply { if (plan == null) remove("rooms_$estimateId") else putString("rooms_$estimateId", plan.encode()) }?.apply()
+    }
+
+    /** Opening lists for door jobs, the same way. */
+    fun loadDoor(estimateId: Long): com.example.domain.DoorPlan? =
+        prefs?.getString("door_$estimateId", null)?.let { com.example.domain.DoorPlan.parse(it) }
+
+    fun saveDoor(estimateId: Long, plan: com.example.domain.DoorPlan?) {
+        prefs?.edit()?.apply { if (plan == null) remove("door_$estimateId") else putString("door_$estimateId", plan.encode()) }?.apply()
+    }
 }

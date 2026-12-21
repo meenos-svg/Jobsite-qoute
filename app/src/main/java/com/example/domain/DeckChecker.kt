@@ -7,6 +7,9 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
 
+/** Which takeoff check ran. */
+enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check") }
+
 /** What the deck check found: fixes it can apply, and things only you can fix. */
 data class DeckCheckResult(
     val additions: List<ProposedScopeAddition> = emptyList(),
@@ -15,15 +18,22 @@ data class DeckCheckResult(
     /** Where the deck facts came from when some were Verax cards ([DeckFacts.sourceLine]); null when all built in. */
     val factsNote: String? = null,
     /** The deck plan the takeoff used; null when the quote didn't say how big the deck is. */
-    val plan: DeckPlan? = null
+    val plan: DeckPlan? = null,
+    /** The opening list a door check used ([DoorChecker]); null for deck checks. */
+    val doorPlan: DoorPlan? = null,
+    /** The rooms a drywall or paint check used ([RoomChecker]). */
+    val roomPlan: RoomPlan? = null,
+    /** Which check made this: the window shows that check's plan. */
+    val kind: CheckKind = CheckKind.DECK
 ) {
+    val isDoorCheck: Boolean get() = kind == CheckKind.DOOR
     val hasFixes: Boolean get() = additions.isNotEmpty() || updates.isNotEmpty()
     val isClean: Boolean get() = !hasFixes && warnings.isEmpty()
 
     fun toPending(estimateId: Long): PendingScopeModification = PendingScopeModification(
         estimateId = estimateId,
         instruction = "Deck check",
-        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }) + warnings).joinToString("\n"),
+        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }, doorPlan?.let { "Openings: " + it.summary() }, roomPlan?.let { "Rooms: " + it.summary() }) + warnings).joinToString("\n"),
         additions = additions,
         updates = updates
     )
@@ -145,6 +155,15 @@ object DeckChecker {
                 if (have < need) {
                     val missing = need - have
                     val size = g.size.coerceAtLeast(if (g.heightFt > facts.max4x4PostFt) 6 else 4)
+                    val sameLine = supportLines.firstOrNull { l ->
+                        lcAll(l).contains("landing") == landing && squareSize(l.itemName) == size &&
+                            stockLengthFt(l.itemName)?.toInt() == g.lengthFt && updates.none { it.lineItemId == l.id }
+                    }
+                    if (sameLine != null) {
+                        updates += qtyUpdate(sameLine, sameLine.qty + missing, "The deck plan needs $need ${g.what}; the quote has $have.")
+                        if (size == 6) posts6 += missing else posts4 += missing
+                        return@forEach
+                    }
                     val (cost, sku) = priceLumber(priceBook, size, g.lengthFt, defaultPostPrice(size, g.lengthFt))
                     additions += ProposedScopeAddition(
                         category = "Framing",
@@ -172,6 +191,14 @@ object DeckChecker {
 
         fun addConnector(kind: String, size: Int, missing: Int, nameText: String, priceKeys: List<String>, defaultCost: Double, hoursEach: Double) {
             if (missing <= 0) return
+            // Raise the line already there rather than adding a second line for the same part
+            val same = lines.firstOrNull { l ->
+                connectorSize(l.itemName) == size && (if (kind == "post cap") isPostCap(l) else isPostBase(l)) && updates.none { it.lineItemId == l.id }
+            }
+            if (same != null) {
+                updates += qtyUpdate(same, same.qty + missing, "One $kind per ${size}x$size post: $missing more.")
+                return
+            }
             val (cost, sku) = priceFor(priceBook, priceKeys, defaultCost)
             additions += ProposedScopeAddition(
                 category = "Hardware",
@@ -192,7 +219,9 @@ object DeckChecker {
         addConnector("post base", 6, posts6 - bases6, "Simpson Strong-Tie ${facts.base6} 6x6 ZMAX Galvanized Adjustable Post Base", listOf("6x6", "post base"), 26.00, 0.5)
         addConnector("post base", 4, posts4 - bases4, "Simpson Strong-Tie ${facts.base4} 4x4 ZMAX Galvanized Adjustable Post Base", listOf("4x4", "post base"), 16.00, 0.5)
         if (posts4 == 0 && (caps4 > 0 || bases4 > 0)) {
-            warnings += "The 4x4 post cap and post base lines are no longer needed once the posts are 6x6. Delete them after applying."
+            // Nothing is deleted: the 4x4 parts go to 0 so they drop out of the price and can be removed by hand
+            lines.filter { (isPostCap(it) || isPostBase(it)) && connectorSize(it.itemName) == 4 && it.qty > 0 && updates.none { u -> u.lineItemId == it.id } }
+                .forEach { updates += qtyUpdate(it, 0.0, "No 4x4 posts are left (all 6x6), so the 4x4 ${if (isPostCap(it)) "post caps" else "post bases"} aren't needed.") }
         }
 
         // --- Guard posts when there are balusters --------------------------------------------
@@ -440,7 +469,7 @@ object DeckChecker {
      * matching line by what's missing ([perUnit] = how much of [need] one unit of a line covers, e.g. its length
      * for lumber counted in feet). Lines already changed by another rule are left alone.
      */
-    private fun ensure(
+    internal fun ensure(
         additions: MutableList<ProposedScopeAddition>,
         updates: MutableList<ProposedScopeQuantityUpdate>,
         matched: List<EstimateLineItemEntity>,
