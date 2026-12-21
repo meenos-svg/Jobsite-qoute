@@ -108,6 +108,14 @@ fun ProposalTabScreen(
     val estimate = state.activeEstimate
     val calc = state.calculation
     val settings = state.settings
+    // True when line items changed after the Scope of Work was written, so the scope may promise
+    // or exclude the wrong things. Print and Share ask first; the scope writer card shows a warning.
+    val scopeStale = estimate != null &&
+        com.example.domain.ScopeFreshness.isStale(estimate.proposalScopeNarrative, calc.lines.map { it.item })
+    var pendingExport by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun guarded(action: () -> Unit): () -> Unit = {
+        if (scopeStale) pendingExport = action else action()
+    }
     val proposalContact = remember(estimate, state.clientsSummary) {
         com.example.domain.ProposalContact.from(estimate, state.clientsSummary.profiles.map { it.client })
     }
@@ -249,7 +257,7 @@ fun ProposalTabScreen(
                 hasEstimate = estimate != null,
                 onSelectSummaryTotal = { viewModel.setProposalGrouped(true) },
                 onSelectItemizedScope = { viewModel.setProposalGrouped(false) },
-                onPrintPdf = {
+                onPrintPdf = guarded {
                     if (estimate != null) {
                         ProposalExporter.printProposalPdf(
                             context = context,
@@ -262,7 +270,7 @@ fun ProposalTabScreen(
                         )
                     }
                 },
-                onSharePdf = {
+                onSharePdf = guarded {
                     if (estimate != null) {
                         ProposalExporter.shareProposalPdf(
                             context = context,
@@ -775,6 +783,30 @@ fun ProposalTabScreen(
                         }
                     }
 
+                    if (scopeStale && !isGenerating) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Scope is out of date. Line items changed after it was written, so it may promise or exclude the wrong things.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Button(onClick = { viewModel.generateDetailedProposalScope() }) {
+                                    Text("Redo scope")
+                                }
+                            }
+                        }
+                    }
+
                     if (scopeAiState is AiTaskState.Error) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -932,9 +964,31 @@ fun ProposalTabScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
+    pendingExport?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingExport = null },
+            title = { Text("Scope is out of date") },
+            text = {
+                Text("Line items changed after the Scope of Work was written. It may list work as included or excluded that doesn't match the price. Redo the scope first?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingExport = null
+                    viewModel.generateDetailedProposalScope()
+                }) { Text("Redo scope") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingExport = null
+                    action()
+                }) { Text("Send anyway") }
+            }
+        )
+    }
+
     if (showEditScopeDialog && estimate != null) {
         EditProposalScopeDialog(
-            initialText = estimate.proposalScopeNarrative,
+            initialText = com.example.domain.ScopeFreshness.strip(estimate.proposalScopeNarrative),
             onDismiss = { showEditScopeDialog = false },
             onSave = { updated ->
                 viewModel.updateProposalScopeNarrative(updated)
@@ -954,7 +1008,7 @@ fun ProposalTabScreen(
             hasValidLogo = hasValidLogo,
             onSelectSummaryTotal = { viewModel.setProposalGrouped(true) },
             onSelectItemizedScope = { viewModel.setProposalGrouped(false) },
-            onPrintPdf = {
+            onPrintPdf = guarded {
                 ProposalExporter.printProposalPdf(
                     context = context,
                     estimate = estimate,
@@ -965,7 +1019,7 @@ fun ProposalTabScreen(
                     contact = proposalContact
                 )
             },
-            onSharePdf = {
+            onSharePdf = guarded {
                 ProposalExporter.shareProposalPdf(
                     context = context,
                     estimate = estimate,

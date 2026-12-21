@@ -1125,7 +1125,7 @@ fun FieldScopeSummaryView(
         var editingSiteNotes by remember(estimate?.id) { mutableStateOf(false) }
         var editingNarrative by remember(estimate?.id) { mutableStateOf(false) }
         val cleanNotes = estimate?.scopeNotes?.trim().orEmpty()
-        val cleanNarrative = estimate?.proposalScopeNarrative?.trim().orEmpty()
+        val cleanNarrative = com.example.domain.ScopeFreshness.strip(estimate?.proposalScopeNarrative.orEmpty()).trim()
         if (cleanNotes.isNotEmpty() || cleanNarrative.isNotEmpty()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1254,7 +1254,7 @@ fun FieldScopeSummaryView(
             ScopeTextEditDialog(
                 title = "Edit Scope Narrative",
                 fieldLabel = "Scope Narrative",
-                initialText = estimate?.proposalScopeNarrative.orEmpty(),
+                initialText = com.example.domain.ScopeFreshness.strip(estimate?.proposalScopeNarrative.orEmpty()),
                 testTagPrefix = "edit_scope_narrative",
                 onDismiss = { editingNarrative = false },
                 onSave = { updated ->

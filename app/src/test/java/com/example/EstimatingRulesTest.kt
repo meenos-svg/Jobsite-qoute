@@ -17,6 +17,10 @@ class EstimatingRulesTest {
         assertTrue(block.contains("Ledger"))
         assertTrue(block.contains("Balusters"))
         assertTrue(block.contains("Do not guess"))
+        assertTrue(block.contains("Heights FIRST"))
+        assertTrue(block.contains("4 posts and 4 footings"))
+        assertTrue(block.contains("SDS screws are not hanger fasteners"))
+        assertTrue(block.contains("gravel base"))
     }
 
     @Test
@@ -27,6 +31,8 @@ class EstimatingRulesTest {
         val block = EstimatingRules.promptBlock(text)
         assertFalse(block.contains("Ledger"))
         assertTrue(block.contains("List EVERY material"))
+        assertTrue(block.contains("qty must equal the NET number"))
+        assertFalse(block.contains("Heights FIRST"))
         assertTrue(block.contains("Do not guess"))
     }
 

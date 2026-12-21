@@ -462,7 +462,10 @@ fun ClientProposalDocumentCard(
                 }
 
                 // Project Description / Detailed Scope of Work Narrative (pure read-only — NO inline edit button)
-                val detailedScope = estimate?.proposalScopeNarrative.orEmpty()
+                val detailedScope = com.example.domain.ScopeFreshness.forDisplay(
+                    estimate?.proposalScopeNarrative.orEmpty(),
+                    calculation.totalLaborHours
+                )
                 if (detailedScope.isNotBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,

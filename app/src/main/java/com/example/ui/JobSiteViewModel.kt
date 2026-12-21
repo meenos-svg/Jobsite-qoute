@@ -5944,7 +5944,8 @@ class JobSiteViewModel(
                 repository.updateEstimate(
                     latest.copy(
                         projectTitle = updatedTitle,
-                        proposalScopeNarrative = formatted,
+                        // Fingerprint of the items the scope was written from, so later edits show "out of date"
+                        proposalScopeNarrative = com.example.domain.ScopeFreshness.stamp(formatted, lineItems),
                         lastUpdatedByName = resolveCurrentUserDisplayLabel(),
                         lastUpdatedByUid = resolveCurrentActorUid()
                     )
@@ -5968,9 +5969,11 @@ class JobSiteViewModel(
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
+            // Saving by hand counts as reviewing the scope against the current line items
+            val items = repository.getLineItemsSnapshot(current.id)
             repository.updateEstimate(
                 current.copy(
-                    proposalScopeNarrative = narrative.trim(),
+                    proposalScopeNarrative = com.example.domain.ScopeFreshness.stamp(narrative.trim(), items),
                     lastUpdatedByName = actorName,
                     lastUpdatedByUid = actorUid
                 )
