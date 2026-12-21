@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalAi
 import kotlinx.coroutines.launch
@@ -106,6 +108,26 @@ fun LocalAiSettingsCard(modifier: Modifier = Modifier) {
                     modifier = Modifier.heightIn(min = 48.dp).testTag("local_ai_check")
                 ) { Text(if (checking) "Checking…" else "Test connection") }
                 status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                var facts by remember { mutableStateOf(LocalAi.veraxFacts) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = facts, role = Role.Switch, onValueChange = { facts = it; LocalAi.setVeraxFacts(ctx, it) })
+                        .testTag("local_ai_verax_facts"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Use Verax's checked facts", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "AI answers get Verax's checked cards (team mode), and the deck check reads its deck cards. " +
+                                "Without Verax, the deck check uses its built-in facts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = facts, onCheckedChange = null)
+                }
             }
         }
     }

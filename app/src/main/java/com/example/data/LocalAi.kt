@@ -35,6 +35,12 @@ object LocalAi {
         private set
     @Volatile var apiKey: String = ""
         private set
+    /**
+     * Verax facts: AI requests ask Verax for team mode (its checked bank cards go in with the prompt), and the deck
+     * check reads its "deck" cards. On by default; an older Verax just ignores it.
+     */
+    @Volatile var veraxFacts: Boolean = true
+        private set
 
     val isOn: Boolean get() = mode != Mode.OFF
 
@@ -43,6 +49,12 @@ object LocalAi {
         mode = runCatching { Mode.valueOf(p.getString("mode", Mode.OFF.name)!!) }.getOrDefault(Mode.OFF)
         port = p.getInt("port", 8088).coerceIn(1024, 65535)
         apiKey = p.getString("apiKey", "").orEmpty()
+        veraxFacts = p.getBoolean("veraxFacts", true)
+    }
+
+    fun setVeraxFacts(context: Context, on: Boolean) {
+        veraxFacts = on
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("veraxFacts", on).apply()
     }
 
     fun save(context: Context, newMode: Mode, newPort: Int, newApiKey: String) {
@@ -70,7 +82,7 @@ object LocalAi {
     }
 
     /** OpenAI-style chat body with the photos inline (Field Brain takes up to 4). */
-    internal fun requestBody(parts: List<GeminiRestPart>, responseSchema: JSONObject?): String {
+    internal fun requestBody(parts: List<GeminiRestPart>, responseSchema: JSONObject?, team: Boolean = veraxFacts): String {
         val content = JSONArray().put(JSONObject().put("type", "text").put("text", promptText(parts, responseSchema)))
         parts.mapNotNull { p -> p.inlineDataBytes?.let { it to (p.mimeType ?: "image/jpeg") } }
             .filter { (_, mime) -> mime.startsWith("image/") }
@@ -79,10 +91,12 @@ object LocalAi {
                 val b64 = java.util.Base64.getEncoder().encodeToString(bytes)
                 content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:$mime;base64,$b64")))
             }
-        return JSONObject()
+        val body = JSONObject()
             .put("temperature", if (responseSchema != null) 0.2 else 0.5)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-            .toString()
+        // team mode reads words only, so a request with photos goes to Verax's plain chat
+        if (team && content.length() == 1) body.put("team", true)
+        return body.toString()
     }
 
     /** The answer text from Field Brain's reply, cleaned so the app's JSON parsing works. */
@@ -128,6 +142,79 @@ object LocalAi {
                 conn.disconnect()
             }
         }
+
+    // ------------------------------------------------------------------------------- Verax cards ---
+
+    /** Parses GET /v1/cards: the cards, or an empty list for a body without any. */
+    internal fun parseCards(body: String): List<com.example.domain.DeckFacts.Card> {
+        val arr = JSONObject(body).optJSONArray("cards") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            com.example.domain.DeckFacts.Card(o.optString("thing"), o.optString("kind"), o.optString("value"), o.optString("unit"), o.optBoolean("checked", false))
+        }.filter { it.thing.isNotBlank() && it.kind.isNotBlank() }
+    }
+
+    private fun get(path: String, readMs: Int): Pair<Int, String> {
+        val conn = (URL("${base()}$path").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 1_500; readTimeout = readMs
+            apiKey.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+        return try {
+            val code = conn.responseCode
+            code to ((if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty())
+        } finally { conn.disconnect() }
+    }
+
+    /**
+     * Verax's checked cards in [zone] (GET /v1/cards?zone=deck), or null when Verax facts are off, Verax isn't
+     * running, or it's a Verax without the card lookup. Never throws: the caller falls back to its built-in facts.
+     */
+    suspend fun cards(zone: String): List<com.example.domain.DeckFacts.Card>? = withContext(Dispatchers.IO) {
+        if (!veraxFacts) return@withContext null
+        runCatching {
+            val (code, body) = get("/v1/cards?zone=" + java.net.URLEncoder.encode(zone, "UTF-8"), 5_000)
+            if (code == 200) parseCards(body).filter { it.checked } else null
+        }.getOrNull()
+    }
+
+    /** The deck check's facts: Verax's checked deck cards over the built-in ones, or the built-in set alone. */
+    suspend fun deckFacts(): com.example.domain.DeckFacts {
+        val cards = cards("deck") ?: return com.example.domain.DeckFacts.DEFAULT
+        suggestMissing(cards)
+        return com.example.domain.DeckFacts.fromVerax(cards)
+    }
+
+    @Volatile private var suggested = false
+
+    /**
+     * Once per app run, the built-in deck facts Verax has no checked card for go to Verax's unchecked pile
+     * (POST /v1/cards/suggest). They wait there for Phillip's OK; nothing is filed without it.
+     */
+    private suspend fun suggestMissing(have: List<com.example.domain.DeckFacts.Card>) = withContext(Dispatchers.IO) {
+        if (suggested) return@withContext
+        suggested = true
+        for (c in com.example.domain.DeckFacts.missing(have)) runCatching {
+            suggestCard(c.thing, c.kind, c.value, "built into JobSite's deck check; Verax had no checked card for it")
+        }
+    }
+
+    /** Suggests one card to Verax's unchecked pile. True when Verax took it (it still needs Phillip's OK). */
+    suspend fun suggestCard(thing: String, kind: String, value: String, why: String, zone: String = "deck"): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("${base()}/v1/cards/suggest").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true
+                connectTimeout = 1_500; readTimeout = 5_000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "JobSite Quote")
+                apiKey.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", "Bearer $it") }
+            }
+            try {
+                val body = JSONObject().put("app", "JobSite Quote").put("thing", thing).put("kind", kind).put("value", value).put("zone", zone).put("why", why)
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                conn.responseCode == 200 && JSONObject(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }).optBoolean("added")
+            } finally { conn.disconnect() }
+        }.getOrDefault(false)
+    }
 
     /** Quick check for the settings screen. */
     suspend fun check(): String = withContext(Dispatchers.IO) {

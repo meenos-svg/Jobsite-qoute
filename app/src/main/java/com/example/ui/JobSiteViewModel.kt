@@ -3799,11 +3799,14 @@ class JobSiteViewModel(
         viewModelScope.launch {
             val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
             val lines = repository.getLineItemsSnapshot(targetId)
+            // Verax's checked deck cards when it's running; the built-in facts otherwise
+            val facts = com.example.data.LocalAi.deckFacts()
             val result = com.example.domain.DeckChecker.check(
                 lines = lines,
                 clientName = estimate.clientName,
                 scopeNarrative = estimate.proposalScopeNarrative,
-                priceBook = repository.getPriceBookSnapshot()
+                priceBook = repository.getPriceBookSnapshot(),
+                facts = facts
             )
             when {
                 auto && !result.hasFixes -> Unit

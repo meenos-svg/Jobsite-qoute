@@ -35,6 +35,9 @@ fun DeckCheckDialog(
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
+                result.factsNote?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (result.additions.isNotEmpty()) {
                     Text("Add (${result.additions.size})", style = MaterialTheme.typography.titleSmall)
                     result.additions.forEach { a ->

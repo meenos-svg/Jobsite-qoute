@@ -37,6 +37,25 @@ class LocalAiTest {
     }
 
     @Test
+    fun teamFlagOnlyForWordsOnlyRequests() {
+        val words = JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "Estimate this deck")), null, team = true))
+        assertTrue(words.getBoolean("team"))
+        val photo = JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x"), GeminiRestPart(inlineDataBytes = byteArrayOf(1), mimeType = "image/jpeg")), null, team = true))
+        assertTrue(!photo.has("team"))
+        assertTrue(!JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x")), null, team = false)).has("team"))
+    }
+
+    @Test
+    fun parsesVeraxCards() {
+        val body = """{"cards":[{"thing":"fourbyfour","kind":"maxheight","value":"8","unit":"feet","text":"8 feet","zone":"deck","checked":true},
+            {"thing":"sixbysix","kind":"cap","value":"lpc6z","unit":"","zone":"deck","checked":false}]}"""
+        val cs = LocalAi.parseCards(body)
+        assertEquals(2, cs.size)
+        assertEquals("8 feet", cs[0].text); assertTrue(cs[0].checked); assertTrue(!cs[1].checked)
+        assertEquals(0, LocalAi.parseCards("{}").size)
+    }
+
+    @Test
     fun answerStripsThinkingAndFences() {
         val reply = JSONObject().put(
             "choices",
