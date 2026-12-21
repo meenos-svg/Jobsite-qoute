@@ -10,8 +10,13 @@ import java.util.Locale
 data class DeckFacts(
     /** 4x4 deck posts are limited to this height (AWC DCA 6: 8 ft). Taller ones become 6x6. */
     val max4x4PostFt: Double = 8.0,
-    /** Framing depth taken off the deck height to get post length (beam + joist). */
+    /**
+     * Framing depth used only when the quote names no beam or joist size (beam + joist, about 15 in). It changes
+     * with every build, so it is JobSite's own fallback, never a Verax card: [DeckChecker] works it out per job.
+     */
     val framingDepthFt: Double = 1.25,
+    /** Dressed depth in inches of 2x lumber by its nominal depth (a 2x8 is 7-1/4 in). Verax cards may confirm these. */
+    val lumberDepthIn: Map<Int, Double> = mapOf(6 to 5.5, 8 to 7.25, 10 to 9.25, 12 to 11.25),
     val stockLengthsFt: List<Int> = listOf(8, 10, 12, 14, 16, 18, 20),
     val cap6: String = "LPC6Z",
     val base6: String = "ABU66Z",
@@ -39,6 +44,9 @@ data class DeckFacts(
     companion object {
         val DEFAULT = DeckFacts()
 
+        /** Verax's one-word names for 2x lumber. */
+        val LUMBER = listOf(6 to "twobysix", 8 to "twobyeight", 10 to "twobyten", 12 to "twobytwelve")
+
         /** A length in feet from "8 feet", "8" + "ft", "15 inches" or "1.25 ft"; null if it isn't one. */
         fun feet(text: String): Double? {
             val m = Regex("""^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z'"]*)""").find(text) ?: return null
@@ -65,7 +73,9 @@ data class DeckFacts(
             val names = mutableListOf<String>()
             fun card(thing: String, kind: String) = cards.firstOrNull { it.checked && it.thing == thing && it.kind == kind }
             card("fourbyfour", "maxheight")?.let { c -> feet(c.text)?.takeIf { it in 4.0..8.0 }?.let { f = f.copy(max4x4PostFt = it); names += "4x4 max height" } }
-            card("deckframing", "depth")?.let { c -> feet(c.text)?.takeIf { it in 0.5..3.0 }?.let { f = f.copy(framingDepthFt = it); names += "framing depth" } }
+            for ((n, word) in LUMBER) card(word, "depth")?.let { c ->
+                inches(c.text)?.takeIf { it in (n - 1.0)..n.toDouble() }?.let { f = f.copy(lumberDepthIn = f.lumberDepthIn + (n to it)); names += "2x$n depth" }
+            }
             card("stock", "lengths")?.let { c ->
                 val ls = Regex("""\d+""").findAll(c.text).mapNotNull { it.value.toIntOrNull() }.filter { it in 4..40 }.distinct().sorted().toList()
                 if (ls.size >= 2) { f = f.copy(stockLengthsFt = ls); names += "stock lengths" }
@@ -90,7 +100,7 @@ data class DeckFacts(
             fun n(x: Double) = if (x % 1.0 == 0.0) x.toInt().toString() else x.toString()
             return listOf(
                 "4x4 max height" to Card("fourbyfour", "maxheight", "${n(f.max4x4PostFt)} feet"),
-                "framing depth" to Card("deckframing", "depth", "${n(f.framingDepthFt * 12)} inches"),
+                *LUMBER.map { (d, word) -> "2x$d depth" to Card(word, "depth", "${n(f.lumberDepthIn.getValue(d))} inches") }.toTypedArray(),
                 "stock lengths" to Card("stock", "lengths", f.stockLengthsFt.joinToString(", ") + " ft"),
                 "6x6 cap" to Card("sixbysix", "cap", f.cap6),
                 "6x6 base" to Card("sixbysix", "base", f.base6),

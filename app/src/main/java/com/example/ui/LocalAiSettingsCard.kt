@@ -128,6 +128,32 @@ fun LocalAiSettingsCard(modifier: Modifier = Modifier) {
                     }
                     Switch(checked = facts, onCheckedChange = null)
                 }
+                if (facts) {
+                    var brain by remember { mutableStateOf(LocalAi.brain) }
+                    Text("Verax brain for JobSite", style = MaterialTheme.typography.bodyMedium)
+                    LocalAi.Brain.entries.forEach { b ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(selected = brain == b, role = Role.RadioButton, onClick = { brain = b; LocalAi.setBrain(ctx, b) })
+                                .testTag("local_ai_brain_${b.name}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = brain == b, onClick = null)
+                            Column(Modifier.padding(start = 8.dp)) {
+                                Text(b.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(b.help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Text(
+                        "Only JobSite's requests use it; Verax's own chat stays on its Answering brain. If the brain isn't downloaded in Verax, " +
+                            "Verax's Answering brain answers instead. Requests with photos always go to Gemma.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

@@ -16,14 +16,18 @@ class DeckFactsTest {
         Card("fourbyfour", "cap", "lpc4z"), Card("fourbyfour", "base", "abu44z"),
         Card("fourbyfour", "maxheight", "8", "feet"), Card("guardpost", "spacing", "5", "feet"),
         Card("baluster", "spacing", "5", "inches"), Card("handrail", "brackets", "3 per flight"),
-        Card("deckframing", "depth", "15", "inches"), Card("stock", "lengths", "8, 10, 12, 14, 16, 18, 20 ft"),
+        Card("twobysix", "depth", "5.5", "inches"), Card("twobyeight", "depth", "7.25", "inches"),
+        Card("twobyten", "depth", "9.25", "inches"), Card("twobytwelve", "depth", "11.25", "inches"),
+        Card("stock", "lengths", "8, 10, 12, 14, 16, 18, 20 ft"),
     )
 
     @Test
     fun builtInCardsGiveTheBuiltInFacts() {
         val f = DeckFacts.fromVerax(seeds)
         assertEquals(DeckFacts.DEFAULT, f.copy(fromVeraxNames = emptyList()))
-        assertEquals(10, f.fromVeraxNames.size)
+        assertEquals(13, f.fromVeraxNames.size)
+        // framing depth changes with every build: a Verax card for it is ignored
+        assertEquals(DeckFacts.DEFAULT.framingDepthFt, DeckFacts.fromVerax(listOf(Card("deckframing", "depth", "30", "inches"))).framingDepthFt, 0.0)
         assertTrue(f.sourceLine()!!.startsWith("Deck facts from Verax"))
         assertNull(DeckFacts.DEFAULT.sourceLine())
         assertTrue(DeckFacts.missing(seeds).isEmpty())
@@ -51,8 +55,9 @@ class DeckFactsTest {
     @Test
     fun missingFactsAreSuggestedWithTheBuiltInValue() {
         val m = DeckFacts.missing(listOf(Card("fourbyfour", "maxheight", "8", "feet")))
-        assertEquals(9, m.size)
-        assertEquals("15 inches", m.single { it.thing == "deckframing" }.value)
+        assertEquals(12, m.size)
+        assertTrue(m.none { it.thing == "deckframing" })
+        assertEquals("7.25 inches", m.single { it.thing == "twobyeight" }.value)
         assertEquals("LPC6Z", m.single { it.thing == "sixbysix" && it.kind == "cap" }.value)
     }
 
@@ -61,6 +66,42 @@ class DeckFactsTest {
         id = id++, estimateId = 1L, category = "Framing", itemName = name, qty = qty, unit = "each",
         wastePct = 0.0, unitMaterialCost = 10.0, laborHours = 1.0, verificationNote = note
     )
+
+    @Test
+    fun framingDepthComesFromTheJobsBeamAndJoists() {
+        id = 1L
+        val f = DeckChecker.framingDepth(listOf(
+            line("2-in x 8-in x 12-ft PT Lumber for floor joists", 20.0),
+            line("Simpson Strong-Tie LUC28Z Joist Hangers 2x8", 20.0),
+            line("2-in x 10-in x 16-ft PT Lumber, doubled for beams", 4.0),
+            line("Simpson Strong-Tie LPC6Z Post-to-Beam Connector", 4.0),
+        ))
+        assertTrue(!f.guessed)
+        assertEquals((7.25 + 9.25) / 12.0, f.feet, 1e-9)
+        assertTrue(f.why.contains("2x8 joists on a 2x10 beam"))
+        // no beam named: JobSite's own fallback, marked as a guess
+        val g = DeckChecker.framingDepth(listOf(line("2x8 joists", 10.0)))
+        assertTrue(g.guessed); assertEquals("beam", g.missing); assertEquals(1.25, g.feet, 0.0)
+    }
+
+    @Test
+    fun postLengthUsesThisJobsFraming() {
+        id = 1L
+        // 2x12 joists on a 2x12 beam = 22.5 in of framing: a 10 ft deck needs about 8.1 ft posts, so 8-ft posts are short
+        val deep = listOf(
+            line("6-in x 6-in x 8-ft Ground Contact PT Support Posts", 4.0, note = "Deck elevation 10 ft height."),
+            line("2-in x 12-in x 16-ft PT joists for the deck", 12.0),
+            line("2-in x 12-in x 16-ft PT beam lumber", 4.0),
+        )
+        val r = DeckChecker.check(deep, clientName = "Pat Smith")
+        val u = r.updates.single()
+        assertTrue(u.reason.contains("2x12 joists on a 2x12 beam"))
+        assertTrue(u.newItemName!!.contains("10-ft"))
+        assertTrue(r.warnings.none { it.contains("names no") })
+        // with no beam or joist lines it warns that it assumed 15 in
+        val bare = DeckChecker.check(deep.take(1), clientName = "Pat Smith")
+        assertTrue(bare.warnings.any { it.contains("names no beam or joist size") && it.contains("15 in") })
+    }
 
     @Test
     fun deckCheckUsesVeraxFacts() {
