@@ -3794,8 +3794,9 @@ class JobSiteViewModel(
      * Runs the rules-based deck check (no AI) on a quote. [auto] = after AI changes were applied:
      * the window only opens when there is something it can fix, so it doesn't nag.
      */
-    fun runDeckCheck(estimateId: Long? = null, auto: Boolean = false) {
+    fun runDeckCheck(estimateId: Long? = null, auto: Boolean = false, asKind: com.example.domain.CheckKind? = null) {
         val targetId = estimateId ?: uiState.value.activeEstimate?.id ?: return
+        if (asKind != null) com.example.data.DeckPlanStore.saveKind(targetId, asKind)
         viewModelScope.launch {
             val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
             val lines = repository.getLineItemsSnapshot(targetId)
@@ -3804,83 +3805,35 @@ class JobSiteViewModel(
             // The deck plan saved by hand for this quote, else the one read from the quote's own notes
             val plan = com.example.data.DeckPlanStore.load(targetId)
                 ?: com.example.domain.DeckPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle)
-            val jobText = lines.joinToString(" ") { it.itemName + " " + it.verificationNote }
-            val isDeck = com.example.domain.EstimatingRules.isDeckJob(jobText)
-            val isDoor = !isDeck && (lines.any { com.example.domain.DoorPlanReader.isDoorUnit(it) } ||
-                com.example.domain.DoorChecker.isDoorJob(estimate.projectTitle))
-            val result = if (isDoor) {
-                // Door jobs: the opening list saved by hand, else the one read from the door lines
-                com.example.domain.DoorChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    scopeNarrative = estimate.proposalScopeNarrative,
-                    priceBook = repository.getPriceBookSnapshot(),
+            // The trade picked by hand for this quote, else the one its words point to most
+            val kind = asKind ?: com.example.data.DeckPlanStore.loadKind(targetId)
+                ?: com.example.domain.TradeDetect.detect(estimate.projectTitle, estimate.scopeNotes, lines)
+            val notes = estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative
+            val book = repository.getPriceBookSnapshot()
+            val result = when (kind) {
+                com.example.domain.CheckKind.DOOR -> com.example.domain.DoorChecker.check(
+                    lines = lines, clientName = estimate.clientName, scopeNarrative = estimate.proposalScopeNarrative, priceBook = book,
                     plan = com.example.data.DeckPlanStore.loadDoor(targetId)
-                        ?: com.example.domain.DoorPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else if (!isDeck && com.example.domain.ConcreteChecker.isConcreteJob(estimate.projectTitle + " " + estimate.scopeNotes) &&
-                lines.none { com.example.domain.DoorPlanReader.isDoorUnit(it) }) {
-                com.example.domain.ConcreteChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    priceBook = repository.getPriceBookSnapshot(),
-                    plan = com.example.data.DeckPlanStore.loadConcrete(targetId)
-                        ?: com.example.domain.ConcretePlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else if (!isDeck && com.example.domain.FrameChecker.isFrameJob(estimate.projectTitle + " " + estimate.scopeNotes)) {
-                com.example.domain.FrameChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    priceBook = repository.getPriceBookSnapshot(),
-                    plan = com.example.data.DeckPlanStore.loadFrame(targetId)
-                        ?: com.example.domain.FramePlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else if (!isDeck && com.example.domain.RoofChecker.isRoofJob(jobText + " " + estimate.projectTitle)) {
-                com.example.domain.RoofChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    priceBook = repository.getPriceBookSnapshot(),
-                    plan = com.example.data.DeckPlanStore.loadRoof(targetId)
-                        ?: com.example.domain.RoofPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else if (!isDeck && com.example.domain.FloorChecker.isFloorJob(jobText + " " + estimate.projectTitle) &&
-                !com.example.domain.RoomChecker.isRoomJob(estimate.projectTitle)) {
-                com.example.domain.FloorChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    priceBook = repository.getPriceBookSnapshot(),
-                    plan = com.example.data.DeckPlanStore.loadFloor(targetId)
-                        ?: com.example.domain.FloorPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else if (!isDeck && com.example.domain.SidingChecker.isSidingJob(jobText + " " + estimate.projectTitle)) {
-                // Siding jobs: the wall list saved by hand, else the one read from the quote
-                com.example.domain.SidingChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    priceBook = repository.getPriceBookSnapshot(),
-                    plan = com.example.data.DeckPlanStore.loadSiding(targetId)
-                        ?: com.example.domain.SidingPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else if (!isDeck && com.example.domain.RoomChecker.isRoomJob(jobText + " " + estimate.projectTitle)) {
-                // Drywall and paint jobs: the room list saved by hand, else the one read from the quote
-                com.example.domain.RoomChecker.check(
-                    lines = lines,
-                    clientName = estimate.clientName,
-                    priceBook = repository.getPriceBookSnapshot(),
-                    plan = com.example.data.DeckPlanStore.loadRooms(targetId)
-                        ?: com.example.domain.RoomPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
-                )
-            } else com.example.domain.DeckChecker.check(
-                lines = lines,
-                clientName = estimate.clientName,
-                scopeNarrative = estimate.proposalScopeNarrative,
-                priceBook = repository.getPriceBookSnapshot(),
-                facts = facts,
-                plan = plan
-            )
+                        ?: com.example.domain.DoorPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.proposalScopeNarrative))
+                com.example.domain.CheckKind.CONCRETE -> com.example.domain.ConcreteChecker.check(lines, estimate.clientName, book,
+                    com.example.data.DeckPlanStore.loadConcrete(targetId) ?: com.example.domain.ConcretePlanReader.read(lines, notes))
+                com.example.domain.CheckKind.FRAME -> com.example.domain.FrameChecker.check(lines, estimate.clientName, book,
+                    com.example.data.DeckPlanStore.loadFrame(targetId) ?: com.example.domain.FramePlanReader.read(lines, notes))
+                com.example.domain.CheckKind.ROOF -> com.example.domain.RoofChecker.check(lines, estimate.clientName, book,
+                    com.example.data.DeckPlanStore.loadRoof(targetId) ?: com.example.domain.RoofPlanReader.read(lines, notes))
+                com.example.domain.CheckKind.FLOOR -> com.example.domain.FloorChecker.check(lines, estimate.clientName, book,
+                    com.example.data.DeckPlanStore.loadFloor(targetId) ?: com.example.domain.FloorPlanReader.read(lines, notes))
+                com.example.domain.CheckKind.SIDING -> com.example.domain.SidingChecker.check(lines, estimate.clientName, book,
+                    com.example.data.DeckPlanStore.loadSiding(targetId) ?: com.example.domain.SidingPlanReader.read(lines, notes))
+                com.example.domain.CheckKind.ROOMS -> com.example.domain.RoomChecker.check(lines, estimate.clientName, book,
+                    com.example.data.DeckPlanStore.loadRooms(targetId) ?: com.example.domain.RoomPlanReader.read(lines, notes))
+                com.example.domain.CheckKind.DECK -> com.example.domain.DeckChecker.check(
+                    lines = lines, clientName = estimate.clientName, scopeNarrative = estimate.proposalScopeNarrative,
+                    priceBook = book, facts = facts, plan = plan)
+            }
             when {
                 auto && !result.hasFixes -> Unit
-                !auto && result.isClean -> _snackbarEvents.tryEmit("Deck check: nothing to fix.")
+                asKind == null && !auto && result.isClean -> _snackbarEvents.tryEmit("${result.kind.title}: nothing to fix.")
                 else -> _deckCheck.value = result
             }
         }

@@ -1496,6 +1496,7 @@ fun EstimateTabScreen(
                 onEditFloor = { floorPlanEditing = result },
                 onEditFrame = { framePlanEditing = result },
                 onEditConcrete = { concretePlanEditing = result },
+                onCheckAs = { k -> viewModel.runDeckCheck(asKind = k) },
                 onBlueprint = result.plan?.let { plan -> {
                     coroutineScope.launch { blueprintAsk = plan to com.example.data.LocalAi.deckFacts() }
                 } }

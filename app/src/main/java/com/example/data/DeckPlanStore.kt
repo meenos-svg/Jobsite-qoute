@@ -29,6 +29,13 @@ object DeckPlanStore {
 
     private fun key(id: Long) = "plan_$id"
 
+    /** The trade check picked by hand for a quote ([com.example.domain.CheckKind]); null = work it out from the quote. */
+    fun loadKind(estimateId: Long): com.example.domain.CheckKind? =
+        prefs?.getString("kind_$estimateId", null)?.let { k -> com.example.domain.CheckKind.entries.firstOrNull { it.name == k } }
+    fun saveKind(estimateId: Long, kind: com.example.domain.CheckKind) {
+        prefs?.edit()?.putString("kind_$estimateId", kind.name)?.apply()
+    }
+
     /** Framing wall lists and concrete pour lists, the same way. */
     fun loadFrame(estimateId: Long): com.example.domain.FramePlan? = prefs?.getString("frame_$estimateId", null)?.let { com.example.domain.FramePlan.parse(it) }
     fun saveFrame(estimateId: Long, plan: com.example.domain.FramePlan?) {
