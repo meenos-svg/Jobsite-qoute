@@ -42,6 +42,15 @@ object LocalAi {
     @Volatile var veraxFacts: Boolean = true
         private set
 
+    /** Which Verax brain writes JobSite's answers: a Verax model id, or "" for Verax's own Answering brain. */
+    enum class Brain(val id: String, val label: String, val help: String) {
+        CONSTRUCTION("construction-ai-v4", "ConstructionAI v4", "Llama 3.1 8B trained on construction. Knows the trade best, but slow: an 8B on the phone can take minutes per quote."),
+        VERAX("", "Verax's Answering brain", "Whatever Verax answers its own chat with (usually Gemma). Faster.")
+    }
+    /** Picked for JobSite only: Verax's own chat keeps its Answering brain. */
+    @Volatile var brain: Brain = Brain.CONSTRUCTION
+        private set
+
     val isOn: Boolean get() = mode != Mode.OFF
 
     fun init(context: Context) {
@@ -50,6 +59,12 @@ object LocalAi {
         port = p.getInt("port", 8088).coerceIn(1024, 65535)
         apiKey = p.getString("apiKey", "").orEmpty()
         veraxFacts = p.getBoolean("veraxFacts", true)
+        brain = runCatching { Brain.valueOf(p.getString("brain", Brain.CONSTRUCTION.name)!!) }.getOrDefault(Brain.CONSTRUCTION)
+    }
+
+    fun setBrain(context: Context, b: Brain) {
+        brain = b
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("brain", b.name).apply()
     }
 
     fun setVeraxFacts(context: Context, on: Boolean) {
@@ -82,7 +97,7 @@ object LocalAi {
     }
 
     /** OpenAI-style chat body with the photos inline (Field Brain takes up to 4). */
-    internal fun requestBody(parts: List<GeminiRestPart>, responseSchema: JSONObject?, team: Boolean = veraxFacts): String {
+    internal fun requestBody(parts: List<GeminiRestPart>, responseSchema: JSONObject?, team: Boolean = veraxFacts, model: String = brain.id): String {
         val content = JSONArray().put(JSONObject().put("type", "text").put("text", promptText(parts, responseSchema)))
         parts.mapNotNull { p -> p.inlineDataBytes?.let { it to (p.mimeType ?: "image/jpeg") } }
             .filter { (_, mime) -> mime.startsWith("image/") }
@@ -95,7 +110,11 @@ object LocalAi {
             .put("temperature", if (responseSchema != null) 0.2 else 0.5)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
         // team mode reads words only, so a request with photos goes to Verax's plain chat
-        if (team && content.length() == 1) body.put("team", true)
+        // the picked brain goes with team requests only: a bigger Verax brain can't look at photos
+        if (team && content.length() == 1) {
+            body.put("team", true)
+            if (model.isNotBlank()) body.put("model", model)
+        }
         return body.toString()
     }
 
@@ -116,6 +135,17 @@ object LocalAi {
 
     /** Sends one request to Field Brain. Throws with a plain-English reason if it can't answer. */
     suspend fun generate(parts: List<GeminiRestPart>, responseSchema: JSONObject?, timeoutMs: Long): GeminiRestResponse =
+        try {
+            send(requestBody(parts, responseSchema), timeoutMs)
+        } catch (e: BrainMissing) {
+            // the picked brain isn't downloaded in Verax (or Verax is older): its Answering brain answers instead
+            send(requestBody(parts, responseSchema, model = ""), timeoutMs)
+        }
+
+    /** Verax said the picked brain isn't there. */
+    private class BrainMissing(message: String) : IllegalStateException(message)
+
+    private suspend fun send(requestJson: String, timeoutMs: Long): GeminiRestResponse =
         withContext(Dispatchers.IO) {
             val conn = (URL("${base()}/v1/chat/completions").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -126,10 +156,12 @@ object LocalAi {
                 apiKey.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", "Bearer $it") }
             }
             try {
-                conn.outputStream.use { it.write(requestBody(parts, responseSchema).toByteArray(Charsets.UTF_8)) }
+                conn.outputStream.use { it.write(requestJson.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                     ?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                if ((code == 400 || code == 503) && JSONObject(requestJson).has("model") &&
+                    (body.contains("isn't downloaded") || body.contains("No brain called"))) throw BrainMissing(body.take(200))
                 when (code) {
                     200 -> GeminiRestResponse(text = answerText(body), httpCode = 200)
                     401 -> throw IllegalStateException("Field Brain says the API key is wrong. Match it in AI settings.")

@@ -43,6 +43,11 @@ class LocalAiTest {
         val photo = JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x"), GeminiRestPart(inlineDataBytes = byteArrayOf(1), mimeType = "image/jpeg")), null, team = true))
         assertTrue(!photo.has("team"))
         assertTrue(!JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x")), null, team = false)).has("team"))
+        // the picked Verax brain rides with team requests only, never with photos
+        assertEquals("construction-ai-v4", JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x")), null, team = true, model = "construction-ai-v4")).getString("model"))
+        assertTrue(!photo.has("model"))
+        assertTrue(!JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x")), null, team = true, model = "")).has("model"))
+        assertTrue(!JSONObject(LocalAi.requestBody(listOf(GeminiRestPart(text = "x")), null, team = false, model = "construction-ai-v4")).has("model"))
     }
 
     @Test

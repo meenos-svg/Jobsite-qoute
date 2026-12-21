@@ -67,6 +67,10 @@ object DeckChecker {
         val additions = mutableListOf<ProposedScopeAddition>()
         val updates = mutableListOf<ProposedScopeQuantityUpdate>()
 
+        // --- Framing depth from this job's beam and joist sizes --------------------------------
+        val framing = framingDepth(lines, facts)
+        var framingWarned = false
+
         // --- Support posts: size, length, height ---------------------------------------------
         var posts4 = 0
         var posts6 = 0
@@ -75,7 +79,12 @@ object DeckChecker {
             val length = stockLengthFt(line.itemName)
             val height = maxHeightFt(line.verificationNote)
             val count = line.qty.toInt().coerceAtLeast(1)
-            val neededLength = height?.let { it - facts.framingDepthFt }
+            val neededLength = height?.let { it - framing.feet }
+            if (height != null && framing.guessed && !framingWarned) {
+                framingWarned = true
+                warnings += "The quote names no ${framing.missing} size, so post lengths assume ${fmt(facts.framingDepthFt * 12)} in of framing. " +
+                    "Add the beam and joist lines, or check post lengths on site."
+            }
 
             val tooTallFor4x4 = size == 4 && ((length ?: 0.0) > facts.max4x4PostFt || (height ?: 0.0) > facts.max4x4PostFt)
             val tooShort = length != null && neededLength != null && length < neededLength
@@ -86,7 +95,7 @@ object DeckChecker {
                 val (cost, _) = priceFor(priceBook, listOf("${newSize}x$newSize", "$newLength"), defaultPostPrice(newSize, newLength))
                 val why = buildList {
                     if (tooTallFor4x4) add("4x4 deck posts are limited to ${fmt(facts.max4x4PostFt)} ft; this one carries about ${fmt(height ?: length ?: 0.0)} ft")
-                    if (tooShort) add("needs about ${fmt(neededLength!!)} ft to reach under the framing")
+                    if (tooShort) add("needs about ${fmt(neededLength!!)} ft to reach under the framing (${framing.why})")
                 }.joinToString("; ")
                 updates += ProposedScopeQuantityUpdate(
                     lineItemId = line.id,
@@ -224,6 +233,36 @@ object DeckChecker {
     }
 
     // ------------------------------------------------------------------------------------------
+
+    /** How deep the framing is on this job: [feet], how it was found, and whether it is JobSite's fallback. */
+    data class Framing(val feet: Double, val why: String, val guessed: Boolean, val missing: String = "")
+
+    /** "2x8" / "2-in x 8-in" -> 8 (the nominal depth), only for 2x lumber 6 to 12. */
+    fun lumberDepth(name: String): Int? {
+        val n = name.lowercase(Locale.US)
+        val m = Regex("""\b2\s*(?:-?\s*in\.?|")?\s*x\s*(6|8|10|12)\b""").find(n) ?: return null
+        return m.groupValues[1].toInt()
+    }
+
+    private val beamWords = Regex("""\b(beams?|girders?|headers?)\b""")
+    private val notBeam = Regex("""post[- ]to[- ]beam|beam[- ]to[- ]post|connector|\bcap\b|bracing|brace""")
+
+    /**
+     * Framing depth for this job: the deepest joist plus the deepest beam named in the quote (a dropped beam under
+     * the joists), each at its dressed depth. A joist hanger's size counts as the joist size. With either missing,
+     * JobSite's fallback ([DeckFacts.framingDepthFt]) is used and marked [Framing.guessed].
+     */
+    fun framingDepth(lines: List<EstimateLineItemEntity>, facts: DeckFacts = DeckFacts.DEFAULT): Framing {
+        fun deepest(pick: (EstimateLineItemEntity) -> Boolean) = lines.filter(pick).mapNotNull { lumberDepth(it.itemName) }.maxOrNull()
+        val joist = deepest { lc(it).contains("joist") || lcAll(it).contains("joist") && !beamWords.containsMatchIn(lc(it)) }
+        val beam = deepest { beamWords.containsMatchIn(lc(it)) && !notBeam.containsMatchIn(lc(it)) && !lc(it).contains("joist") }
+        if (joist == null || beam == null) {
+            val missing = listOfNotNull(if (beam == null) "beam" else null, if (joist == null) "joist" else null).joinToString(" or ")
+            return Framing(facts.framingDepthFt, "${fmt(facts.framingDepthFt * 12)} in of framing assumed", true, missing)
+        }
+        val inches = (facts.lumberDepthIn[joist] ?: 0.0) + (facts.lumberDepthIn[beam] ?: 0.0)
+        return Framing(inches / 12.0, "2x$joist joists on a 2x$beam beam, ${fmt(inches)} in", false)
+    }
 
     private fun qtyUpdate(line: EstimateLineItemEntity, newQty: Double, reason: String) = ProposedScopeQuantityUpdate(
         lineItemId = line.id,
