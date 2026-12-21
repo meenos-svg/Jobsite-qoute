@@ -56,7 +56,9 @@ data class EstimateCalculation(
     val grandTotal: BigDecimal,
     val unpricedCount: Int,
     /** Sum of every line's client-facing labor price (included in subtotalBeforeTax). */
-    val clientLaborTotal: BigDecimal = BigDecimal.ZERO
+    val clientLaborTotal: BigDecimal = BigDecimal.ZERO,
+    /** Client price of fee lines (permits, dumpsters...) left out of the taxable amount. See [TaxRules]. */
+    val nonTaxableTotal: BigDecimal = BigDecimal.ZERO
 )
 
 /**
@@ -147,11 +149,17 @@ object EstimateCalculator {
 
         val totalMarkup = materialMarkup.add(laborMarkup).setScale(2, RoundingMode.HALF_UP)
         val subtotalBeforeTax = materialSub.add(laborSub).add(totalMarkup).setScale(2, RoundingMode.HALF_UP)
-        val taxableBase = if (settings.taxMaterialsOnly) {
-            materialSub.add(materialMarkup).setScale(2, RoundingMode.HALF_UP)
+        // Permits, inspection fees, dumpsters and landfill fees are not materials: no sales tax on them
+        val nonTaxableLines = rawCalculatedLines.filter { TaxRules.isNonTaxable(it.item) }
+        val nonTaxableMaterial = nonTaxableLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientMaterialTotal) }
+        val nonTaxableTotal = nonTaxableLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLineTotal) }
+            .setScale(2, RoundingMode.HALF_UP)
+        val rawTaxableBase = if (settings.taxMaterialsOnly) {
+            materialSub.add(materialMarkup).subtract(nonTaxableMaterial)
         } else {
-            subtotalBeforeTax
+            subtotalBeforeTax.subtract(nonTaxableTotal)
         }
+        val taxableBase = rawTaxableBase.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
         val taxAmount = taxableBase
             .multiply(taxPct)
             .divide(HUNDRED, 2, RoundingMode.HALF_UP)
@@ -262,7 +270,8 @@ object EstimateCalculator {
             grandTotal = grandTotal,
             unpricedCount = unpriced,
             clientLaborTotal = calculatedLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
-                .setScale(2, RoundingMode.HALF_UP)
+                .setScale(2, RoundingMode.HALF_UP),
+            nonTaxableTotal = nonTaxableTotal
         )
     }
 
