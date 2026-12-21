@@ -56,7 +56,10 @@ data class ProposedScopeQuantityUpdate(
     val newQty: Double,
     val oldLaborHours: Double,
     val newLaborHours: Double,
-    val reason: String = ""
+    val reason: String = "",
+    /** Set when the line is swapped for a different product (e.g. 4x4 post -> 6x6 post). */
+    val newItemName: String? = null,
+    val newUnitMaterialCost: Double? = null
 )
 
 /**

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -239,6 +240,7 @@ fun EstimateTabScreen(
     val savedInvoices by viewModel.invoices.collectAsState()
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var showRefineQuote by rememberSaveable { mutableStateOf(false) }
+    val deckCheck by viewModel.deckCheck.collectAsState()
     var laborPunchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var laborPunchNew by remember { mutableStateOf(false) }
     val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()
@@ -641,6 +643,18 @@ fun EstimateTabScreen(
                                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text("Refine quote with AI • checks all notes", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.runDeckCheck() },
+                                            shape = MaterialTheme.shapes.medium,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("quote_deck_check_button")
+                                        ) {
+                                            Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Check quote • app rules, no AI", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     val isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading
@@ -1425,6 +1439,17 @@ fun EstimateTabScreen(
             } else null,
             onDismiss = { laborPunchEditing = null; laborPunchNew = false }
         )
+    }
+
+    // Opens by itself after AI changes are applied when the rules find something to fix
+    deckCheck?.let { result ->
+        if (!showRefineQuote) {
+            DeckCheckDialog(
+                result = result,
+                onApply = { viewModel.applyDeckCheck() },
+                onClose = { viewModel.dismissDeckCheck() }
+            )
+        }
     }
 
     if (showRefineQuote) {

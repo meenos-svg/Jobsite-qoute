@@ -1,0 +1,97 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.example.domain.DeckCheckResult
+import com.example.domain.EstimateCalculator
+
+/**
+ * The rules-based deck check (no AI): fixes it can apply, and warnings only the contractor can fix.
+ * Apply adds and changes lines; nothing is deleted.
+ */
+@Composable
+fun DeckCheckDialog(
+    result: DeckCheckResult,
+    onApply: () -> Unit,
+    onClose: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Deck check") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!result.hasFixes) {
+                    Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (result.additions.isNotEmpty()) {
+                    Text("Add (${result.additions.size})", style = MaterialTheme.typography.titleSmall)
+                    result.additions.forEach { a ->
+                        Text(
+                            "+ ${a.itemName} — ${fmtQty(a.qty)} ${a.unit}" +
+                                (if (a.unitMaterialCost > 0.0) " @ ${EstimateCalculator.formatCurrency(a.unitMaterialCost)}" else ""),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (a.verificationNote.isNotBlank()) {
+                            Text(
+                                a.verificationNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (result.updates.isNotEmpty()) {
+                    Text("Change (${result.updates.size})", style = MaterialTheme.typography.titleSmall)
+                    result.updates.forEach { u ->
+                        val line = if (u.newItemName != null && u.newItemName != u.itemName) {
+                            "• ${u.itemName}\n   → ${u.newItemName}" +
+                                (if (u.newQty != u.oldQty) " (qty ${fmtQty(u.oldQty)} → ${fmtQty(u.newQty)})" else "")
+                        } else {
+                            "• ${u.itemName}: ${fmtQty(u.oldQty)} → ${fmtQty(u.newQty)} ${u.unit}"
+                        }
+                        Text(line, style = MaterialTheme.typography.bodySmall)
+                        if (u.reason.isNotBlank()) {
+                            Text(
+                                u.reason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (result.warnings.isNotEmpty()) {
+                    Text("Fix these yourself", style = MaterialTheme.typography.titleSmall)
+                    result.warnings.forEach { w ->
+                        Text("• $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Text(
+                    "Checked by the app's own rules, not AI. Apply adds and changes lines; nothing is deleted. Redo the scope afterward.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            if (result.hasFixes) TextButton(onClick = onApply) { Text("Apply fixes") }
+        },
+        dismissButton = {
+            TextButton(onClick = onClose) { Text(if (result.hasFixes) "Not now" else "Close") }
+        }
+    )
+}
+
+private fun fmtQty(v: Double): String =
+    if (v % 1.0 == 0.0) v.toInt().toString() else String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
