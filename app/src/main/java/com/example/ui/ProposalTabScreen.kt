@@ -108,6 +108,9 @@ fun ProposalTabScreen(
     val estimate = state.activeEstimate
     val calc = state.calculation
     val settings = state.settings
+    val proposalContact = remember(estimate, state.clientsSummary) {
+        com.example.domain.ProposalContact.from(estimate, state.clientsSummary.profiles.map { it.client })
+    }
 
     val isAdmin = state.cloudSyncState.isAdmin
     var settingsExpanded by remember { mutableStateOf(false) }
@@ -254,7 +257,8 @@ fun ProposalTabScreen(
                             calculation = calc,
                             settings = settings,
                             groupedView = state.proposalGroupedView,
-                            changeOrdersSummary = state.changeOrdersSummary
+                            changeOrdersSummary = state.changeOrdersSummary,
+                            contact = proposalContact
                         )
                     }
                 },
@@ -266,7 +270,8 @@ fun ProposalTabScreen(
                             calculation = calc,
                             settings = settings,
                             groupedView = state.proposalGroupedView,
-                            changeOrdersSummary = state.changeOrdersSummary
+                            changeOrdersSummary = state.changeOrdersSummary,
+                            contact = proposalContact
                         ).onFailure { err ->
                             viewModel.notifyMessage("Unable to share PDF: ${err.localizedMessage ?: "try Print / Save PDF"}")
                         }
@@ -297,7 +302,8 @@ fun ProposalTabScreen(
                 changeOrdersSummary = state.changeOrdersSummary,
                 summaryTotalMode = state.proposalGroupedView,
                 todayFormatted = todayFormatted,
-                hasValidLogo = hasValidLogo
+                hasValidLogo = hasValidLogo,
+                contact = proposalContact
             )
         }
 
@@ -955,7 +961,8 @@ fun ProposalTabScreen(
                     calculation = calc,
                     settings = settings,
                     groupedView = state.proposalGroupedView,
-                    changeOrdersSummary = state.changeOrdersSummary
+                    changeOrdersSummary = state.changeOrdersSummary,
+                    contact = proposalContact
                 )
             },
             onSharePdf = {
@@ -965,12 +972,14 @@ fun ProposalTabScreen(
                     calculation = calc,
                     settings = settings,
                     groupedView = state.proposalGroupedView,
-                    changeOrdersSummary = state.changeOrdersSummary
+                    changeOrdersSummary = state.changeOrdersSummary,
+                    contact = proposalContact
                 ).onFailure { err ->
                     viewModel.notifyMessage("Unable to share PDF: ${err.localizedMessage ?: "try Print / Save PDF"}")
                 }
             },
-            onDismiss = { showClientPreviewDialog = false }
+            onDismiss = { showClientPreviewDialog = false },
+            contact = proposalContact
         )
     }
 
