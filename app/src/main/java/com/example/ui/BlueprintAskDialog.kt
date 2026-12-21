@@ -36,6 +36,10 @@ import com.example.domain.DeckFacts
 fun BlueprintAskDialog(
     facts: DeckFacts,
     stairs: Boolean,
+    /** The main level's width (along the house) and depth (out from it), as read from the quote. */
+    widthFt: Double = 0.0,
+    depthFt: Double = 0.0,
+    attached: Boolean = true,
     onDraw: (BlueprintAnswers, Boolean) -> Unit,
     onClose: () -> Unit
 ) {
@@ -48,6 +52,15 @@ fun BlueprintAskDialog(
         title = { Text("Before Verax draws it") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (attached && widthFt > 0 && depthFt > 0 && widthFt != depthFt) {
+                    val n = DeckBlueprintText::n
+                    Text("The house is along the", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(!a.swapSides, { a = a.copy(swapSides = false) }, { Text("${n(widthFt)} ft side") })
+                        FilterChip(a.swapSides, { a = a.copy(swapSides = true) }, { Text("${n(depthFt)} ft side") })
+                    }
+                    Text("That side has the ledger and sits at the top of the drawing.", style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Structural posts", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(a.structuralPost >= 6, { a = a.copy(structuralPost = 6) }, { Text("6x6 for all") })

@@ -14,8 +14,13 @@ data class BlueprintAnswers(
     val railSectionsFt: List<Int>,
     val balusterGapIn: Double,
     /** front, left or right: where the stair openings go in the guard. */
-    val stairSide: String = "front"
+    val stairSide: String = "front",
+    /** true when the house is on the other pair of sides than the quote read (width and depth swap). */
+    val swapSides: Boolean = false
 ) {
+    /** The plan with the house on the side picked here. */
+    fun applyTo(plan: DeckPlan): DeckPlan = if (!swapSides) plan
+        else plan.copy(levels = plan.levels.map { it.copy(widthFt = it.depthFt, depthFt = it.widthFt) })
     /** The facts with these answers in. */
     fun apply(f: DeckFacts): DeckFacts = f.copy(structuralPost = structuralPost, railSectionsFt = railSectionsFt, balusterGapIn = balusterGapIn)
 

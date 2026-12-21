@@ -62,6 +62,16 @@ class DeckBlueprintTest {
         assertEquals(false, DeckBlueprint.request(plan).getJSONObject("deck").has("rail_sections_ft")) // cable
     }
 
+    @Test fun houseOnTheOtherSideSwapsWidthAndDepth() {
+        val a = BlueprintAnswers.from(DeckFacts.DEFAULT)
+        assertEquals(plan, a.applyTo(plan))
+        val l = a.copy(swapSides = true).applyTo(plan).levels[0]
+        assertEquals(8.0, l.widthFt, 1e-9)
+        assertEquals(12.0, l.depthFt, 1e-9)
+        val d = DeckBlueprint.request(a.copy(swapSides = true).applyTo(plan)).getJSONObject("deck")
+        assertEquals(8.0, d.getJSONArray("levels").getJSONObject(0).getDouble("width_ft"), 1e-9)
+    }
+
     @Test fun answersBecomeRules() {
         val a = BlueprintAnswers.from(DeckFacts.DEFAULT)
         assertEquals(listOf(6, 8), a.railSectionsFt); assertEquals(6, a.structuralPost)
