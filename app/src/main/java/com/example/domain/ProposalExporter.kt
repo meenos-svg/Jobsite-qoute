@@ -216,7 +216,7 @@ object ProposalExporter {
         sb.appendLine("Project Title,${csvEscape(estimate.projectTitle)},Proposal Date,$dateStr")
         sb.appendLine("Project Description,${csvEscape(estimate.scopeNotes)}")
         if (estimate.proposalScopeNarrative.isNotBlank()) {
-            sb.appendLine("Detailed Scope of Work,${csvEscape(estimate.proposalScopeNarrative)}")
+            sb.appendLine("Detailed Scope of Work,${csvEscape(ScopeFreshness.forDisplay(estimate.proposalScopeNarrative, calculation.totalLaborHours))}")
         }
         sb.appendLine()
 
@@ -622,7 +622,7 @@ object ProposalExporter {
             canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, amberPaint)
             y += 14f
 
-            estimate.proposalScopeNarrative.lines().forEach { rawLine ->
+            ScopeFreshness.forDisplay(estimate.proposalScopeNarrative, calculation.totalLaborHours).lines().forEach { rawLine ->
                 val trimmed = rawLine.trim()
                 when {
                     trimmed.isEmpty() -> y += 5f

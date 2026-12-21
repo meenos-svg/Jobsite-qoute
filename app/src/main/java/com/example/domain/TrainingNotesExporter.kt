@@ -44,7 +44,7 @@ object TrainingNotesExporter {
     fun buildExample(estimate: EstimateEntity, items: List<EstimateLineItemEntity>): String? {
         val notes = scrub(estimate.scopeNotes, estimate).replace(Regex("\\s+"), " ").trim()
         if (notes.isBlank()) return null
-        val narrative = scrub(estimate.proposalScopeNarrative, estimate)
+        val narrative = scrub(ScopeFreshness.strip(estimate.proposalScopeNarrative), estimate)
             .lines().joinToString("\n") { it.trimEnd() }.trim()
         val ordered = items.sortedWith(compareBy({ it.sortOrder }, { it.id }))
         if (narrative.isBlank() && ordered.isEmpty()) return null
