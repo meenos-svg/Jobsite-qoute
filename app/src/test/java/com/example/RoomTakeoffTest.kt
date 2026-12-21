@@ -49,4 +49,13 @@ class RoomTakeoffTest {
         assertTrue(r.additions.any { it.itemName.contains("Joint Compound") })
         assertTrue(r.warnings.any { it.contains("corner bead") })
     }
+
+    @Test
+    fun applyTwiceChangesNothingTheSecondTime() {
+        nextId = 1L
+        var lines = listOf(line("1/2-in x 4-ft x 8-ft Drywall Panel", 10.0, "sheet"), line("Interior Wall Paint Eggshell 1-gal", 1.0, "gallon"))
+        val plan = RoomPlan(listOf(RoomPlan.Room("Bed", 12.0, 14.0)))
+        lines = ApplyFixes.apply(lines, RoomChecker.check(lines, plan = plan))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(RoomChecker.check(lines, plan = plan)))
+    }
 }

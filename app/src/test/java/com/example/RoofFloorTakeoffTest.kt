@@ -60,4 +60,17 @@ class RoofFloorTakeoffTest {
         val t = FloorTakeoff.compute(FloorPlan(listOf(RoomPlan.Room("Bath", 8.0, 10.0, windows = 0)), FloorPlan.Type.TILE))
         assertEquals(2, t.thinsetBags); assertEquals(1, t.groutBags); assertEquals(6, t.backerSheets)
     }
+
+    @Test
+    fun applyTwiceChangesNothingTheSecondTime() {
+        nextId = 1L
+        var roof = listOf(line("Architectural Shingles", 15.0, "square"), line("Tear off 1 layer", 1.0), line("Dumpster", 1.0))
+        val rp = RoofPlan(40.0, 30.0, 6.0)
+        roof = ApplyFixes.apply(roof, RoofChecker.check(roof, plan = rp))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(RoofChecker.check(roof, plan = rp)))
+        val fp = FloorPlanReader.read(listOf(line("Install LVP flooring", 1.0, note = "12x14 bedroom and 10x12 kitchen, new quarter round")))!!
+        var floor = listOf(line("LVP Flooring (20 sq ft box)", 14.0, "box"))
+        floor = ApplyFixes.apply(floor, FloorChecker.check(floor, plan = fp))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(FloorChecker.check(floor, plan = fp)))
+    }
 }

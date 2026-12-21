@@ -3736,7 +3736,9 @@ class JobSiteViewModel(
                         unitMaterialCost = upd.newUnitMaterialCost?.coerceAtLeast(0.0) ?: target.unitMaterialCost,
                         // A swapped product no longer matches the old Price Book item
                         matchedSkuCode = if (swapped != null) null else target.matchedSkuCode,
-                        verificationNote = if (swapped != null && upd.reason.isNotBlank()) upd.reason else target.verificationNote,
+                        // keep what the line was for ("landing posts") so the next check still knows it
+                        verificationNote = if (swapped != null && upd.reason.isNotBlank())
+                            listOf(target.verificationNote, upd.reason).filter { it.isNotBlank() }.joinToString(" ") else target.verificationNote,
                         needsVerification = target.needsVerification || swapped != null
                     )
                 )
@@ -3770,13 +3772,17 @@ class JobSiteViewModel(
             _pendingScopeModification.value = null
             _scopeModifyAiState.value = AiTaskState.Idle
 
+            // Name what changed, so a check's Apply isn't a mystery
+            fun names(all: List<String>) = all.map { it.substringBefore(" (").take(40) }.let { n ->
+                if (n.size <= 3) n.joinToString(", ") else n.take(3).joinToString(", ") + " and ${n.size - 3} more"
+            }
             val summaryParts = buildList {
-                if (newEntities.isNotEmpty()) add("Added ${newEntities.size} item(s)")
-                if (updatedCount > 0) add("Updated $updatedCount item(s)")
+                if (newEntities.isNotEmpty()) add("Added ${newEntities.size}: ${names(newEntities.map { it.itemName })}")
+                if (updatedCount > 0) add("Changed $updatedCount: ${names(pending.updates.filter { existingById.containsKey(it.lineItemId) }.map { it.newItemName ?: it.itemName })}")
             }
             _snackbarEvents.tryEmit(
                 if (summaryParts.isNotEmpty()) {
-                    "${summaryParts.joinToString(" • ")} while preserving existing edits."
+                    summaryParts.joinToString(" • ")
                 } else {
                     "No changes applied."
                 }
