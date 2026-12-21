@@ -93,7 +93,8 @@ object DeckTakeoff {
     }
 
     /** 4 or 6: the smallest post allowed at that height (a bigger post is fine). */
-    fun postSize(l: DeckPlan.Level, facts: DeckFacts = DeckFacts.DEFAULT): Int = if (postHeightFt(l, facts) > facts.max4x4PostFt) 6 else 4
+    fun postSize(l: DeckPlan.Level, facts: DeckFacts = DeckFacts.DEFAULT): Int =
+        if (facts.structuralPost >= 6 || postHeightFt(l, facts) > facts.max4x4PostFt) 6 else 4
 
     fun compute(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT): Takeoff {
         val notes = mutableListOf<String>()
@@ -125,7 +126,7 @@ object DeckTakeoff {
         }
         plan.landings.forEach { g ->
             val postFt = g.heightFt - depthFt(8) - 1.0 / 12.0
-            val size = if (postFt > facts.max4x4PostFt) 6 else 4
+            val size = if (facts.structuralPost >= 6 || postFt > facts.max4x4PostFt) 6 else 4
             posts += PostGroup("landing posts", 4, size, stock(postFt), g.heightFt)
         }
         val footings = posts.sumOf { it.count }
@@ -189,20 +190,43 @@ object DeckTakeoff {
         var guardFt = 0.0
         var guardPosts = 0
         var sections = 0
+        // wood rails: the fewest stock rail sections (6 and 8 ft) the run allows, all cut equal ([RailLayout])
+        val bySections = plan.railing == DeckFacts.Railing.WOOD && facts.railSectionsFt.isNotEmpty()
+        var woodRailLf = 0.0
         fun guardRun(ft: Double, sharedEnd: Boolean = false) {
             if (ft <= 0.0) return
             guardFt += ft
+            if (bySections) {
+                val bays = RailLayout.bays(ft, facts.railSectionsFt)
+                guardPosts += bays.size + (if (sharedEnd) 0 else 1)
+                woodRailLf += 2.0 * bays.sumOf { it.stockFt }
+                return
+            }
             val bays = ceil(ft / sp - 1e-9).toInt()
             guardPosts += bays + (if (sharedEnd) 0 else 1)
             if (rr.sectionFt > 0) sections += bays * ceil(sp / rr.sectionFt - 1e-9).toInt()
         }
-        val stops = plan.flights.map { it.to.substringAfterLast(" to ", it.to) }
+        val opens = stairOpenings(plan)
         plan.levels.forEachIndexed { i, l ->
             if (l.heightFt <= Rules.GUARD_OVER_FT) return@forEachIndexed
             val edges = if (l.attached) 2 * l.depthFt + l.widthFt else 2 * (l.depthFt + l.widthFt)
-            val reaching = plan.flights.indices.count { fi -> levelOf(plan, stops[fi]) == i }
-            val leaving = plan.flights.indices.count { fi -> fi > 0 && levelOf(plan, stops[fi - 1]) == i }
-            val openings = (reaching + leaving).coerceAtMost(4) * (plan.flights.firstOrNull()?.widthFt ?: 3.0)
+            val sw = plan.flights.firstOrNull()?.widthFt ?: 3.0
+            val openings = opens[i] * sw
+            if (bySections) {
+                // each side is its own run with a post at every corner (Phillip lays rails side by side); stair
+                // openings come out of the front, with a post at each edge
+                val o = minOf(opens[i], (l.widthFt / sw).toInt())
+                val sides = if (l.attached) listOf(l.depthFt, l.widthFt - o * sw, l.depthFt) else listOf(l.depthFt, l.widthFt - o * sw, l.depthFt, l.widthFt)
+                guardFt += sides.sum()
+                var posts = if (l.attached) 1 else 0
+                for (side in sides) {
+                    val bays = RailLayout.bays(side, facts.railSectionsFt)
+                    posts += bays.size
+                    woodRailLf += 2.0 * bays.sumOf { it.stockFt }
+                }
+                guardPosts += posts + o
+                return@forEachIndexed
+            }
             guardRun(edges - openings)
         }
         plan.landings.forEach { g ->
@@ -212,7 +236,7 @@ object DeckTakeoff {
             if (f.riseFt > Rules.GUARD_OVER_FT) repeat(2) { guardRun(stringerFt(f.riseFt) - 1.0, sharedEnd = true) }
         }
         val balusters = if (rr.balusters) ceil(guardFt * 12.0 / facts.balusterSpacingIn * Rules.BALUSTER_WASTE - 1e-9).toInt() else 0
-        val railLf = if (rr.woodRails) 2 * guardFt * Rules.RAIL_WASTE else 0.0
+        val railLf = if (!rr.woodRails) 0.0 else if (bySections) woodRailLf else 2 * guardFt * Rules.RAIL_WASTE
         val cableLf = rr.cableRuns * guardFt * Rules.RAIL_WASTE
 
         // --- Handrails ----------------------------------------------------------------------------------------
@@ -230,6 +254,18 @@ object DeckTakeoff {
     }
 
     /** Which level a stair flight's "to ..." words name: "upper deck" -> the upper level. -1 for a landing or grade. */
+    /** Stair openings in each level's guard: one for every flight that reaches or leaves it (at most 4). */
+    fun stairOpenings(plan: DeckPlan): List<Int> {
+        val stops = plan.flights.map { it.to.substringAfterLast(" to ", it.to) }
+        return plan.levels.indices.map { i ->
+            val reaching = plan.flights.indices.count { fi -> levelOf(plan, stops[fi]) == i }
+            // the first flight comes down off the top level; each later one leaves where the one before it landed
+            val top = plan.levels.indices.maxByOrNull { plan.levels[it].heightFt } ?: -1
+            val leaving = plan.flights.indices.count { fi -> if (fi == 0) i == top && levelOf(plan, stops[0]) != i else levelOf(plan, stops[fi - 1]) == i }
+            (reaching + leaving).coerceAtMost(4)
+        }
+    }
+
     private fun levelOf(plan: DeckPlan, to: String): Int {
         if (Regex("""\blanding\b""").containsMatchIn(to) || to.contains("grade")) return -1
         plan.levels.forEachIndexed { i, l -> if (to.contains(l.name.lowercase())) return i }
