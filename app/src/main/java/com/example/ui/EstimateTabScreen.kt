@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.domain.DeckCheckResult
+
 import com.example.data.LaborEntryEntity
 import com.example.data.EstimateEntity
 import androidx.compose.foundation.rememberScrollState
@@ -1442,14 +1444,24 @@ fun EstimateTabScreen(
     }
 
     // Opens by itself after AI changes are applied when the rules find something to fix
+    var deckPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     deckCheck?.let { result ->
-        if (!showRefineQuote) {
+        if (!showRefineQuote && deckPlanEditing == null) {
             DeckCheckDialog(
                 result = result,
                 onApply = { viewModel.applyDeckCheck() },
-                onClose = { viewModel.dismissDeckCheck() }
+                onClose = { viewModel.dismissDeckCheck() },
+                onEditPlan = { deckPlanEditing = result }
             )
         }
+    }
+    deckPlanEditing?.let { result ->
+        DeckPlanDialog(
+            start = result.plan,
+            onSave = { plan -> deckPlanEditing = null; viewModel.saveDeckPlan(plan) },
+            onUseQuote = { deckPlanEditing = null; viewModel.saveDeckPlan(null) },
+            onClose = { deckPlanEditing = null }
+        )
     }
 
     if (showRefineQuote) {

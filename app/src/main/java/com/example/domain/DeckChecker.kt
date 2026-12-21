@@ -13,7 +13,9 @@ data class DeckCheckResult(
     val updates: List<ProposedScopeQuantityUpdate> = emptyList(),
     val warnings: List<String> = emptyList(),
     /** Where the deck facts came from when some were Verax cards ([DeckFacts.sourceLine]); null when all built in. */
-    val factsNote: String? = null
+    val factsNote: String? = null,
+    /** The deck plan the takeoff used; null when the quote didn't say how big the deck is. */
+    val plan: DeckPlan? = null
 ) {
     val hasFixes: Boolean get() = additions.isNotEmpty() || updates.isNotEmpty()
     val isClean: Boolean get() = !hasFixes && warnings.isEmpty()
@@ -21,7 +23,7 @@ data class DeckCheckResult(
     fun toPending(estimateId: Long): PendingScopeModification = PendingScopeModification(
         estimateId = estimateId,
         instruction = "Deck check",
-        assistantNote = (listOfNotNull(factsNote) + warnings).joinToString("\n"),
+        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }) + warnings).joinToString("\n"),
         additions = additions,
         updates = updates
     )
@@ -42,6 +44,12 @@ data class DeckCheckResult(
  * - a client name that looks like an address
  * - scope text that promises something with no priced line
  *
+ * With a [DeckPlan] (read from the quote's notes by [DeckPlanReader], or typed in the deck plan window), [DeckTakeoff]
+ * works out every part the deck needs (posts and footings, framing lumber, hangers and ties, ledger flashing and
+ * fasteners, joist tape, decking and treads, deck fasteners, stringers and connectors, guard posts, bolts, balusters,
+ * rails, handrails) and the check adds what's missing or raises what's short. Decking and railing types have their
+ * own rules ([DeckFacts.Decking], [DeckFacts.Railing]).
+ *
  * The numbers and part names come from [DeckFacts]: Phillip's checked Verax cards when Verax is reachable, the
  * built-in set otherwise.
  */
@@ -54,21 +62,29 @@ object DeckChecker {
         clientName: String = "",
         scopeNarrative: String = "",
         priceBook: List<PriceBookItemEntity> = emptyList(),
-        facts: DeckFacts = DeckFacts.DEFAULT
+        facts: DeckFacts = DeckFacts.DEFAULT,
+        /** The deck itself. With a plan, every part is worked out by [DeckTakeoff] and compared with the lines. */
+        plan: DeckPlan? = null
     ): DeckCheckResult {
         val warnings = mutableListOf<String>()
         clientNameWarning(clientName)?.let { warnings += it }
 
         val allText = lines.joinToString(" ") { it.itemName + " " + it.verificationNote }
         if (!EstimatingRules.isDeckJob(allText)) {
-            return DeckCheckResult(warnings = warnings, factsNote = facts.sourceLine())
+            return DeckCheckResult(warnings = warnings, factsNote = facts.sourceLine(), plan = plan)
         }
+        if (plan == null) warnings += "No deck plan: the quote doesn't say how big the deck is. Tap Deck plan to type it in, so the check can work out every part."
+        val takeoff = plan?.let { DeckTakeoff.compute(it, facts) }
+        takeoff?.warnings?.let { warnings += it }
 
         val additions = mutableListOf<ProposedScopeAddition>()
         val updates = mutableListOf<ProposedScopeQuantityUpdate>()
 
         // --- Framing depth from this job's beam and joist sizes --------------------------------
-        val framing = framingDepth(lines, facts)
+        val framing = plan?.levels?.maxByOrNull { it.heightFt }?.let { l ->
+            val inches = (facts.lumberDepthIn[l.joist] ?: (l.joist - 0.75)) + (facts.lumberDepthIn[l.beam] ?: (l.beam - 0.75))
+            Framing(inches / 12.0, "2x${l.joist} joists on a 2x${l.beam} beam from the deck plan, ${fmt(inches)} in", false)
+        } ?: framingDepth(lines, facts)
         var framingWarned = false
 
         // --- Support posts: size, length, height ---------------------------------------------
@@ -77,7 +93,7 @@ object DeckChecker {
         lines.filter { isSupportPost(it) }.forEach { line ->
             val size = squareSize(line.itemName) ?: return@forEach
             val length = stockLengthFt(line.itemName)
-            val height = maxHeightFt(line.verificationNote)
+            val height = maxHeightFt(line.verificationNote) ?: plan?.let { planHeight(it, line) }
             val count = line.qty.toInt().coerceAtLeast(1)
             val neededLength = height?.let { it - framing.feet }
             if (height != null && framing.guessed && !framingWarned) {
@@ -92,7 +108,7 @@ object DeckChecker {
             if (tooTallFor4x4 || tooShort) {
                 val newSize = if (tooTallFor4x4) 6 else size
                 val newLength = stockUp(maxOf(length ?: 0.0, neededLength ?: 0.0, if (tooTallFor4x4) (height ?: 0.0) else 0.0), facts.stockLengthsFt)
-                val (cost, _) = priceFor(priceBook, listOf("${newSize}x$newSize", "$newLength"), defaultPostPrice(newSize, newLength))
+                val (cost, _) = priceLumber(priceBook, newSize, newLength, defaultPostPrice(newSize, newLength))
                 val why = buildList {
                     if (tooTallFor4x4) add("4x4 deck posts are limited to ${fmt(facts.max4x4PostFt)} ft; this one carries about ${fmt(height ?: length ?: 0.0)} ft")
                     if (tooShort) add("needs about ${fmt(neededLength!!)} ft to reach under the framing (${framing.why})")
@@ -117,6 +133,35 @@ object DeckChecker {
                     warnings += "${shortName(line)}: ${fmt(length)}-ft posts are only just long enough for a ${fmt(height!!)}-ft deck height. Confirm the height on site or go one size longer."
                 }
             }
+        }
+
+        // --- Posts and footings the plan needs that the quote doesn't have -----------------------
+        if (takeoff != null) {
+            val supportLines = lines.filter { isSupportPost(it) }
+            takeoff.posts.groupBy { it.what == "landing posts" }.forEach { (landing, groups) ->
+                val have = supportLines.filter { lcAll(it).contains("landing") == landing }.sumOf { it.qty.toInt().coerceAtLeast(1) }
+                val need = groups.sumOf { it.count }
+                val g = groups.maxBy { it.heightFt }
+                if (have < need) {
+                    val missing = need - have
+                    val size = g.size.coerceAtLeast(if (g.heightFt > facts.max4x4PostFt) 6 else 4)
+                    val (cost, sku) = priceLumber(priceBook, size, g.lengthFt, defaultPostPrice(size, g.lengthFt))
+                    additions += ProposedScopeAddition(
+                        category = "Framing",
+                        itemName = "${size}-in x ${size}-in x ${g.lengthFt}-ft Ground Contact Pressure-Treated Support Posts",
+                        qty = missing.toDouble(), unit = "board", wastePct = 0.0, unitMaterialCost = cost,
+                        laborHours = missing * 3.0, confidence = ConfidenceLevel.MEDIUM, needsVerification = true,
+                        verificationNote = "The deck plan needs $need ${g.what}" + (if (landing) " (4 under each landing)" else " (${takeoff.notes.joinToString(" ")})") + "; the quote has $have." +
+                            if (sku == null) " $PRICE_NOTE" else "",
+                        matchedSkuCode = sku
+                    )
+                    if (size == 6) posts6 += missing else posts4 += missing
+                }
+            }
+            val footingLines = lines.filter { lc(it).contains("footing") }
+            ensure(additions, updates, footingLines, footingLines.sumOf { it.qty }, takeoff.footings.toDouble(),
+                "Excavation and poured concrete footings with rebar for support posts", "Concrete", "each", 45.0, 3.0,
+                "One footing per post: ${takeoff.footings} posts in the deck plan.")
         }
 
         // --- Post caps and bases match the posts ---------------------------------------------
@@ -153,11 +198,11 @@ object DeckChecker {
         // --- Guard posts when there are balusters --------------------------------------------
         val balusters = lines.filter { it.itemName.lowercase(Locale.US).contains("baluster") }.sumOf { it.qty }
         val hasGuardPosts = lines.any { isGuardPost(it) }
-        if (balusters > 0 && !hasGuardPosts) {
+        if (takeoff == null && balusters > 0 && !hasGuardPosts) {
             val guardFt = balusters / 1.05 * facts.balusterSpacingIn / 12.0
             val guardPosts = ceil(guardFt / facts.guardPostSpacingFt).toInt()
             val boards = ceil(guardPosts / 2.0).toInt()
-            val (postCost, postSku) = priceFor(priceBook, listOf("4x4", "10"), 18.00)
+            val (postCost, postSku) = priceLumber(priceBook, 4, 10, 18.00)
             additions += ProposedScopeAddition(
                 category = "Framing",
                 itemName = "4-in x 4-in x 10-ft Ground-Contact PT Lumber for Guard Posts",
@@ -193,6 +238,7 @@ object DeckChecker {
         val stringerLen = stringerLine?.let { stockLengthFt(it.itemName) }
         val connectorQty = lines.filter { it.itemName.lowercase(Locale.US).contains("stringer connector") }.sumOf { it.qty }
         val flights = when {
+            takeoff != null -> takeoff.handrails.size
             connectorQty >= 4 -> (connectorQty / 4).toInt()
             stringerLine != null -> (stringerLine.qty / 4).toInt()
             else -> 0
@@ -226,10 +272,13 @@ object DeckChecker {
             }
         }
 
+        // --- Everything else the plan needs ------------------------------------------------------
+        if (plan != null && takeoff != null) comparePlan(lines, plan, takeoff, facts, priceBook, additions, updates, warnings)
+
         // --- Scope promises with no priced line ---------------------------------------------
         warnings += promiseWarnings(scopeNarrative, lines, additions)
 
-        return DeckCheckResult(additions = additions, updates = updates, warnings = warnings, factsNote = facts.sourceLine())
+        return DeckCheckResult(additions = additions, updates = updates, warnings = warnings, factsNote = facts.sourceLine(), plan = plan)
     }
 
     // ------------------------------------------------------------------------------------------
@@ -282,7 +331,8 @@ object DeckChecker {
     private val guardWords = Regex("""\b(guard|rail(ing)?)\s+posts?\b""")
 
     fun isGuardPost(line: EstimateLineItemEntity): Boolean =
-        guardWords.containsMatchIn(lcAll(line)) && !isPostCap(line) && !isPostBase(line) && !isHandrail(line)
+        guardWords.containsMatchIn(lcAll(line)) && !isPostCap(line) && !isPostBase(line) && !isHandrail(line) &&
+            !Regex("""\b(bolts?|screws?|lags?|brackets?|kits?|connectors?)\b""").containsMatchIn(lc(line))
 
     fun isSupportPost(line: EstimateLineItemEntity): Boolean {
         val name = lc(line)
@@ -292,7 +342,8 @@ object DeckChecker {
         if (Regex("""\b(cap|base|bracket|anchor|tie|connector|brac(e|ing))\b""").containsMatchIn(name)) return false
         return name.contains("post") ||
             Regex("""\b(landing|support|structural|deck)\s+posts?\b""").containsMatchIn(all) ||
-            all.contains("posts to grade")
+            all.contains("posts to grade") ||
+            Regex("""\b\d+\s+posts?\s+(?:for|under|supporting|at)\b""").containsMatchIn(line.verificationNote.lowercase(Locale.US))
     }
 
     fun isPostCap(line: EstimateLineItemEntity): Boolean {
@@ -373,6 +424,229 @@ object DeckChecker {
 
     fun stockUp(feet: Double, lengths: List<Int> = DeckFacts.DEFAULT.stockLengthsFt): Int =
         lengths.sorted().firstOrNull { it >= feet - 0.001 } ?: ceil(feet).toInt()
+
+    // --- Deck plan takeoff -----------------------------------------------------------------------
+
+    /** The height a support post line carries, from the plan: landing posts carry the landing, others the top level. */
+    private fun planHeight(plan: DeckPlan, line: EstimateLineItemEntity): Double? {
+        val t = lcAll(line)
+        if (t.contains("landing")) return plan.landings.maxOfOrNull { it.heightFt }
+        plan.levels.firstOrNull { t.contains(it.name.lowercase(Locale.US) + " deck") }?.let { return it.heightFt }
+        return plan.levels.maxOfOrNull { it.heightFt }
+    }
+
+    /**
+     * Makes sure the quote has [need] of something. No matching line: add one. Too little: raise the biggest
+     * matching line by what's missing ([perUnit] = how much of [need] one unit of a line covers, e.g. its length
+     * for lumber counted in feet). Lines already changed by another rule are left alone.
+     */
+    private fun ensure(
+        additions: MutableList<ProposedScopeAddition>,
+        updates: MutableList<ProposedScopeQuantityUpdate>,
+        matched: List<EstimateLineItemEntity>,
+        have: Double,
+        need: Double,
+        addName: String,
+        category: String,
+        unit: String,
+        cost: Double,
+        laborEach: Double,
+        why: String,
+        perUnit: (EstimateLineItemEntity) -> Double = { 1.0 },
+        addQty: Double = need,
+        confidence: ConfidenceLevel = ConfidenceLevel.MEDIUM,
+        sku: String? = null
+    ) {
+        if (need <= 0.0 || have >= need - 1e-6) return
+        if (matched.isEmpty()) {
+            if (additions.any { it.itemName == addName }) return
+            additions += ProposedScopeAddition(
+                category = category, itemName = addName, qty = ceil(addQty - 1e-9), unit = unit, wastePct = 0.0,
+                unitMaterialCost = cost, laborHours = ceil(addQty - 1e-9) * laborEach, confidence = confidence,
+                needsVerification = sku == null, verificationNote = why + if (sku == null) " $PRICE_NOTE" else "",
+                matchedSkuCode = sku
+            )
+            return
+        }
+        val line = matched.maxBy { it.qty * perUnit(it) }
+        if (updates.any { it.lineItemId == line.id }) return
+        val per = perUnit(line).takeIf { it > 0 } ?: 1.0
+        val newQty = line.qty + ceil((need - have) / per - 1e-9)
+        updates += qtyUpdate(line, newQty, "$why The quote has ${fmt(have)}, the plan needs ${fmt(need)}.")
+    }
+
+    private fun lumberLf(line: EstimateLineItemEntity): Double = stockLengthFt(line.itemName) ?: 0.0
+
+    private fun isDecking(line: EstimateLineItemEntity): Boolean {
+        val n = lc(line)
+        if (n.contains("screw") || n.contains("tape") || n.contains("clip") || n.contains("fastener")) return false
+        return n.contains("deck board") || n.contains("decking") ||
+            (lumberDepth(line.itemName) == 6 && Regex("""\b(decking|deck boards?|treads?)\b""").containsMatchIn(line.verificationNote.lowercase(Locale.US)))
+    }
+
+    private fun isWoodRail(line: EstimateLineItemEntity): Boolean =
+        lumberDepth(line.itemName) == 4 && Regex("""\b(top|bottom|guard)\s+rails?\b|\brails?\b""").containsMatchIn(lcAll(line)) && !isHandrail(line)
+
+    /** Everything else the plan needs: framing, hangers and ties, ledger parts, decking, stairs, guards. */
+    private fun comparePlan(
+        lines: List<EstimateLineItemEntity>,
+        plan: DeckPlan,
+        t: DeckTakeoff.Takeoff,
+        facts: DeckFacts,
+        priceBook: List<PriceBookItemEntity>,
+        additions: MutableList<ProposedScopeAddition>,
+        updates: MutableList<ProposedScopeQuantityUpdate>,
+        warnings: MutableList<String>
+    ) {
+        val stock = { ft: Double -> stockUp(ft, facts.stockLengthsFt) }
+        val levelWords = plan.levels.joinToString(" + ") { "${DeckPlan.n(it.widthFt)}x${DeckPlan.n(it.depthFt)}" }
+
+        // Framing lumber, by size, in linear feet (joists, rims, ledgers, beams)
+        val other = { l: EstimateLineItemEntity -> isDecking(l) || isStringer(l) || isWoodRail(l) || isHandrail(l) || isGuardPost(l) }
+        t.framingLf.forEach { (size, need) ->
+            val matched = lines.filter { lumberDepth(it.itemName) == size && !other(it) }
+            val have = matched.sumOf { it.qty * lumberLf(it) }
+            val len = stock(plan.levels.maxOf { it.widthFt }.coerceAtMost(16.0))
+            val (cost, sku) = priceLumber(priceBook, size, len, 1.6 * len)
+            ensure(additions, updates, matched, have, need,
+                "2-in x $size-in x $len-ft Ground-Contact PT Lumber", "Framing", "board", cost, 0.5,
+                "Framing for $levelWords: ${t.joists} joists ${plan.joistOcIn} in on center, rims, ledgers and ${plan.levels.first().beamPlies}-ply beams " +
+                    "come to about ${fmt(need)} ft of 2x$size.",
+                perUnit = ::lumberLf, addQty = need / len, sku = sku)
+        }
+
+        // Joist hangers at the ledger, hurricane ties where joists sit on a beam
+        val hangerLines = lines.filter { lc(it).contains("hanger") && !lc(it).contains("bracket") }
+        val joistSize = plan.levels.first().joist
+        ensure(additions, updates, hangerLines, hangerLines.sumOf { it.qty }, t.hangers.toDouble(),
+            "Simpson Strong-Tie LUS2${joistSize}Z ZMAX Galvanized Face-Mount Joist Hanger for 2x$joistSize", "Hardware", "each", 2.5, 0.1,
+            "One hanger per joist at the ledger (${t.hangers} joists hang off ledgers), each filled with every nail hole.",
+            confidence = ConfidenceLevel.HIGH)
+        val tieLines = lines.filter { lc(it).contains("hurricane") || Regex("""\bh(1|2\.5a?|8|10a?)z?\b""").containsMatchIn(lc(it)) }
+        ensure(additions, updates, tieLines, tieLines.sumOf { it.qty }, t.hurricaneTies.toDouble(),
+            "Simpson Strong-Tie H2.5A ZMAX Hurricane Tie", "Hardware", "each", 1.0, 0.08,
+            "One tie where each joist crosses a beam (${t.hurricaneTies}).")
+
+        // Ledger: flashing and structural fasteners
+        if (t.flashingPieces > 0) {
+            val flashLines = lines.filter { lc(it).contains("flashing") }
+            ensure(additions, updates, flashLines, flashLines.sumOf { it.qty }, t.flashingPieces.toDouble(),
+                "10-ft Galvanized Z Flashing for Deck Ledger Board", "Roofing", "each", 12.0, 0.25,
+                "Ledger flashing, ${t.flashingPieces} pieces of 10 ft along the ledgers.")
+            val ledgerFastLines = lines.filter { (lc(it).contains("screw") || lc(it).contains("lag") || lc(it).contains("bolt")) && lcAll(it).contains("ledger") }
+            if (ledgerFastLines.isEmpty()) ensure(additions, updates, emptyList(), 0.0, t.ledgerFasteners.toDouble(),
+                "1/2-in Structural Ledger Screws (50 Pack)", "Fasteners", "box", 90.0, 1.0,
+                "Ledger fastened 2 per 16 in, staggered: about ${t.ledgerFasteners} screws.", addQty = ceil(t.ledgerFasteners / 50.0))
+        }
+        val tapeLines = lines.filter { lc(it).contains("tape") && lcAll(it).contains("joist") }
+        ensure(additions, updates, tapeLines, tapeLines.sumOf { it.qty }, t.tapeRolls.toDouble(),
+            "Joist Protection Butyl Tape 1-5/8-in x 50-ft", "Decking", "roll", 22.0, 0.4,
+            "Joist tape over every joist and beam: ${t.tapeRolls} rolls of 50 ft.")
+
+        // Decking and treads, linear feet
+        val dr = facts.decking(plan.decking)
+        val deckLines = lines.filter { isDecking(it) }
+        val deckLen = stock(plan.levels.maxOf { it.widthFt }.coerceAtMost(16.0))
+        val deckName = if (plan.decking == DeckFacts.Decking.WOOD) "Severe Weather 2-in x 6-in x $deckLen-ft Above-Ground PT Decking"
+            else "${plan.decking.label} Deck Board $deckLen-ft"
+        ensure(additions, updates, deckLines, deckLines.sumOf { it.qty * lumberLf(it) }, t.deckingLf,
+            deckName, "Decking", "board", if (plan.decking == DeckFacts.Decking.WOOD) 1.4 * deckLen else 4.0 * deckLen, 0.25,
+            "Decking ${fmt(t.deckingSqFt)} sq ft with treads: boards ${fmt(dr.boardFaceIn)} in on center + 10% waste, plus ${t.treads} treads of 2 boards " +
+                "= about ${fmt(t.deckingLf)} ft.",
+            perUnit = ::lumberLf, addQty = t.deckingLf / deckLen)
+        val fastLines = lines.filter { l ->
+            val n = lc(l)
+            (n.contains("deck screw") || n.contains("hidden") || n.contains("clip")) && !n.contains("ledger")
+        }
+        ensure(additions, updates, fastLines, fastLines.sumOf { it.qty }, t.fastenerBoxes.toDouble(),
+            dr.fastener, "Fasteners", dr.fastenerUnit, 40.0, 1.0,
+            "${plan.decking.label} decking: one ${dr.fastenerUnit} per ${fmt(dr.sqFtPerBox)} sq ft, ${fmt(t.deckingSqFt)} sq ft.")
+
+        // Stairs: stringers (count and length) and their connectors
+        if (t.stringers.isNotEmpty()) {
+            val stringerLines = lines.filter { isStringer(it) }
+            val needCount = t.stringers.sumOf { it.count }
+            val needLen = t.stringers.maxOf { it.lengthFt }
+            ensure(additions, updates, stringerLines, stringerLines.sumOf { it.qty }, needCount.toDouble(),
+                "Severe Weather 2-in x 12-in x $needLen-ft Ground-Contact PT Lumber (Stair Stringers)", "Framing", "board", 3.0 * needLen, 1.0,
+                "${t.stringers.size} flights, ${t.stringers.joinToString(" + ") { "${it.count}" }} stringers " +
+                    "(${fmt(facts.decking(plan.decking).stringerOcIn)} in on center for ${plan.decking.label.lowercase()} treads).")
+            stringerLines.forEach { l ->
+                val len = stockLengthFt(l.itemName) ?: return@forEach
+                if (len + 1e-9 < needLen) warnings += "${shortName(l)}: ${fmt(len)}-ft stringers are short; the longest flight needs about $needLen ft."
+            }
+            val connLines = lines.filter { lc(it).contains("stringer connector") || Regex("""\blscz\b""").containsMatchIn(lc(it)) }
+            ensure(additions, updates, connLines, connLines.sumOf { it.qty }, needCount.toDouble(),
+                "Simpson Strong-Tie LSCZ ZMAX Adjustable Stair Stringer Connector", "Hardware", "each", 6.0, 0.25,
+                "One connector at the top of each stringer ($needCount).")
+        }
+
+        // Guards: posts (2 per 10-ft board), bolts, and the infill for this railing type
+        if (t.guardFt > 0) {
+            val rr = facts.railing(plan.railing)
+            val guardLines = lines.filter { isGuardPost(it) }
+            val boardsNeed = ceil(t.guardPosts / 2.0)
+            val (postCost, postSku) = priceLumber(priceBook, 4, 10, 18.0)
+            val guardWhy = "${fmt(t.guardFt)} ft of guard (open deck and landing edges past the stairs, both sides of each flight), " +
+                "posts ${fmt(rr.postSpacingFt)} ft apart: ${t.guardPosts} guard posts, 2 per 10-ft board."
+            val haveBoards = guardLines.sumOf { if (it.unit.lowercase(Locale.US).startsWith("board")) it.qty else it.qty / 2.0 }
+            ensure(additions, updates, guardLines, haveBoards, boardsNeed,
+                "4-in x 4-in x 10-ft Ground-Contact PT Lumber for Guard Posts", "Framing", "board", postCost, 1.5, guardWhy, sku = postSku)
+            // A guard post board priced far above lumber is a price-book mix-up
+            guardLines.filter { it.unitMaterialCost > 3 * postCost && it.unit.lowercase(Locale.US).startsWith("board") }.forEach { l ->
+                val i = updates.indexOfFirst { it.lineItemId == l.id }
+                val why = "A 4x4x10 board is about ${EstimateCalculator.formatCurrency(postCost)}, not ${EstimateCalculator.formatCurrency(l.unitMaterialCost)}."
+                if (i >= 0) updates[i] = updates[i].copy(newUnitMaterialCost = postCost, reason = updates[i].reason + " " + why)
+                else updates += qtyUpdate(l, l.qty, why).copy(newUnitMaterialCost = postCost)
+            }
+            val boltLines = lines.filter { lc(it).contains("bolt") && lcAll(it).contains("guard") }
+            ensure(additions, updates, boltLines, boltLines.sumOf { it.qty }, t.guardPosts.toDouble(),
+                "1/2-in x 8-in Hot-Dip Galvanized Hex Bolts with Nuts and Washers (2-Pack) for Guard Posts", "Fasteners", "box", 6.0, 0.0,
+                "2 through-bolts per guard post, ${t.guardPosts} posts.", confidence = ConfidenceLevel.HIGH)
+            if (rr.balusters) {
+                val balLines = lines.filter { lc(it).contains("baluster") }
+                ensure(additions, updates, balLines, balLines.sumOf { it.qty }, t.balusters.toDouble(),
+                    "2-in x 2-in x 42-in Pressure-Treated Wood Deck Balusters", "Framing", "each", 2.5, 0.05,
+                    "${fmt(t.guardFt)} ft of guard at ${fmt(facts.balusterSpacingIn)} in on center + 5%: ${t.balusters} balusters.")
+            }
+            if (rr.woodRails) {
+                val railLines = lines.filter { isWoodRail(it) }
+                ensure(additions, updates, railLines, railLines.sumOf { it.qty * lumberLf(it) }, t.railLf,
+                    "Severe Weather 2-in x 4-in x 12-ft Ground-Contact PT Lumber (Guard Top and Bottom Rails)", "Framing", "board", 9.0, 0.3,
+                    "Top and bottom 2x4 rails the balusters fasten to: about ${fmt(t.railLf)} ft with 10% waste.",
+                    perUnit = ::lumberLf, addQty = t.railLf / 12.0)
+            }
+            if (rr.cableRuns > 0) {
+                val cableLines = lines.filter { lc(it).contains("cable") }
+                ensure(additions, updates, cableLines, cableLines.sumOf { it.qty }, ceil(t.cableLf),
+                    rr.infill, "Railing", "ft", 1.2, 0.02, "${rr.cableRuns} cable runs along ${fmt(t.guardFt)} ft + 10%.")
+            }
+            if (rr.sectionFt > 0) {
+                val secLines = lines.filter { lc(it).contains("panel") || lc(it).contains("section") }
+                ensure(additions, updates, secLines, secLines.sumOf { it.qty }, t.sections.toDouble(),
+                    rr.infill, "Railing", "each", 150.0, 1.0, "${t.sections} sections of ${fmt(rr.sectionFt)} ft or less between posts.")
+            }
+        }
+
+        // Handrails: one per flight (length is checked above)
+        if (t.handrails.isNotEmpty()) {
+            val rails = lines.filter { isHandrail(it) }
+            val len = t.handrails.max()
+            ensure(additions, updates, rails, rails.sumOf { it.qty }, t.handrails.size.toDouble(),
+                "ADA Compliant 1-1/2-in x $len-ft Round Pressure Treated Exterior Graspable Handrail", "Framing", "each", 3.75 * len, 1.0,
+                "One continuous graspable handrail per flight (${t.handrails.size} flights).")
+        }
+    }
+
+    /** Price of a piece of lumber by its square or 2x size and stock length, from the price book when it has that exact piece. */
+    private fun priceLumber(priceBook: List<PriceBookItemEntity>, size: Int, lengthFt: Int, default: Double): Pair<Double, String?> {
+        val hit = priceBook.firstOrNull { pb ->
+            pb.unitCost > 0.0 && stockLengthFt(pb.itemName)?.toInt() == lengthFt &&
+                (if (size == 4 || size == 6) squareSize(pb.itemName) == size else lumberDepth(pb.itemName) == size) &&
+                !Regex("""\b(cap|base|bracket|tie|hanger|connector|pack|box|kit)\b""").containsMatchIn(pb.itemName.lowercase(Locale.US))
+        }
+        return if (hit != null) hit.unitCost to hit.lowes_item_number else default to null
+    }
 
     private fun defaultPostPrice(size: Int, length: Int): Double =
         if (size == 6) 4.75 * length else 1.85 * length
