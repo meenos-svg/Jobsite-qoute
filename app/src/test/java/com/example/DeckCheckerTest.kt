@@ -58,8 +58,9 @@ class DeckCheckerTest {
         val r = DeckChecker.check(twoStoryDeck(), address, scope)
         // 4 main posts + 4 landing posts now 6x6 = 8; no 6x6 caps yet, 4 6x6 bases already
         assertEquals(8.0, r.additions.single { it.itemName.contains("LPC6Z") }.qty, 0.0)
-        assertEquals(4.0, r.additions.single { it.itemName.contains("ABU66Z") }.qty, 0.0)
-        assertTrue(r.warnings.any { it.contains("4x4 post cap and post base lines are no longer needed") })
+        assertEquals(8.0, r.updates.single { it.itemName.contains("6x6 ZMAX") }.newQty, 0.0) // the 4 bases there + 4 more
+        assertEquals(0.0, r.updates.single { it.itemName.contains("E-Z Base") }.newQty, 0.0)
+        assertEquals(0.0, r.updates.single { it.itemName.contains("LPC4Z") }.newQty, 0.0)
     }
 
     @Test

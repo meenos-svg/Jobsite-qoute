@@ -3804,7 +3804,56 @@ class JobSiteViewModel(
             // The deck plan saved by hand for this quote, else the one read from the quote's own notes
             val plan = com.example.data.DeckPlanStore.load(targetId)
                 ?: com.example.domain.DeckPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle)
-            val result = com.example.domain.DeckChecker.check(
+            val jobText = lines.joinToString(" ") { it.itemName + " " + it.verificationNote }
+            val isDeck = com.example.domain.EstimatingRules.isDeckJob(jobText)
+            val isDoor = !isDeck && (lines.any { com.example.domain.DoorPlanReader.isDoorUnit(it) } ||
+                com.example.domain.DoorChecker.isDoorJob(estimate.projectTitle))
+            val result = if (isDoor) {
+                // Door jobs: the opening list saved by hand, else the one read from the door lines
+                com.example.domain.DoorChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    scopeNarrative = estimate.proposalScopeNarrative,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadDoor(targetId)
+                        ?: com.example.domain.DoorPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.proposalScopeNarrative)
+                )
+            } else if (!isDeck && com.example.domain.RoofChecker.isRoofJob(jobText + " " + estimate.projectTitle)) {
+                com.example.domain.RoofChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadRoof(targetId)
+                        ?: com.example.domain.RoofPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
+                )
+            } else if (!isDeck && com.example.domain.FloorChecker.isFloorJob(jobText + " " + estimate.projectTitle) &&
+                !com.example.domain.RoomChecker.isRoomJob(estimate.projectTitle)) {
+                com.example.domain.FloorChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadFloor(targetId)
+                        ?: com.example.domain.FloorPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
+                )
+            } else if (!isDeck && com.example.domain.SidingChecker.isSidingJob(jobText + " " + estimate.projectTitle)) {
+                // Siding jobs: the wall list saved by hand, else the one read from the quote
+                com.example.domain.SidingChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadSiding(targetId)
+                        ?: com.example.domain.SidingPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
+                )
+            } else if (!isDeck && com.example.domain.RoomChecker.isRoomJob(jobText + " " + estimate.projectTitle)) {
+                // Drywall and paint jobs: the room list saved by hand, else the one read from the quote
+                com.example.domain.RoomChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadRooms(targetId)
+                        ?: com.example.domain.RoomPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
+                )
+            } else com.example.domain.DeckChecker.check(
                 lines = lines,
                 clientName = estimate.clientName,
                 scopeNarrative = estimate.proposalScopeNarrative,
@@ -3832,6 +3881,45 @@ class JobSiteViewModel(
 
     fun dismissDeckCheck() {
         _deckCheck.value = null
+    }
+
+    /** Saves a roof plan or floor list typed in the check window (null = back to the one read from the quote), then checks again. */
+    fun saveRoofPlan(plan: com.example.domain.RoofPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveRoof(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
+    }
+
+    fun saveFloorPlan(plan: com.example.domain.FloorPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveFloor(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
+    }
+
+    /** Saves the wall list typed in the check window ([plan] null = back to the one read from the quote), then checks again. */
+    fun saveSidingPlan(plan: com.example.domain.SidingPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveSiding(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
+    }
+
+    /** Saves the room list typed in the check window ([plan] null = back to the one read from the quote), then checks again. */
+    fun saveRoomPlan(plan: com.example.domain.RoomPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveRooms(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
+    }
+
+    /** Saves the opening list typed in the check window ([plan] null = back to the one read from the quote), then checks again. */
+    fun saveDoorPlan(plan: com.example.domain.DoorPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveDoor(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
     }
 
     /** Saves the deck plan typed in the deck check window ([plan] null = back to the one read from the quote), then checks again. */

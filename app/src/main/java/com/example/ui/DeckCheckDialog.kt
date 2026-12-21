@@ -23,11 +23,16 @@ fun DeckCheckDialog(
     result: DeckCheckResult,
     onApply: () -> Unit,
     onClose: () -> Unit,
-    onEditPlan: () -> Unit = {}
+    onEditPlan: () -> Unit = {},
+    onEditDoors: () -> Unit = {},
+    onEditRooms: () -> Unit = {},
+    onEditSiding: () -> Unit = {},
+    onEditRoof: () -> Unit = {},
+    onEditFloor: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Deck check") },
+        title = { Text(result.kind.title) },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -36,13 +41,51 @@ fun DeckCheckDialog(
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
-                Text("Deck plan", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    result.plan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
-                        ?: "None yet. The check only fixes known mistakes until it has one.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                TextButton(onClick = onEditPlan) { Text(if (result.plan == null) "Type in the deck plan" else "Change the deck plan") }
+                if (result.kind == com.example.domain.CheckKind.ROOF) {
+                    Text("Roof", style = MaterialTheme.typography.titleSmall)
+                    Text(result.roofPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet: the quote gives no footprint or squares.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditRoof) { Text(if (result.roofPlan == null) "Type in the roof" else "Change the roof") }
+                } else if (result.kind == com.example.domain.CheckKind.FLOOR) {
+                    Text("Floors", style = MaterialTheme.typography.titleSmall)
+                    Text(result.floorPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet: the quote gives no room sizes or floor area.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditFloor) { Text(if (result.floorPlan == null) "Type in the floors" else "Change the floors") }
+                } else if (result.kind == com.example.domain.CheckKind.SIDING) {
+
+                    Text("Walls", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        result.sidingPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                            ?: "None yet: the quote gives no wall sizes or area.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = onEditSiding) { Text(if (result.sidingPlan == null) "Type in the walls" else "Change the walls") }
+                } else if (result.kind == com.example.domain.CheckKind.ROOMS) {
+
+                    Text("Rooms", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        result.roomPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                            ?: "None yet: the quote gives no room sizes.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = onEditRooms) { Text(if (result.roomPlan == null) "Type in the rooms" else "Change the rooms") }
+                } else if (result.isDoorCheck) {
+                    Text("Openings", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        result.doorPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                            ?: "None yet: the quote names no door sizes.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = onEditDoors) { Text(if (result.doorPlan == null) "Type in the openings" else "Change the openings") }
+                } else {
+                    Text("Deck plan", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        result.plan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                            ?: "None yet. The check only fixes known mistakes until it has one.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = onEditPlan) { Text(if (result.plan == null) "Type in the deck plan" else "Change the deck plan") }
+                }
                 result.factsNote?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

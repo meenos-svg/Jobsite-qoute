@@ -1445,15 +1445,66 @@ fun EstimateTabScreen(
 
     // Opens by itself after AI changes are applied when the rules find something to fix
     var deckPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var doorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var roomPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var sidingPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var roofPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var floorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     deckCheck?.let { result ->
-        if (!showRefineQuote && deckPlanEditing == null) {
+        if (!showRefineQuote && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
+            roofPlanEditing == null && floorPlanEditing == null) {
             DeckCheckDialog(
                 result = result,
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
-                onEditPlan = { deckPlanEditing = result }
+                onEditPlan = { deckPlanEditing = result },
+                onEditDoors = { doorPlanEditing = result },
+                onEditRooms = { roomPlanEditing = result },
+                onEditSiding = { sidingPlanEditing = result },
+                onEditRoof = { roofPlanEditing = result },
+                onEditFloor = { floorPlanEditing = result }
             )
         }
+    }
+    roofPlanEditing?.let { result ->
+        RoofPlanDialog(
+            start = result.roofPlan,
+            onSave = { plan -> roofPlanEditing = null; viewModel.saveRoofPlan(plan) },
+            onUseQuote = { roofPlanEditing = null; viewModel.saveRoofPlan(null) },
+            onClose = { roofPlanEditing = null }
+        )
+    }
+    floorPlanEditing?.let { result ->
+        FloorPlanDialog(
+            start = result.floorPlan,
+            onSave = { plan -> floorPlanEditing = null; viewModel.saveFloorPlan(plan) },
+            onUseQuote = { floorPlanEditing = null; viewModel.saveFloorPlan(null) },
+            onClose = { floorPlanEditing = null }
+        )
+    }
+    sidingPlanEditing?.let { result ->
+        SidingPlanDialog(
+            start = result.sidingPlan,
+            onSave = { plan -> sidingPlanEditing = null; viewModel.saveSidingPlan(plan) },
+            onUseQuote = { sidingPlanEditing = null; viewModel.saveSidingPlan(null) },
+            onClose = { sidingPlanEditing = null }
+        )
+    }
+    roomPlanEditing?.let { result ->
+        RoomPlanDialog(
+            start = result.roomPlan,
+            onSave = { plan -> roomPlanEditing = null; viewModel.saveRoomPlan(plan) },
+            onUseQuote = { roomPlanEditing = null; viewModel.saveRoomPlan(null) },
+            onClose = { roomPlanEditing = null }
+        )
+    }
+    doorPlanEditing?.let { result ->
+        DoorPlanDialog(
+            start = result.doorPlan,
+            onSave = { plan -> doorPlanEditing = null; viewModel.saveDoorPlan(plan) },
+            onUseQuote = { doorPlanEditing = null; viewModel.saveDoorPlan(null) },
+            onClose = { doorPlanEditing = null }
+        )
     }
     deckPlanEditing?.let { result ->
         DeckPlanDialog(

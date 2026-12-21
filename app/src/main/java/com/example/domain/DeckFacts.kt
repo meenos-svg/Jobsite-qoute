@@ -24,8 +24,12 @@ data class DeckFacts(
     val base4: String = "ABU44Z",
     /** Guard posts go this far apart along the railing. */
     val guardPostSpacingFt: Double = 5.0,
-    /** Balusters on center, in inches. */
-    val balusterSpacingIn: Double = 5.0,
+    /** Phillip's own gap between balusters: a 2x4 block on edge as the spacer = 3.5 in. */
+    val balusterGapIn: Double = 3.5,
+    /** Code limit on the gap (IRC: a 4 in sphere must not pass). [balusterGapIn] is held under it. */
+    val balusterMaxGapIn: Double = 4.0,
+    /** Baluster width: a 2x2 is 1.5 in. */
+    val balusterWidthIn: Double = 1.5,
     val handrailBracketsPerFlight: Int = 3,
     /** Takeoff rules by decking material ([DeckTakeoff]). Verax cards "<word>decking <kind>" change them. */
     val decking: Map<Decking, DeckingRule> = Decking.entries.associateWith { it.builtIn },
@@ -34,6 +38,9 @@ data class DeckFacts(
     /** The facts that came from Verax cards ("4x4 max height", "6x6 cap", ...); empty when all are built in. */
     val fromVeraxNames: List<String> = emptyList()
 ) {
+    /** Balusters on center: width + gap, the gap never over the code limit. */
+    val balusterSpacingIn: Double get() = balusterWidthIn + minOf(balusterGapIn, balusterMaxGapIn)
+
     /** One line for the deck check window: where its facts came from. */
     fun sourceLine(): String? = when {
         fromVeraxNames.isEmpty() -> null
@@ -138,7 +145,19 @@ data class DeckFacts(
             connector("fourbyfour", "cap", '4', "4x4 cap") { f.copy(cap4 = it) }
             connector("fourbyfour", "base", '4', "4x4 base") { f.copy(base4 = it) }
             card("guardpost", "spacing")?.let { c -> feet(c.text)?.takeIf { it in 2.0..8.0 }?.let { f = f.copy(guardPostSpacingFt = it); names += "guard post spacing" } }
-            card("baluster", "spacing")?.let { c -> inches(c.text)?.takeIf { it in 3.0..5.5 }?.let { f = f.copy(balusterSpacingIn = it); names += "baluster spacing" } }
+            card("baluster", "maxgap")?.let { c -> inches(c.text)?.takeIf { it in 2.0..4.0 }?.let { f = f.copy(balusterMaxGapIn = it); names += "baluster max gap" } }
+            card("baluster", "width")?.let { c -> inches(c.text)?.takeIf { it in 0.75..3.5 }?.let { f = f.copy(balusterWidthIn = it); names += "baluster width" } }
+            card("baluster", "gap")?.let { c -> inches(c.text)?.takeIf { it in 1.0..4.0 }?.let { f = f.copy(balusterGapIn = it); names += "baluster gap" } }
+            // An older "baluster spacing" card: 4 in or less is the code gap (the 4 in sphere); 4.5 to 6 in is on center
+            card("baluster", "spacing")?.let { c ->
+                inches(c.text)?.let { x ->
+                    when {
+                        x in 2.0..4.0 && "baluster max gap" !in names -> { f = f.copy(balusterMaxGapIn = x); names += "baluster max gap" }
+                        x in 4.5..5.5 && "baluster gap" !in names -> { f = f.copy(balusterGapIn = x - f.balusterWidthIn); names += "baluster gap" }
+                        else -> Unit
+                    }
+                }
+            }
             card("handrail", "brackets")?.let { c ->
                 Regex("""\d+""").find(c.text)?.value?.toIntOrNull()?.takeIf { it in 2..10 }?.let { f = f.copy(handrailBracketsPerFlight = it); names += "handrail brackets" }
             }
@@ -176,7 +195,9 @@ data class DeckFacts(
                 "4x4 cap" to Card("fourbyfour", "cap", f.cap4),
                 "4x4 base" to Card("fourbyfour", "base", f.base4),
                 "guard post spacing" to Card("guardpost", "spacing", "${n(f.guardPostSpacingFt)} feet"),
-                "baluster spacing" to Card("baluster", "spacing", "${n(f.balusterSpacingIn)} inches"),
+                "baluster gap" to Card("baluster", "gap", "${n(f.balusterGapIn)} inches"),
+                "baluster max gap" to Card("baluster", "maxgap", "${n(f.balusterMaxGapIn)} inches"),
+                "baluster width" to Card("baluster", "width", "${n(f.balusterWidthIn)} inches"),
                 "handrail brackets" to Card("handrail", "brackets", "${f.handrailBracketsPerFlight} per flight"),
             )
         }
