@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicReference
 private const val TAG = "GeminiAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
 private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+// Room for deck takeoffs and quote checks, which add hardware and connector lines.
+private const val SCOPE_MAX_OUTPUT_TOKENS = 8192
 private val SCOPE_EXTRACTION_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(120_000L)
 private val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS: Long get() = LocalAi.scaleTimeout(70_000L)
 private val PRIMARY_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
@@ -504,6 +506,9 @@ class GeminiAiService {
                                 description = "Specific, clear deliverable bullet written in professional contractor proposal language"
                             ),
                             description = "2 to 5 concrete work deliverables for this phase"
+                        ),
+                        "working_days" to Schema.double(
+                            description = "Working days for this phase on a 2-person crew, 8-hour days; whole or half days"
                         )
                     )
                 ),
@@ -513,7 +518,7 @@ class GeminiAiService {
                 description = "Concise statement covering surface/floor protection, jobsite safety, and broom-clean debris removal"
             ),
             "estimated_schedule_note" to Schema.string(
-                description = "Realistic estimated working duration based on total crew labor hours (e.g., 'Estimated 2–3 working days on site, subject to material availability and inspections')"
+                description = "One short sentence on what can move the dates (weather, inspections, material delivery); no day counts, the app lists them"
             ),
             "assumptions_and_exclusions" to Schema.array(
                 items = Schema.string(
@@ -587,7 +592,7 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = scopeResponseSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -601,7 +606,7 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = scopeResponseSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS
             }
         )
     }
@@ -612,7 +617,7 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = scopeModificationResponseSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -626,7 +631,7 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = scopeModificationResponseSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS
             }
         )
     }
@@ -769,9 +774,11 @@ class GeminiAiService {
             priceBook = priceBook,
             limit = if (LocalAi.isOn) 40 else 80
         )
+        val jobText = listOf(projectTitle, scopeNotes, photoCaptions.joinToString(" ")).joinToString(" ")
+        val maxLineItems = com.example.domain.EstimatingRules.maxLineItemsFor(jobText)
         val promptText = buildString {
             appendLine("You are a senior residential construction estimator performing a fast field walkthrough takeoff.")
-            appendLine("Analyze the attached jobsite photos and field notes and return a practical JSON scope of 5 to 25 line items.")
+            appendLine("Analyze the attached jobsite photos and field notes and return a practical JSON scope of 5 to $maxLineItems line items.")
             appendLine("Rules:")
             appendLine("- The Field Scope Notes are the contractor's explicit scope and take priority over the photos. EVERY fixture, material, and task named in the notes MUST appear as its own line item(s). Never drop something the notes mention, even if it is not visible in a photo or not in the Price Book.")
             appendLine("- For each thing being replaced, include removal/demo and disposal of the existing item as well as the new item and its installation (e.g., tear out old tub, haul away, install new tub).")
@@ -782,10 +789,12 @@ class GeminiAiService {
             appendLine("- Provide realistic total labor_hours for installing each line item.")
             appendLine("- Set confidence to 'high' when clearly visible or stated, 'medium' when inferred from standard code, and 'low' when uncertain.")
             appendLine("- Set needs_verification = true with a brief verification_note whenever hidden framing, footing depth, exact dimensions, permits, or finishes must be confirmed on site.")
-            appendLine("- When a size, model, or finish is unknown, still add the line item with a typical standard choice (e.g., 60 in alcove tub), mark needs_verification, and ask about it in clarifying_questions.")
+            appendLine("- When a size, model, or finish is unknown, still add the line item with a typical standard choice (e.g., 60 in alcove tub), but set confidence = low, mark needs_verification, and ask about it in clarifying_questions. Never present a guess as certain.")
             appendLine("- clarifying_questions: up to 5 short, specific questions whose answers would change materials or quantities (e.g., tub size and drain side, surround type, wall dimensions). Leave empty if nothing important is missing.")
             appendLine("- estimated_unit_cost: for every material line give a realistic current US big-box retail price per ONE unit (USD). Set is_labor_only = true and estimated_unit_cost = 0 for pure labor lines like demo, removal, haul-away, or install labor.")
             appendLine("- add_on_suggestions: 3 to 5 optional upgrades or commonly forgotten extras the contractor could offer (e.g., shower niche, grab bar, new exhaust fan, upgraded trim kit). Keep these OUT of line_items.")
+            appendLine("Company Estimating Rules (follow these; they override the line-item count if needed to stay within $maxLineItems):")
+            appendLine(com.example.domain.EstimatingRules.promptBlock(jobText))
             if (priceBook.isNotEmpty()) {
                 appendLine("- Check the Company Price Book below FIRST for every material. When a listed item fits, use that item: copy its exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`, use its item_name as the line's item_name, and use its unit. Only write a new item of your own when nothing listed fits, and leave `matched_lowes_item_number` empty for it. Never skip a needed item because it is not in the Price Book.")
             }
@@ -850,7 +859,7 @@ class GeminiAiService {
                             modelName = PRIMARY_MODEL_NAME,
                             parts = restParts,
                             responseSchema = GeminiByokRestClient.scopeResponseSchemaJson(),
-                            maxOutputTokens = 4096,
+                            maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS,
                             useGoogleSearch = false,
                             thinkingLevel = "LOW",
                             timeoutMs = SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS
@@ -868,7 +877,7 @@ class GeminiAiService {
                             modelName = FAST_FALLBACK_MODEL_NAME,
                             parts = restParts,
                             responseSchema = GeminiByokRestClient.scopeResponseSchemaJson(),
-                            maxOutputTokens = 4096,
+                            maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS,
                             useGoogleSearch = false,
                             thinkingLevel = null,
                             timeoutMs = remainingMs
@@ -1449,8 +1458,11 @@ class GeminiAiService {
             appendLine("- Base the scope on the contractor's notes. Do not add work the notes don't describe, beyond normal prep, protection and cleanup.")
             appendLine("- Group the work into 3 to 5 logical sequential phases (e.g., Phase 1: Site Preparation & Protection, Phase 2: Demolition / Rough Work, Phase 3: Primary Installation, Phase 4: Finishing & Final Walkthrough).")
             appendLine("- Room sizes or areas from the notes (e.g., 5x8 bathroom) are fine to mention.")
-            appendLine("- Fill in missing professional details cleanly (e.g., code-compliant installation, work area dust/surface protection, daily tidiness, final broom-clean handoff, realistic schedule window based on total labor hours).")
+            appendLine("- Fill in standard process details only (work area protection, daily tidiness, final broom-clean handoff, realistic schedule window based on total labor hours). Do NOT add materials or components this way.")
+            appendLine(com.example.domain.EstimatingRules.proposalPromptBlock())
             appendLine("- Include any flagged field verification items inside assumptions_and_exclusions along with standard hidden-condition/permit clarifications.")
+            appendLine("- working_days for each phase: days on site for a ${com.example.domain.ProposalTimeline.CREW_SIZE}-person crew working ${com.example.domain.ProposalTimeline.HOURS_PER_DAY}-hour days. Base them on the Total Estimated Labor Hours, and add real waits (concrete cure, footing and framing inspections). Use whole or half days. Do not pad.")
+            appendLine("- estimated_schedule_note: one short sentence on what can move the dates (weather, inspections, material delivery). Do not repeat the day counts; the app lists them.")
             if (emergencyMultiplier > 1.0) {
                 appendLine("- Note clearly in the overview or schedule that this proposal reflects priority/emergency (${emergencyMultiplier}x labor) scheduling.")
             }
@@ -1466,6 +1478,12 @@ class GeminiAiService {
                 appendLine(extraNotes.trim())
             }
             if (totalLaborHours > 0.0) appendLine("Total Estimated Labor Hours (for the schedule window only): $totalLaborHours hrs")
+            if (lineItems.isNotEmpty()) {
+                appendLine()
+                appendLine("Priced Line Items (the ONLY materials and components you may describe; do not list quantities):")
+                lineItems.map { it.itemName.trim() }.filter { it.isNotBlank() }.distinct().take(80)
+                    .forEach { appendLine("- $it") }
+            }
             val verify = lineItems.filter { it.needsVerification }.map { it.verificationNote.ifBlank { "Confirm conditions on site" } }.distinct()
             if (verify.isNotEmpty()) {
                 appendLine()
@@ -1546,6 +1564,7 @@ class GeminiAiService {
                         val pObj = phasesArray.optJSONObject(i) ?: continue
                         val pTitle = pObj.optString("phase_title", "").trim()
                         val pSummary = pObj.optString("summary", "").trim()
+                        val pDays = pObj.optDouble("working_days", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
                         val tasksArr = pObj.optJSONArray("tasks")
                         val tasks = buildList {
                             if (tasksArr != null) {
@@ -1556,7 +1575,7 @@ class GeminiAiService {
                             }
                         }
                         if (pTitle.isNotBlank() || tasks.isNotEmpty()) {
-                            add(ProposalScopePhase(phaseTitle = pTitle, summary = pSummary, tasks = tasks))
+                            add(ProposalScopePhase(phaseTitle = pTitle, summary = pSummary, tasks = tasks, workingDays = pDays))
                         }
                     }
                 }
@@ -1578,7 +1597,8 @@ class GeminiAiService {
                 phases = phases,
                 siteProtectionAndCleanup = protection,
                 estimatedScheduleNote = schedule,
-                assumptionsAndExclusions = exclusions
+                assumptionsAndExclusions = exclusions,
+                minimumWorkingDays = com.example.domain.ProposalTimeline.minimumWorkingDays(totalLaborHours)
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Proposal scope drafting timed out", e)
@@ -2059,6 +2079,19 @@ class GeminiAiService {
             }
         }
 
+        val ruleJobText = cleanInstruction + " " + existingLines.joinToString(" ") { it.itemName }
+        val rulesBlock = com.example.domain.EstimatingRules.promptBlock(ruleJobText)
+        val auditBlock = if (com.example.domain.EstimatingRules.isAuditRequest(cleanInstruction)) {
+            """
+            THIS IS A QUOTE CHECK. The user wants the quote corrected against the Company Estimating Rules:
+            - Add every missing item the rules require to `items_to_add` (with qty, unit, labor_hours, estimated_unit_cost, and the quantity math in verification_note).
+            - Raise any existing quantity that is short to `items_to_update` with the math in `reason` (e.g. "154 -> 278: 110 ln ft guard x 12 / 5 +5%"). Never lower a quantity unless the math clearly shows it is too high.
+            - In assistant_note, give a one-line count: how many items added and how many quantities changed.
+            """.trimIndent()
+        } else {
+            "Apply the Company Estimating Rules to any items you add (include their fasteners and connectors)."
+        }
+
         val promptText = """
             You are a senior construction estimator assisting with a surgical, NON-DESTRUCTIVE update to an active quote.
 
@@ -2069,6 +2102,12 @@ class GeminiAiService {
             4. If the user asks to add materials or tasks that are NOT already in the existing line items (e.g., "Add 3 buckets of joint compound and 2 rolls of drywall tape"), emit ONLY those new items in `items_to_add`.
             5. For every item in `items_to_add`, check the Company Price Book below and set `matched_lowes_item_number` to the EXACT `lowes_item_number` (preserving leading zeros) when a clear match exists; otherwise empty string "".
             6. Keep `waste_pct` at 10 for lumber, decking, drywall, sheathing, and trim; 0 for buckets, rolls, boxes, fasteners, hardware, adhesives, and fixtures.
+            7. A request to check, review, fix, or correct the quote counts as an explicit request to add missing items and update short quantities.
+
+            COMPANY ESTIMATING RULES:
+            $rulesBlock
+
+            $auditBlock
 
             EXISTING SCOPE LINE ITEMS:
             $existingBlock
@@ -2089,7 +2128,7 @@ class GeminiAiService {
                         modelName = PRIMARY_MODEL_NAME,
                         parts = listOf(GeminiRestPart(text = promptText)),
                         responseSchema = GeminiByokRestClient.scopeModificationResponseSchemaJson(),
-                        maxOutputTokens = 4096,
+                        maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS,
                         useGoogleSearch = false,
                         thinkingLevel = "LOW",
                         timeoutMs = AI_TIMEOUT_MS
@@ -2103,7 +2142,7 @@ class GeminiAiService {
                         modelName = FAST_FALLBACK_MODEL_NAME,
                         parts = listOf(GeminiRestPart(text = promptText)),
                         responseSchema = GeminiByokRestClient.scopeModificationResponseSchemaJson(),
-                        maxOutputTokens = 4096,
+                        maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS,
                         useGoogleSearch = false,
                         thinkingLevel = null,
                         timeoutMs = AI_TIMEOUT_MS

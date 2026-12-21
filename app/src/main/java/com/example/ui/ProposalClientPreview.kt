@@ -72,6 +72,7 @@ import com.example.domain.ClientProposalRow
 import com.example.domain.EstimateCalculation
 import com.example.domain.EstimateCalculator
 import com.example.domain.JobChangeOrdersSummary
+import com.example.domain.ProposalContact
 import com.example.domain.ProposalExporter
 import com.example.ui.theme.MonoNumberLarge
 import com.example.ui.theme.MonoNumberMedium
@@ -280,7 +281,8 @@ fun ClientProposalDocumentCard(
     summaryTotalMode: Boolean,
     todayFormatted: String,
     hasValidLogo: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contact: ProposalContact = ProposalContact()
 ) {
     val activeGrandTotal = if (changeOrdersSummary.hasApprovedChangeOrders) {
         changeOrdersSummary.revisedContractTotal
@@ -433,11 +435,19 @@ fun ClientProposalDocumentCard(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Client: ${estimate?.clientName?.ifBlank { "To Be Provided" } ?: "To Be Provided"}",
+                            text = "Client: ${ProposalContact.orBlank(contact.name.ifBlank { estimate?.clientName.orEmpty() })}",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "Job Address: ${estimate?.jobAddress?.ifBlank { "On File" } ?: "On File"}",
+                            text = "Job Address: ${ProposalContact.orBlank(contact.address.ifBlank { estimate?.jobAddress.orEmpty() })}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Phone: ${ProposalContact.orBlank(contact.phone)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Email: ${ProposalContact.orBlank(contact.email)}",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         if (!estimate?.scopeNotes.isNullOrBlank() && estimate.proposalScopeNarrative.isNullOrBlank()) {
@@ -943,6 +953,46 @@ fun ClientProposalDocumentCard(
                         Spacer(Modifier.height(4.dp))
                         Text("Printed Name", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(contact.phone, style = MaterialTheme.typography.bodySmall)
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Client Phone", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(contact.email, style = MaterialTheme.typography.bodySmall)
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Client Email", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1.4f)) {
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Contractor Signature", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(modifier = Modifier.weight(0.8f)) {
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Date", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(modifier = Modifier.fillMaxWidth(0.62f)) {
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Contractor Printed Name & Title", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
 
                 // Contractor Credentials Footer
@@ -1034,7 +1084,8 @@ fun ClientPresentationPreviewDialog(
     onSelectItemizedScope: () -> Unit,
     onPrintPdf: () -> Unit,
     onSharePdf: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    contact: ProposalContact = ProposalContact()
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1118,7 +1169,8 @@ fun ClientPresentationPreviewDialog(
                     changeOrdersSummary = changeOrdersSummary,
                     summaryTotalMode = summaryTotalMode,
                     todayFormatted = todayFormatted,
-                    hasValidLogo = hasValidLogo
+                    hasValidLogo = hasValidLogo,
+                    contact = contact
                 )
                 Spacer(Modifier.height(16.dp))
             }

@@ -95,7 +95,8 @@ object ProposalExporter {
         calculation: EstimateCalculation,
         settings: GlobalSettings,
         groupedView: Boolean,
-        changeOrdersSummary: JobChangeOrdersSummary? = null
+        changeOrdersSummary: JobChangeOrdersSummary? = null,
+        contact: ProposalContact = ProposalContact()
     ) {
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
         val safeTitle = sanitizeFileName(estimate)
@@ -107,7 +108,8 @@ object ProposalExporter {
             settings = settings,
             groupedView = groupedView,
             documentName = "${safeTitle}_${modeSuffix}.pdf",
-            changeOrdersSummary = changeOrdersSummary
+            changeOrdersSummary = changeOrdersSummary,
+            contact = contact
         )
         printManager.print("JobSite Quote - $safeTitle", adapter, PrintAttributes.Builder().build())
     }
@@ -122,7 +124,8 @@ object ProposalExporter {
         calculation: EstimateCalculation,
         settings: GlobalSettings,
         groupedView: Boolean,
-        changeOrdersSummary: JobChangeOrdersSummary? = null
+        changeOrdersSummary: JobChangeOrdersSummary? = null,
+        contact: ProposalContact = ProposalContact()
     ): Result<Unit> = runCatching {
         val shareDir = File(context.cacheDir, "shared_proposals").apply { mkdirs() }
         val safeTitle = sanitizeFileName(estimate)
@@ -134,7 +137,8 @@ object ProposalExporter {
             calculation = calculation,
             settings = settings,
             groupedView = groupedView,
-            changeOrdersSummary = changeOrdersSummary
+            changeOrdersSummary = changeOrdersSummary,
+            contact = contact
         )
         try {
             FileOutputStream(pdfFile).use { out ->
@@ -397,7 +401,8 @@ object ProposalExporter {
         calculation: EstimateCalculation,
         settings: GlobalSettings,
         groupedView: Boolean,
-        changeOrdersSummary: JobChangeOrdersSummary? = null
+        changeOrdersSummary: JobChangeOrdersSummary? = null,
+        contact: ProposalContact = ProposalContact()
     ): PdfDocument {
         val doc = PdfDocument()
         val dateStr = SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date())
@@ -587,13 +592,15 @@ object ProposalExporter {
             estimate.scopeNotes.ifBlank { "Complete residential construction scope per proposal schedule below." }
         }
         val wrappedNotes = wrapText(summarySubtitle, bodyPaint, CONTENT_WIDTH - 24f).take(5)
-        val summaryHeight = 62f + (wrappedNotes.size * 12f)
+        val summaryHeight = 76f + (wrappedNotes.size * 12f)
         canvas.drawRoundRect(RectF(MARGIN, summaryTop, PAGE_WIDTH - MARGIN, summaryTop + summaryHeight), 6f, 6f, lightGrayBg)
         canvas.drawText("PROJECT SUMMARY", MARGIN + 12f, summaryTop + 16f, sectionTitle)
         canvas.drawText("Project: ${estimate.projectTitle.ifBlank { "Remodeling Proposal" }}", MARGIN + 12f, summaryTop + 32f, boldBodyPaint)
-        canvas.drawText("Client: ${estimate.clientName.ifBlank { "Valued Client" }}", MARGIN + 12f, summaryTop + 46f, bodyPaint)
-        canvas.drawText("Job Address: ${estimate.jobAddress.ifBlank { "On File" }}", PAGE_WIDTH / 2f, summaryTop + 46f, bodyPaint)
-        var noteY = summaryTop + 62f
+        canvas.drawText("Client: ${ProposalContact.orBlank(contact.name.ifBlank { estimate.clientName })}", MARGIN + 12f, summaryTop + 46f, bodyPaint)
+        canvas.drawText("Job Address: ${ProposalContact.orBlank(contact.address.ifBlank { estimate.jobAddress })}", PAGE_WIDTH / 2f, summaryTop + 46f, bodyPaint)
+        canvas.drawText("Phone: ${ProposalContact.orBlank(contact.phone)}", MARGIN + 12f, summaryTop + 60f, bodyPaint)
+        canvas.drawText("Email: ${ProposalContact.orBlank(contact.email)}", PAGE_WIDTH / 2f, summaryTop + 60f, bodyPaint)
+        var noteY = summaryTop + 76f
         wrappedNotes.forEach { line ->
             canvas.drawText(line, MARGIN + 12f, noteY, mutedPaint)
             noteY += 12f
@@ -916,7 +923,7 @@ object ProposalExporter {
         }
 
         // Client Acceptance & Signature Block
-        ensureSpace(110f)
+        ensureSpace(230f)
         canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
         y += 18f
         canvas.drawText("CLIENT ACCEPTANCE & AUTHORIZATION", MARGIN, y, sectionTitle)
@@ -943,6 +950,31 @@ object ProposalExporter {
         y += 32f
         canvas.drawLine(MARGIN, y, MARGIN + sigWidth, y, slatePaint)
         canvas.drawText("Printed Name", MARGIN, y + 12f, mutedPaint)
+
+        // Client contact spots: filled from the saved client, blank lines when missing
+        y += 30f
+        canvas.drawLine(MARGIN, y, MARGIN + sigWidth, y, slatePaint)
+        if (contact.phone.isNotBlank()) canvas.drawText(contact.phone, MARGIN, y - 3f, bodyPaint)
+        canvas.drawText("Client Phone", MARGIN, y + 12f, mutedPaint)
+        canvas.drawLine(dateLineLeft, y, PAGE_WIDTH - MARGIN, y, slatePaint)
+        if (contact.email.isNotBlank()) canvas.drawText(contact.email, dateLineLeft, y - 3f, bodyPaint)
+        canvas.drawText("Client Email", dateLineLeft, y + 12f, mutedPaint)
+
+        // Contractor signature
+        y += 40f
+        canvas.drawLine(MARGIN, y, MARGIN + sigWidth, y, slatePaint)
+        canvas.drawText(
+            "Contractor Signature${settings.contractorCompany.trim().takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""}",
+            MARGIN,
+            y + 12f,
+            mutedPaint
+        )
+        canvas.drawLine(dateLineLeft, y, PAGE_WIDTH - MARGIN, y, slatePaint)
+        canvas.drawText("Date", dateLineLeft, y + 12f, mutedPaint)
+
+        y += 32f
+        canvas.drawLine(MARGIN, y, MARGIN + sigWidth, y, slatePaint)
+        canvas.drawText("Contractor Printed Name & Title", MARGIN, y + 12f, mutedPaint)
 
         drawPageFooter(canvas, pageNum, settings, mutedPaint, linePaint)
         doc.finishPage(currentPage)
@@ -1083,7 +1115,8 @@ object ProposalExporter {
         private val settings: GlobalSettings,
         private val groupedView: Boolean,
         private val documentName: String,
-        private val changeOrdersSummary: JobChangeOrdersSummary? = null
+        private val changeOrdersSummary: JobChangeOrdersSummary? = null,
+        private val contact: ProposalContact = ProposalContact()
     ) : PrintDocumentAdapter() {
 
         private var pdfDocument: PdfDocument? = null
@@ -1100,7 +1133,7 @@ object ProposalExporter {
                 return
             }
             pdfDocument?.close()
-            pdfDocument = renderPdfDocument(estimate, calculation, settings, groupedView, changeOrdersSummary)
+            pdfDocument = renderPdfDocument(estimate, calculation, settings, groupedView, changeOrdersSummary, contact)
             val info = PrintDocumentInfo.Builder(documentName)
                 .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                 .setPageCount(pdfDocument?.pages?.size ?: 1)

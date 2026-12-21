@@ -830,7 +830,9 @@ data class ReceiptScanOutcome(
 data class ProposalScopePhase(
     val phaseTitle: String,
     val summary: String,
-    val tasks: List<String>
+    val tasks: List<String>,
+    /** AI estimate of working days for this phase (0 = not given). */
+    val workingDays: Double = 0.0
 )
 
 data class ProposalScopeDraft(
@@ -839,7 +841,9 @@ data class ProposalScopeDraft(
     val phases: List<ProposalScopePhase>,
     val siteProtectionAndCleanup: String,
     val estimatedScheduleNote: String,
-    val assumptionsAndExclusions: List<String>
+    val assumptionsAndExclusions: List<String>,
+    /** Floor for the timeline total, from labor hours (see ProposalTimeline). */
+    val minimumWorkingDays: Int = 0
 ) {
     fun toFormattedNarrative(): String = buildString {
         if (projectOverview.isNotBlank()) {
@@ -866,9 +870,11 @@ data class ProposalScopeDraft(
             appendLine(siteProtectionAndCleanup.trim())
             appendLine()
         }
-        if (estimatedScheduleNote.isNotBlank()) {
+        val timelineLines = com.example.domain.ProposalTimeline.lines(phases, minimumWorkingDays)
+        if (timelineLines.isNotEmpty() || estimatedScheduleNote.isNotBlank()) {
             appendLine("ESTIMATED TIMELINE")
-            appendLine(estimatedScheduleNote.trim())
+            timelineLines.forEach { appendLine(it) }
+            if (estimatedScheduleNote.isNotBlank()) appendLine(estimatedScheduleNote.trim())
             appendLine()
         }
         val cleanExclusions = assumptionsAndExclusions.map { it.trim() }.filter { it.isNotBlank() }

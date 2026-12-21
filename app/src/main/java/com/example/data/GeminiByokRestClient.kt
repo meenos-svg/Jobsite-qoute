@@ -564,14 +564,15 @@ internal object GeminiByokRestClient {
                     properties = mapOf(
                         "phase_title" to stringSchema("Sequential phase header"),
                         "summary" to stringSchema("1 concise sentence summarizing the goal of this phase"),
-                        "tasks" to arraySchema(stringSchema("Concrete work deliverable"), "2 to 5 work deliverables")
+                        "tasks" to arraySchema(stringSchema("Concrete work deliverable"), "2 to 5 work deliverables"),
+                        "working_days" to numberSchema("Working days for this phase on a 2-person crew, 8-hour days; whole or half days")
                     ),
-                    required = listOf("phase_title", "summary", "tasks")
+                    required = listOf("phase_title", "summary", "tasks", "working_days")
                 ),
                 description = "Logical construction phases"
             ),
             "site_protection_and_cleanup" to stringSchema("Surface protection, safety, and broom-clean cleanup"),
-            "estimated_schedule_note" to stringSchema("Realistic estimated working duration based on total labor hours"),
+            "estimated_schedule_note" to stringSchema("One short sentence on what can move the dates (weather, inspections, deliveries); no day counts"),
             "assumptions_and_exclusions" to arraySchema(stringSchema("Practical assumption or exclusion"), "3 to 6 assumptions and exclusions")
         ),
         required = listOf(
