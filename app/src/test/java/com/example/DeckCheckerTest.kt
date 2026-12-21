@@ -67,8 +67,8 @@ class DeckCheckerTest {
     fun guardPostsAndBoltsAddedFromBalusters() {
         val r = DeckChecker.check(twoStoryDeck(), address, scope)
         val posts = r.additions.single { it.itemName.contains("Guard Posts") && it.unit == "board" }
-        assertEquals(11.0, posts.qty, 0.0) // 272 balusters -> ~108 ft -> 22 posts -> 11 boards
-        assertEquals(22.0, r.additions.single { it.itemName.contains("Hex Bolts") }.qty, 0.0)
+        assertEquals(11.0, posts.qty, 0.0) // 272 balusters at 4.75 in -> ~102.5 ft -> 21 posts -> 11 boards
+        assertEquals(21.0, r.additions.single { it.itemName.contains("Hex Bolts") }.qty, 0.0)
     }
 
     @Test

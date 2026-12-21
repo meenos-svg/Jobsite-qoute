@@ -29,6 +29,16 @@ object DeckPlanStore {
 
     private fun key(id: Long) = "plan_$id"
 
+    /** Framing wall lists and concrete pour lists, the same way. */
+    fun loadFrame(estimateId: Long): com.example.domain.FramePlan? = prefs?.getString("frame_$estimateId", null)?.let { com.example.domain.FramePlan.parse(it) }
+    fun saveFrame(estimateId: Long, plan: com.example.domain.FramePlan?) {
+        prefs?.edit()?.apply { if (plan == null) remove("frame_$estimateId") else putString("frame_$estimateId", plan.encode()) }?.apply()
+    }
+    fun loadConcrete(estimateId: Long): com.example.domain.ConcretePlan? = prefs?.getString("concrete_$estimateId", null)?.let { com.example.domain.ConcretePlan.parse(it) }
+    fun saveConcrete(estimateId: Long, plan: com.example.domain.ConcretePlan?) {
+        prefs?.edit()?.apply { if (plan == null) remove("concrete_$estimateId") else putString("concrete_$estimateId", plan.encode()) }?.apply()
+    }
+
     /** Roof plans and floor lists, the same way. */
     fun loadRoof(estimateId: Long): com.example.domain.RoofPlan? = prefs?.getString("roof_$estimateId", null)?.let { com.example.domain.RoofPlan.parse(it) }
     fun saveRoof(estimateId: Long, plan: com.example.domain.RoofPlan?) {

@@ -28,7 +28,9 @@ fun DeckCheckDialog(
     onEditRooms: () -> Unit = {},
     onEditSiding: () -> Unit = {},
     onEditRoof: () -> Unit = {},
-    onEditFloor: () -> Unit = {}
+    onEditFloor: () -> Unit = {},
+    onEditFrame: () -> Unit = {},
+    onEditConcrete: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -41,7 +43,18 @@ fun DeckCheckDialog(
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
-                if (result.kind == com.example.domain.CheckKind.ROOF) {
+                if (result.kind == com.example.domain.CheckKind.FRAME) {
+                    Text("Walls to frame", style = MaterialTheme.typography.titleSmall)
+                    Text(result.framePlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet: the quote gives no wall lengths.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditFrame) { Text(if (result.framePlan == null) "Type in the walls" else "Change the walls") }
+                } else if (result.kind == com.example.domain.CheckKind.CONCRETE) {
+                    Text("Pours", style = MaterialTheme.typography.titleSmall)
+                    Text(result.concretePlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet: the quote gives no slab sizes or footings.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditConcrete) { Text(if (result.concretePlan == null) "Type in the pours" else "Change the pours") }
+                } else if (result.kind == com.example.domain.CheckKind.ROOF) {
+
                     Text("Roof", style = MaterialTheme.typography.titleSmall)
                     Text(result.roofPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
                         ?: "None yet: the quote gives no footprint or squares.", style = MaterialTheme.typography.bodySmall)
