@@ -1088,7 +1088,8 @@ fun ClientPresentationPreviewDialog(
     onPrintPdf: () -> Unit,
     onSharePdf: () -> Unit,
     onDismiss: () -> Unit,
-    contact: ProposalContact = ProposalContact()
+    contact: ProposalContact = ProposalContact(),
+    scopeWriterState: AiTaskState = AiTaskState.Idle
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1146,6 +1147,13 @@ fun ClientPresentationPreviewDialog(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                (scopeWriterState as? AiTaskState.Loading)?.let { writing ->
+                    AiProgressPanel(
+                        label = "Writing client scope",
+                        state = writing,
+                        expectedSeconds = com.example.domain.AiProgress.SCOPE_WRITER_SECONDS
+                    )
+                }
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = summaryTotalMode,
