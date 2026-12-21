@@ -403,6 +403,10 @@ class JobSiteViewModel(
     private val _lastBatchRefresh = MutableStateFlow<BatchRefreshOutcome?>(null)
     private val _pendingScopeReview = MutableStateFlow<PendingScopeReviewSession?>(null)
     private val _pendingScopeModification = MutableStateFlow<PendingScopeModification?>(null)
+
+    /** Result of the rules-based deck check (no AI), shown in the Deck check window when not null. */
+    private val _deckCheck = MutableStateFlow<com.example.domain.DeckCheckResult?>(null)
+    val deckCheck: StateFlow<com.example.domain.DeckCheckResult?> = _deckCheck.asStateFlow()
     private val _pendingReceipt = MutableStateFlow<ReceiptScanOutcome?>(null)
     private val _receiptSyncStatus = MutableStateFlow<ReceiptSyncStatus>(ReceiptSyncStatus.Ready)
     private val _pendingCsvImport = MutableStateFlow<PendingCsvImportState?>(null)
@@ -3265,6 +3269,7 @@ class JobSiteViewModel(
             _snackbarEvents.tryEmit(
                 "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}."
             )
+            runDeckCheck(estimateId = targetId, auto = true)
         }
     }
 
@@ -3722,10 +3727,17 @@ class JobSiteViewModel(
             var updatedCount = 0
             pending.updates.forEach { upd ->
                 val target = existingById[upd.lineItemId] ?: return@forEach
+                val swapped = upd.newItemName?.takeIf { it.isNotBlank() && it != target.itemName }
                 repository.updateLineItem(
                     target.copy(
                         qty = upd.newQty.coerceAtLeast(0.01),
-                        laborHours = upd.newLaborHours.coerceAtLeast(0.0)
+                        laborHours = upd.newLaborHours.coerceAtLeast(0.0),
+                        itemName = swapped ?: target.itemName,
+                        unitMaterialCost = upd.newUnitMaterialCost?.coerceAtLeast(0.0) ?: target.unitMaterialCost,
+                        // A swapped product no longer matches the old Price Book item
+                        matchedSkuCode = if (swapped != null) null else target.matchedSkuCode,
+                        verificationNote = if (swapped != null && upd.reason.isNotBlank()) upd.reason else target.verificationNote,
+                        needsVerification = target.needsVerification || swapped != null
                     )
                 )
                 updatedCount++
@@ -3769,11 +3781,50 @@ class JobSiteViewModel(
                     "No changes applied."
                 }
             )
+            // Catch what the AI tends to skip (caps, guard posts, tall 4x4s, short rails)
+            if (pending.instruction != "Deck check") runDeckCheck(estimateId = current.id, auto = true)
         }
     }
 
     fun dismissPendingScopeModification() {
         _pendingScopeModification.value = null
+    }
+
+    /**
+     * Runs the rules-based deck check (no AI) on a quote. [auto] = after AI changes were applied:
+     * the window only opens when there is something it can fix, so it doesn't nag.
+     */
+    fun runDeckCheck(estimateId: Long? = null, auto: Boolean = false) {
+        val targetId = estimateId ?: uiState.value.activeEstimate?.id ?: return
+        viewModelScope.launch {
+            val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
+            val lines = repository.getLineItemsSnapshot(targetId)
+            val result = com.example.domain.DeckChecker.check(
+                lines = lines,
+                clientName = estimate.clientName,
+                scopeNarrative = estimate.proposalScopeNarrative,
+                priceBook = repository.getPriceBookSnapshot()
+            )
+            when {
+                auto && !result.hasFixes -> Unit
+                !auto && result.isClean -> _snackbarEvents.tryEmit("Deck check: nothing to fix.")
+                else -> _deckCheck.value = result
+            }
+        }
+    }
+
+    /** Applies the deck check's fixes through the same non-destructive path as AI changes. */
+    fun applyDeckCheck() {
+        val result = _deckCheck.value ?: return
+        val current = uiState.value.activeEstimate ?: return
+        _deckCheck.value = null
+        if (!result.hasFixes) return
+        _pendingScopeModification.value = result.toPending(current.id)
+        applyPendingScopeModification()
+    }
+
+    fun dismissDeckCheck() {
+        _deckCheck.value = null
     }
 
     fun dismissScopeModifyError() {
