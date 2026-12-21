@@ -2053,7 +2053,8 @@ class GeminiAiService {
     suspend fun modifyScopeWithAi(
         existingLines: List<EstimateLineItemEntity>,
         priceBook: List<PriceBookItemEntity>,
-        instruction: String
+        instruction: String,
+        onProgress: (String) -> Unit = {}
     ): RawScopeModificationResult = withContext(Dispatchers.IO) {
         val cleanInstruction = instruction.trim()
         require(cleanInstruction.isNotBlank()) { "Please enter an instruction to update the scope." }
@@ -2120,6 +2121,11 @@ class GeminiAiService {
         """.trimIndent()
 
         val customApiKey = requestApiKeyIfReachable()
+        val isQuoteCheck = com.example.domain.EstimatingRules.isAuditRequest(cleanInstruction)
+        onProgress(
+            if (isQuoteCheck) "Gemini is checking ${existingLines.size} lines against the estimating rules…"
+            else "Gemini is working out the changes…"
+        )
         val jsonString: String = try {
             if (customApiKey != null) {
                 try {
@@ -2137,6 +2143,7 @@ class GeminiAiService {
                         ?: throw IllegalStateException("Gemini returned an empty scope update response.")
                 } catch (e: CancellationException) {
                     if (e !is TimeoutCancellationException) throw e
+                    onProgress("Gemini was slow — trying the backup model…")
                     val fallbackRes = GeminiByokRestClient.generateContent(
                         apiKey = customApiKey,
                         modelName = FAST_FALLBACK_MODEL_NAME,
@@ -2162,6 +2169,7 @@ class GeminiAiService {
                         throw primaryErr
                     }
                     Log.w(TAG, "Primary scope modification call failed (${primaryErr.message}); retrying with $FAST_FALLBACK_MODEL_NAME")
+                    onProgress("Gemini was slow — trying the backup model…")
                     val fallbackResponse = withTimeout(AI_TIMEOUT_MS) {
                         scopeModificationFallbackModel.generateContent(promptText)
                     }
@@ -2179,6 +2187,7 @@ class GeminiAiService {
             throw IllegalStateException(formatApiError(e, "Could not process scope update with AI."), e)
         }
 
+        onProgress("Reading Gemini's answer…")
         val root = JSONObject(jsonString)
         val assistantNote = root.optString("assistant_note", "").trim()
 

@@ -910,6 +910,14 @@ fun ProposalTabScreen(
                             }
                         }
                     }
+
+                    if (scopeAiState is AiTaskState.Loading) {
+                        AiProgressPanel(
+                            label = "Writing client scope",
+                            state = scopeAiState,
+                            expectedSeconds = com.example.domain.AiProgress.SCOPE_WRITER_SECONDS
+                        )
+                    }
                 }
             }
         }

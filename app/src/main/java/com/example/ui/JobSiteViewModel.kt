@@ -3584,7 +3584,7 @@ class JobSiteViewModel(
         }
 
         viewModelScope.launch {
-            _scopeModifyAiState.value = AiTaskState.Loading("Analyzing quote adjustments…")
+            _scopeModifyAiState.value = AiTaskState.Loading("Reading your line items, notes and Price Book…")
             _pendingScopeModification.value = null
             try {
                 val existingLines = repository.getLineItemsSnapshot(current.id)
@@ -3592,8 +3592,10 @@ class JobSiteViewModel(
                 val raw = aiService.modifyScopeWithAi(
                     existingLines = existingLines,
                     priceBook = priceBook,
-                    instruction = cleanInstruction
+                    instruction = cleanInstruction,
+                    onProgress = { step -> _scopeModifyAiState.value = AiTaskState.Loading(step) }
                 )
+                _scopeModifyAiState.value = AiTaskState.Loading("Matching new items to your Price Book…")
                 val preview = ScopeModifierEngine.resolve(
                     estimateId = current.id,
                     instruction = cleanInstruction,

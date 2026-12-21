@@ -241,6 +241,15 @@ fun AiScopeModifierCard(
                 }
             }
 
+            // Live progress while the AI works
+            (scopeModifyAiState as? AiTaskState.Loading)?.let { loading ->
+                AiProgressPanel(
+                    label = "AI is updating the quote",
+                    state = loading,
+                    expectedSeconds = com.example.domain.AiProgress.QUOTE_CHECK_SECONDS
+                )
+            }
+
             // Inline Error Banner
             AnimatedVisibility(visible = scopeModifyAiState is AiTaskState.Error) {
                 val errMsg = (scopeModifyAiState as? AiTaskState.Error)?.message.orEmpty()
@@ -531,7 +540,8 @@ fun RefineQuoteDialog(
     aiState: AiTaskState,
     pending: PendingScopeModification?,
     onApply: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    scopeWriterState: AiTaskState = AiTaskState.Idle
 ) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { if (aiState !is AiTaskState.Loading) onCancel() },
@@ -541,12 +551,25 @@ fun RefineQuoteDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // The client scope is rewritten at the same time; show its progress too
+                (scopeWriterState as? AiTaskState.Loading)?.let { writing ->
+                    AiProgressPanel(
+                        label = "Rewording client scope",
+                        state = writing,
+                        expectedSeconds = com.example.domain.AiProgress.SCOPE_WRITER_SECONDS
+                    )
+                }
                 when {
                     aiState is AiTaskState.Loading -> {
-                        androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                        AiProgressPanel(
+                            label = "Checking quote",
+                            state = aiState,
+                            expectedSeconds = com.example.domain.AiProgress.QUOTE_CHECK_SECONDS
+                        )
                         Text(
-                            "Checking your quote against scope notes, site notes, voice memos, walkthrough notes, crew work logs and photo captions…",
-                            style = MaterialTheme.typography.bodyMedium
+                            "Compares your lines with scope notes, site notes, voice memos, walkthrough notes, crew work logs and photo captions.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     aiState is AiTaskState.Error -> Text(aiState.message, color = MaterialTheme.colorScheme.error)
