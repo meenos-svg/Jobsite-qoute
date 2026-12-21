@@ -22,8 +22,15 @@ data class DeckFacts(
     val base6: String = "ABU66Z",
     val cap4: String = "LPC4Z",
     val base4: String = "ABU44Z",
-    /** Guard posts go this far apart along the railing. */
+    /** Guard posts go this far apart along the railing (rails that aren't laid out from [railSectionsFt]). */
     val guardPostSpacingFt: Double = 5.0,
+    /**
+     * Phillip's wood rail sections (21 Dec): stock 6 ft and 8 ft. A run gets the fewest sections the longest allows,
+     * all cut equal so it looks intended ([RailLayout]). Empty = spread posts evenly at [guardPostSpacingFt].
+     */
+    val railSectionsFt: List<Int> = listOf(6, 8),
+    /** Phillip uses 6x6 for every structural (load) post. 4 = 4x4 where it's short enough ([max4x4PostFt]). */
+    val structuralPost: Int = 6,
     /** Phillip's own gap between balusters: a 2x4 block on edge as the spacer = 3.5 in. */
     val balusterGapIn: Double = 3.5,
     /** Code limit on the gap (IRC: a 4 in sphere must not pass). [balusterGapIn] is held under it. */
@@ -145,6 +152,13 @@ data class DeckFacts(
             connector("fourbyfour", "cap", '4', "4x4 cap") { f.copy(cap4 = it) }
             connector("fourbyfour", "base", '4', "4x4 base") { f.copy(base4 = it) }
             card("guardpost", "spacing")?.let { c -> feet(c.text)?.takeIf { it in 2.0..8.0 }?.let { f = f.copy(guardPostSpacingFt = it); names += "guard post spacing" } }
+            card("guardpost", "railsections")?.let { c ->
+                val ls = Regex("""\d+""").findAll(c.text).mapNotNull { it.value.toIntOrNull() }.filter { it in 2..20 }.distinct().sorted().toList()
+                if (ls.isNotEmpty()) { f = f.copy(railSectionsFt = ls); names += "rail sections" }
+            }
+            card("deckpost", "size")?.let { c ->
+                Regex("""\b([46])\s*x\s*\1\b""").find(c.text.lowercase(Locale.US))?.groupValues?.get(1)?.toIntOrNull()?.let { f = f.copy(structuralPost = it); names += "structural post size" }
+            }
             card("baluster", "maxgap")?.let { c -> inches(c.text)?.takeIf { it in 2.0..4.0 }?.let { f = f.copy(balusterMaxGapIn = it); names += "baluster max gap" } }
             card("baluster", "width")?.let { c -> inches(c.text)?.takeIf { it in 0.75..3.5 }?.let { f = f.copy(balusterWidthIn = it); names += "baluster width" } }
             card("baluster", "gap")?.let { c -> inches(c.text)?.takeIf { it in 1.0..4.0 }?.let { f = f.copy(balusterGapIn = it); names += "baluster gap" } }
@@ -195,6 +209,8 @@ data class DeckFacts(
                 "4x4 cap" to Card("fourbyfour", "cap", f.cap4),
                 "4x4 base" to Card("fourbyfour", "base", f.base4),
                 "guard post spacing" to Card("guardpost", "spacing", "${n(f.guardPostSpacingFt)} feet"),
+                "rail sections" to Card("guardpost", "railsections", f.railSectionsFt.joinToString(", ") + " ft"),
+                "structural post size" to Card("deckpost", "size", "${f.structuralPost}x${f.structuralPost}"),
                 "baluster gap" to Card("baluster", "gap", "${n(f.balusterGapIn)} inches"),
                 "baluster max gap" to Card("baluster", "maxgap", "${n(f.balusterMaxGapIn)} inches"),
                 "baluster width" to Card("baluster", "width", "${n(f.balusterWidthIn)} inches"),

@@ -18,6 +18,7 @@ import com.example.domain.EstimateCalculator
  * The rules-based deck check (no AI): fixes it can apply, and warnings only the contractor can fix.
  * Apply adds and changes lines; nothing is deleted.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DeckCheckDialog(
     result: DeckCheckResult,
@@ -31,7 +32,8 @@ fun DeckCheckDialog(
     onEditFloor: () -> Unit = {},
     onEditFrame: () -> Unit = {},
     onEditConcrete: () -> Unit = {},
-    onBlueprint: (() -> Unit)? = null
+    onBlueprint: (() -> Unit)? = null,
+    onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -41,6 +43,14 @@ fun DeckCheckDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (onCheckAs != null) {
+                    Text("Check as", style = MaterialTheme.typography.labelMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (k in com.example.domain.CheckKind.entries) androidx.compose.material3.FilterChip(
+                            selected = k == result.kind, onClick = { if (k != result.kind) onCheckAs(k) },
+                            label = { Text(k.title.removeSuffix(" check")) })
+                    }
+                }
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }

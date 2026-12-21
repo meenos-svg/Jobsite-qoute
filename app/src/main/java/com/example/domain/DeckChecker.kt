@@ -659,7 +659,8 @@ object DeckChecker {
                 val railLines = lines.filter { isWoodRail(it) }
                 ensure(additions, updates, railLines, railLines.sumOf { it.qty * lumberLf(it) }, t.railLf,
                     "Severe Weather 2-in x 4-in x 12-ft Ground-Contact PT Lumber (Guard Top and Bottom Rails)", "Framing", "board", 9.0, 0.3,
-                    "Top and bottom 2x4 rails the balusters fasten to: about ${fmt(t.railLf)} ft with 10% waste.",
+                    if (facts.railSectionsFt.isNotEmpty() && plan.railing == DeckFacts.Railing.WOOD) "Top and bottom 2x4 rails the balusters fasten to: ${fmt(t.railLf)} ft of ${facts.railSectionsFt.joinToString(" and ")} ft stock, the fewest sections per run, cut equal."
+                    else "Top and bottom 2x4 rails the balusters fasten to: about ${fmt(t.railLf)} ft with 10% waste.",
                     perUnit = ::lumberLf, addQty = t.railLf / 12.0)
             }
             if (rr.cableRuns > 0) {

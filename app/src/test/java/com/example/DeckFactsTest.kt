@@ -20,18 +20,25 @@ class DeckFactsTest {
         Card("twobysix", "depth", "5.5", "inches"), Card("twobyeight", "depth", "7.25", "inches"),
         Card("twobyten", "depth", "9.25", "inches"), Card("twobytwelve", "depth", "11.25", "inches"),
         Card("stock", "lengths", "8, 10, 12, 14, 16, 18, 20 ft"),
+        Card("guardpost", "railsections", "6, 8 ft"), Card("deckpost", "size", "6x6"),
     )
 
     @Test
     fun builtInCardsGiveTheBuiltInFacts() {
         val f = DeckFacts.fromVerax(seeds)
         assertEquals(DeckFacts.DEFAULT, f.copy(fromVeraxNames = emptyList()))
-        assertEquals(15, f.fromVeraxNames.size)
+        assertEquals(17, f.fromVeraxNames.size)
         // framing depth changes with every build: a Verax card for it is ignored
         assertEquals(DeckFacts.DEFAULT.framingDepthFt, DeckFacts.fromVerax(listOf(Card("deckframing", "depth", "30", "inches"))).framingDepthFt, 0.0)
         assertTrue(f.sourceLine()!!.startsWith("Deck facts from Verax"))
         assertNull(DeckFacts.DEFAULT.sourceLine())
         assertTrue(DeckFacts.missing(seeds).isEmpty())
+    }
+
+    @Test
+    fun railSectionsAndPostSizeCards() {
+        val f = DeckFacts.fromVerax(listOf(Card("guardpost", "railsections", "6 and 10 ft"), Card("deckpost", "size", "4x4")))
+        assertEquals(listOf(6, 10), f.railSectionsFt); assertEquals(4, f.structuralPost)
     }
 
     @Test
@@ -68,7 +75,9 @@ class DeckFactsTest {
     @Test
     fun missingFactsAreSuggestedWithTheBuiltInValue() {
         val m = DeckFacts.missing(listOf(Card("fourbyfour", "maxheight", "8", "feet")))
-        assertEquals(14, m.size)
+        assertEquals(16, m.size)
+        assertEquals("6, 8 ft", m.single { it.thing == "guardpost" && it.kind == "railsections" }.value)
+        assertEquals("6x6", m.single { it.thing == "deckpost" }.value)
         assertTrue(m.none { it.thing == "deckframing" })
         assertEquals("7.25 inches", m.single { it.thing == "twobyeight" }.value)
         assertEquals("LPC6Z", m.single { it.thing == "sixbysix" && it.kind == "cap" }.value)
