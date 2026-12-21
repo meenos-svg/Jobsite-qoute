@@ -22,7 +22,8 @@ import com.example.domain.EstimateCalculator
 fun DeckCheckDialog(
     result: DeckCheckResult,
     onApply: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onEditPlan: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -35,6 +36,13 @@ fun DeckCheckDialog(
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
+                Text("Deck plan", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    result.plan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet. The check only fixes known mistakes until it has one.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                TextButton(onClick = onEditPlan) { Text(if (result.plan == null) "Type in the deck plan" else "Change the deck plan") }
                 result.factsNote?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

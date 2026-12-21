@@ -3801,12 +3801,16 @@ class JobSiteViewModel(
             val lines = repository.getLineItemsSnapshot(targetId)
             // Verax's checked deck cards when it's running; the built-in facts otherwise
             val facts = com.example.data.LocalAi.deckFacts()
+            // The deck plan saved by hand for this quote, else the one read from the quote's own notes
+            val plan = com.example.data.DeckPlanStore.load(targetId)
+                ?: com.example.domain.DeckPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle)
             val result = com.example.domain.DeckChecker.check(
                 lines = lines,
                 clientName = estimate.clientName,
                 scopeNarrative = estimate.proposalScopeNarrative,
                 priceBook = repository.getPriceBookSnapshot(),
-                facts = facts
+                facts = facts,
+                plan = plan
             )
             when {
                 auto && !result.hasFixes -> Unit
@@ -3828,6 +3832,14 @@ class JobSiteViewModel(
 
     fun dismissDeckCheck() {
         _deckCheck.value = null
+    }
+
+    /** Saves the deck plan typed in the deck check window ([plan] null = back to the one read from the quote), then checks again. */
+    fun saveDeckPlan(plan: com.example.domain.DeckPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        if (plan == null) com.example.data.DeckPlanStore.clear(id) else com.example.data.DeckPlanStore.save(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
     }
 
     fun dismissScopeModifyError() {

@@ -27,6 +27,10 @@ data class DeckFacts(
     /** Balusters on center, in inches. */
     val balusterSpacingIn: Double = 5.0,
     val handrailBracketsPerFlight: Int = 3,
+    /** Takeoff rules by decking material ([DeckTakeoff]). Verax cards "<word>decking <kind>" change them. */
+    val decking: Map<Decking, DeckingRule> = Decking.entries.associateWith { it.builtIn },
+    /** Takeoff rules by railing type. Verax cards "<word>rail <kind>" change them. */
+    val railing: Map<Railing, RailRule> = Railing.entries.associateWith { it.builtIn },
     /** The facts that came from Verax cards ("4x4 max height", "6x6 cap", ...); empty when all are built in. */
     val fromVeraxNames: List<String> = emptyList()
 ) {
@@ -34,6 +38,52 @@ data class DeckFacts(
     fun sourceLine(): String? = when {
         fromVeraxNames.isEmpty() -> null
         else -> "Deck facts from Verax (checked cards): ${fromVeraxNames.joinToString(", ")}. The rest are built in."
+    }
+
+    fun decking(d: Decking): DeckingRule = decking[d] ?: d.builtIn
+    fun railing(r: Railing): RailRule = railing[r] ?: r.builtIn
+
+    /** What one decking material needs: the most joist and stringer spacing it allows, and its fasteners. */
+    data class DeckingRule(
+        val maxJoistOcIn: Double,
+        val stringerOcIn: Double,
+        /** Board face plus gap, inches (a 5-1/2 in board with a 1/4 in gap = 5.75). */
+        val boardFaceIn: Double,
+        val fastener: String,
+        val fastenerUnit: String,
+        /** Square feet one box (or bucket) of [fastener] covers. */
+        val sqFtPerBox: Double
+    )
+
+    enum class Decking(val word: String, val label: String, val builtIn: DeckingRule) {
+        WOOD("wood", "Wood (PT lumber)", DeckingRule(16.0, 16.0, 5.75, "#10 x 3-in Exterior Polymer-Coated Deck Screws (5-lb Box)", "box", 100.0)),
+        COMPOSITE("composite", "Composite", DeckingRule(16.0, 12.0, 5.75, "Hidden Deck Fastener Clips with Screws (90 sq ft Box)", "box", 90.0)),
+        PVC("pvc", "PVC", DeckingRule(16.0, 12.0, 5.75, "Hidden Deck Fastener Clips with Screws (90 sq ft Box)", "box", 90.0));
+
+        companion object { fun of(word: String?): Decking = entries.firstOrNull { it.word == word } ?: WOOD }
+    }
+
+    /** What one railing type needs: post spacing, and how its infill is counted. */
+    data class RailRule(
+        val postSpacingFt: Double,
+        /** Wood balusters: counted by [balusterSpacingIn]; others: none. */
+        val balusters: Boolean,
+        /** Top and bottom 2x4 rails between posts. */
+        val woodRails: Boolean,
+        /** Cable runs per opening (0 when not cable). */
+        val cableRuns: Int,
+        /** Panel or kit section width, ft (0 when not panels). */
+        val sectionFt: Double,
+        val infill: String
+    )
+
+    enum class Railing(val word: String, val label: String, val builtIn: RailRule) {
+        WOOD("wood", "Wood balusters", RailRule(5.0, true, true, 0, 0.0, "")),
+        CABLE("cable", "Cable", RailRule(4.0, false, false, 11, 0.0, "1/8-in Stainless Steel Cable Railing (ft)")),
+        GLASS("glass", "Glass panels", RailRule(5.0, false, false, 0, 5.0, "Tempered Glass Railing Panel")),
+        ALUMINUM("aluminum", "Aluminum kit", RailRule(6.0, false, false, 0, 6.0, "Aluminum Railing Section Kit"));
+
+        companion object { fun of(word: String?): Railing = entries.firstOrNull { it.word == word } ?: WOOD }
     }
 
     /** One card from Verax: thing / kind / value (+ unit), and whether Phillip OK'd it. */
@@ -92,6 +142,25 @@ data class DeckFacts(
             card("handrail", "brackets")?.let { c ->
                 Regex("""\d+""").find(c.text)?.value?.toIntOrNull()?.takeIf { it in 2..10 }?.let { f = f.copy(handrailBracketsPerFlight = it); names += "handrail brackets" }
             }
+            for (d in Decking.entries) {
+                var r = f.decking(d)
+                val t = "${d.word}decking"
+                card(t, "joistspacing")?.let { c -> inches(c.text)?.takeIf { it in 8.0..24.0 }?.let { r = r.copy(maxJoistOcIn = it); names += "${d.word} joist spacing" } }
+                card(t, "stringerspacing")?.let { c -> inches(c.text)?.takeIf { it in 8.0..24.0 }?.let { r = r.copy(stringerOcIn = it); names += "${d.word} stringer spacing" } }
+                card(t, "boardface")?.let { c -> inches(c.text)?.takeIf { it in 3.0..8.0 }?.let { r = r.copy(boardFaceIn = it); names += "${d.word} board width" } }
+                card(t, "fastenercoverage")?.let { c -> Regex("""\d+(?:\.\d+)?""").find(c.text)?.value?.toDoubleOrNull()?.takeIf { it in 10.0..500.0 }?.let { r = r.copy(sqFtPerBox = it); names += "${d.word} fastener coverage" } }
+                f = f.copy(decking = f.decking + (d to r))
+            }
+            for (rt in Railing.entries) {
+                var r = f.railing(rt)
+                val t = "${rt.word}rail"
+                card(t, "postspacing")?.let { c -> feet(c.text)?.takeIf { it in 2.0..8.0 }?.let { r = r.copy(postSpacingFt = it); names += "${rt.word} rail post spacing" } }
+                card(t, "cableruns")?.let { c -> Regex("""\d+""").find(c.text)?.value?.toIntOrNull()?.takeIf { it in 5..20 && rt == Railing.CABLE }?.let { r = r.copy(cableRuns = it); names += "cable runs" } }
+                card(t, "sectionwidth")?.let { c -> feet(c.text)?.takeIf { it in 2.0..10.0 && r.sectionFt > 0 }?.let { r = r.copy(sectionFt = it); names += "${rt.word} section width" } }
+                f = f.copy(railing = f.railing + (rt to r))
+            }
+            // the wood rail's post spacing is the guard post spacing card
+            f = f.copy(railing = f.railing + (Railing.WOOD to f.railing(Railing.WOOD).copy(postSpacingFt = f.guardPostSpacingFt)))
             return f.copy(fromVeraxNames = names)
         }
 
