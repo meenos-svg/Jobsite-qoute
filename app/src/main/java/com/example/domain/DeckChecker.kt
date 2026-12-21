@@ -11,7 +11,9 @@ import kotlin.math.max
 data class DeckCheckResult(
     val additions: List<ProposedScopeAddition> = emptyList(),
     val updates: List<ProposedScopeQuantityUpdate> = emptyList(),
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    /** Where the deck facts came from when some were Verax cards ([DeckFacts.sourceLine]); null when all built in. */
+    val factsNote: String? = null
 ) {
     val hasFixes: Boolean get() = additions.isNotEmpty() || updates.isNotEmpty()
     val isClean: Boolean get() = !hasFixes && warnings.isEmpty()
@@ -19,7 +21,7 @@ data class DeckCheckResult(
     fun toPending(estimateId: Long): PendingScopeModification = PendingScopeModification(
         estimateId = estimateId,
         instruction = "Deck check",
-        assistantNote = warnings.joinToString("\n"),
+        assistantNote = (listOfNotNull(factsNote) + warnings).joinToString("\n"),
         additions = additions,
         updates = updates
     )
@@ -39,13 +41,11 @@ data class DeckCheckResult(
  * - posts that are only just long enough
  * - a client name that looks like an address
  * - scope text that promises something with no priced line
+ *
+ * The numbers and part names come from [DeckFacts]: Phillip's checked Verax cards when Verax is reachable, the
+ * built-in set otherwise.
  */
 object DeckChecker {
-
-    /** Framing depth taken off the deck height to get post length (beam + joist, about 15 in). */
-    const val FRAMING_DEPTH_FT = 1.25
-    private const val MAX_4X4_POST_FT = 8.0
-    private val STOCK_LENGTHS = listOf(8, 10, 12, 14, 16, 18, 20)
 
     private const val PRICE_NOTE = "Typical retail price; confirm with your supplier."
 
@@ -53,14 +53,15 @@ object DeckChecker {
         lines: List<EstimateLineItemEntity>,
         clientName: String = "",
         scopeNarrative: String = "",
-        priceBook: List<PriceBookItemEntity> = emptyList()
+        priceBook: List<PriceBookItemEntity> = emptyList(),
+        facts: DeckFacts = DeckFacts.DEFAULT
     ): DeckCheckResult {
         val warnings = mutableListOf<String>()
         clientNameWarning(clientName)?.let { warnings += it }
 
         val allText = lines.joinToString(" ") { it.itemName + " " + it.verificationNote }
         if (!EstimatingRules.isDeckJob(allText)) {
-            return DeckCheckResult(warnings = warnings)
+            return DeckCheckResult(warnings = warnings, factsNote = facts.sourceLine())
         }
 
         val additions = mutableListOf<ProposedScopeAddition>()
@@ -74,17 +75,17 @@ object DeckChecker {
             val length = stockLengthFt(line.itemName)
             val height = maxHeightFt(line.verificationNote)
             val count = line.qty.toInt().coerceAtLeast(1)
-            val neededLength = height?.let { it - FRAMING_DEPTH_FT }
+            val neededLength = height?.let { it - facts.framingDepthFt }
 
-            val tooTallFor4x4 = size == 4 && ((length ?: 0.0) > MAX_4X4_POST_FT || (height ?: 0.0) > MAX_4X4_POST_FT)
+            val tooTallFor4x4 = size == 4 && ((length ?: 0.0) > facts.max4x4PostFt || (height ?: 0.0) > facts.max4x4PostFt)
             val tooShort = length != null && neededLength != null && length < neededLength
 
             if (tooTallFor4x4 || tooShort) {
                 val newSize = if (tooTallFor4x4) 6 else size
-                val newLength = stockUp(maxOf(length ?: 0.0, neededLength ?: 0.0, if (tooTallFor4x4) (height ?: 0.0) else 0.0))
+                val newLength = stockUp(maxOf(length ?: 0.0, neededLength ?: 0.0, if (tooTallFor4x4) (height ?: 0.0) else 0.0), facts.stockLengthsFt)
                 val (cost, _) = priceFor(priceBook, listOf("${newSize}x$newSize", "$newLength"), defaultPostPrice(newSize, newLength))
                 val why = buildList {
-                    if (tooTallFor4x4) add("4x4 deck posts are limited to 8 ft; this one carries about ${fmt(height ?: length ?: 0.0)} ft")
+                    if (tooTallFor4x4) add("4x4 deck posts are limited to ${fmt(facts.max4x4PostFt)} ft; this one carries about ${fmt(height ?: length ?: 0.0)} ft")
                     if (tooShort) add("needs about ${fmt(neededLength!!)} ft to reach under the framing")
                 }.joinToString("; ")
                 updates += ProposedScopeQuantityUpdate(
@@ -132,10 +133,10 @@ object DeckChecker {
                 matchedSkuCode = sku
             )
         }
-        addConnector("post cap", 6, posts6 - caps6, "Simpson Strong-Tie LPC6Z 6x6 Post Cap / Post-to-Beam Connector", listOf("6x", "post cap"), 9.50, 0.25)
-        addConnector("post cap", 4, posts4 - caps4, "Simpson Strong-Tie LPC4Z 4x4 Post Cap / Post-to-Beam Connector", listOf("4x4", "post cap"), 6.00, 0.25)
-        addConnector("post base", 6, posts6 - bases6, "Simpson Strong-Tie ABU66Z 6x6 ZMAX Galvanized Adjustable Post Base", listOf("6x6", "post base"), 26.00, 0.5)
-        addConnector("post base", 4, posts4 - bases4, "Simpson Strong-Tie ABU44Z 4x4 ZMAX Galvanized Adjustable Post Base", listOf("4x4", "post base"), 16.00, 0.5)
+        addConnector("post cap", 6, posts6 - caps6, "Simpson Strong-Tie ${facts.cap6} 6x6 Post Cap / Post-to-Beam Connector", listOf("6x", "post cap"), 9.50, 0.25)
+        addConnector("post cap", 4, posts4 - caps4, "Simpson Strong-Tie ${facts.cap4} 4x4 Post Cap / Post-to-Beam Connector", listOf("4x4", "post cap"), 6.00, 0.25)
+        addConnector("post base", 6, posts6 - bases6, "Simpson Strong-Tie ${facts.base6} 6x6 ZMAX Galvanized Adjustable Post Base", listOf("6x6", "post base"), 26.00, 0.5)
+        addConnector("post base", 4, posts4 - bases4, "Simpson Strong-Tie ${facts.base4} 4x4 ZMAX Galvanized Adjustable Post Base", listOf("4x4", "post base"), 16.00, 0.5)
         if (posts4 == 0 && (caps4 > 0 || bases4 > 0)) {
             warnings += "The 4x4 post cap and post base lines are no longer needed once the posts are 6x6. Delete them after applying."
         }
@@ -144,8 +145,8 @@ object DeckChecker {
         val balusters = lines.filter { it.itemName.lowercase(Locale.US).contains("baluster") }.sumOf { it.qty }
         val hasGuardPosts = lines.any { isGuardPost(it) }
         if (balusters > 0 && !hasGuardPosts) {
-            val guardFt = balusters / 1.05 * 5.0 / 12.0
-            val guardPosts = ceil(guardFt / 5.0).toInt()
+            val guardFt = balusters / 1.05 * facts.balusterSpacingIn / 12.0
+            val guardPosts = ceil(guardFt / facts.guardPostSpacingFt).toInt()
             val boards = ceil(guardPosts / 2.0).toInt()
             val (postCost, postSku) = priceFor(priceBook, listOf("4x4", "10"), 18.00)
             additions += ProposedScopeAddition(
@@ -159,7 +160,7 @@ object DeckChecker {
                 confidence = ConfidenceLevel.MEDIUM,
                 needsVerification = true,
                 verificationNote = "$guardPosts guard posts for about ${fmt(guardFt)} ft of railing " +
-                    "(${balusters.toInt()} balusters at 5 in), 2 posts per 10-ft board." + if (postSku == null) " $PRICE_NOTE" else "",
+                    "(${balusters.toInt()} balusters at ${fmt(facts.balusterSpacingIn)} in), 2 posts per 10-ft board." + if (postSku == null) " $PRICE_NOTE" else "",
                 matchedSkuCode = postSku
             )
             val (boltCost, boltSku) = priceFor(priceBook, listOf("1/2", "hex bolt"), 6.00)
@@ -211,15 +212,15 @@ object DeckChecker {
         }
         if (flights > 0) {
             lines.filter { isHandrailBracket(it) }.forEach { b ->
-                val need = flights * 3.0
-                if (b.qty < need) updates += qtyUpdate(b, need, "3 brackets per flight x $flights flights")
+                val need = flights * facts.handrailBracketsPerFlight.toDouble()
+                if (b.qty < need) updates += qtyUpdate(b, need, "${facts.handrailBracketsPerFlight} brackets per flight x $flights flights")
             }
         }
 
         // --- Scope promises with no priced line ---------------------------------------------
         warnings += promiseWarnings(scopeNarrative, lines, additions)
 
-        return DeckCheckResult(additions = additions, updates = updates, warnings = warnings)
+        return DeckCheckResult(additions = additions, updates = updates, warnings = warnings, factsNote = facts.sourceLine())
     }
 
     // ------------------------------------------------------------------------------------------
@@ -331,7 +332,8 @@ object DeckChecker {
         }.maxOrNull()?.takeIf { it in 2.0..30.0 }
     }
 
-    fun stockUp(feet: Double): Int = STOCK_LENGTHS.firstOrNull { it >= feet - 0.001 } ?: ceil(feet).toInt()
+    fun stockUp(feet: Double, lengths: List<Int> = DeckFacts.DEFAULT.stockLengthsFt): Int =
+        lengths.sorted().firstOrNull { it >= feet - 0.001 } ?: ceil(feet).toInt()
 
     private fun defaultPostPrice(size: Int, length: Int): Double =
         if (size == 6) 4.75 * length else 1.85 * length
