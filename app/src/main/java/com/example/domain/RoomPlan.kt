@@ -86,19 +86,7 @@ object RoomPlanReader {
         val dw = Regex("""\b(drywall|sheetrock|gypsum|wallboard)\b""").containsMatchIn(text)
         val paint = Regex("""\b(paint|primer|repaint)\b""").containsMatchIn(text)
         if (!dw && !paint) return null
-        val height = Regex("""\b(\d{1,2}(?:\.\d+)?)\s*-?\s*(?:ft|foot|')\s*(?:high\s+)?(?:ceilings?|walls?)\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
-            ?.takeIf { it in 7.0..20.0 } ?: 8.0
-        val seen = mutableSetOf<String>()
-        val rooms = Regex("""\b(\d{1,2}(?:\.\d+)?)\s*(?:-?\s*(?:ft|'))?\s*x\s*(\d{1,2}(?:\.\d+)?)\s*(?:-?\s*(?:ft|'))?\s*(?:\(\s*\d+\s*sq\s*ft\s*\)\s*)?($roomWords)\b""")
-            .findAll(text).mapNotNull { m ->
-                val key = m.value
-                if (!seen.add(key)) return@mapNotNull null
-                val l = m.groupValues[1].toDouble()
-                val w = m.groupValues[2].toDouble()
-                if (l < 3 || w < 3) return@mapNotNull null
-                val name = m.groupValues[3].replaceFirstChar { it.uppercase() }
-                RoomPlan.Room(name, l, w, height, doors = 1, windows = if (name.startsWith("Closet") || name.startsWith("Hall")) 0 else 1)
-            }.toList()
+        val rooms = rooms(text)
         if (rooms.isEmpty()) return null
         val noCeiling = Regex("""\b(walls only|ceilings? (?:not included|excluded)|exclud\w* ceilings?)\b""").containsMatchIn(text)
         val coats = Regex("""\b(one|two|three|1|2|3)\s+(?:finish\s+)?coats?\b""").find(text)?.groupValues?.get(1)
@@ -110,6 +98,23 @@ object RoomPlanReader {
             paintTrim = paint && Regex("""\b(trim|baseboards?|casings?)\b""").containsMatchIn(text),
             coats = coats, fromQuote = true
         ).takeIf { it.isUsable }
+    }
+
+    /** Rooms named with a size in [text] (lower case): "12x14 bedroom", "10 x 12 ft kitchen". */
+    fun rooms(text: String): List<RoomPlan.Room> {
+        val height = Regex("""\b(\d{1,2}(?:\.\d+)?)\s*-?\s*(?:ft|foot|')\s*(?:high\s+)?(?:ceilings?|walls?)\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+            ?.takeIf { it in 7.0..20.0 } ?: 8.0
+        val seen = mutableSetOf<String>()
+        return Regex("""\b(\d{1,2}(?:\.\d+)?)\s*(?:-?\s*(?:ft|'))?\s*x\s*(\d{1,2}(?:\.\d+)?)\s*(?:-?\s*(?:ft|'))?\s*(?:\(\s*\d+\s*sq\s*ft\s*\)\s*)?($roomWords)\b""")
+            .findAll(text).mapNotNull { m ->
+                val key = m.value
+                if (!seen.add(key)) return@mapNotNull null
+                val l = m.groupValues[1].toDouble()
+                val w = m.groupValues[2].toDouble()
+                if (l < 3 || w < 3) return@mapNotNull null
+                val name = m.groupValues[3].replaceFirstChar { it.uppercase() }
+                RoomPlan.Room(name, l, w, height, doors = 1, windows = if (name.startsWith("Closet") || name.startsWith("Hall")) 0 else 1)
+            }.toList()
     }
 }
 

@@ -26,7 +26,9 @@ fun DeckCheckDialog(
     onEditPlan: () -> Unit = {},
     onEditDoors: () -> Unit = {},
     onEditRooms: () -> Unit = {},
-    onEditSiding: () -> Unit = {}
+    onEditSiding: () -> Unit = {},
+    onEditRoof: () -> Unit = {},
+    onEditFloor: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -39,7 +41,18 @@ fun DeckCheckDialog(
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
-                if (result.kind == com.example.domain.CheckKind.SIDING) {
+                if (result.kind == com.example.domain.CheckKind.ROOF) {
+                    Text("Roof", style = MaterialTheme.typography.titleSmall)
+                    Text(result.roofPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet: the quote gives no footprint or squares.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditRoof) { Text(if (result.roofPlan == null) "Type in the roof" else "Change the roof") }
+                } else if (result.kind == com.example.domain.CheckKind.FLOOR) {
+                    Text("Floors", style = MaterialTheme.typography.titleSmall)
+                    Text(result.floorPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None yet: the quote gives no room sizes or floor area.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditFloor) { Text(if (result.floorPlan == null) "Type in the floors" else "Change the floors") }
+                } else if (result.kind == com.example.domain.CheckKind.SIDING) {
+
                     Text("Walls", style = MaterialTheme.typography.titleSmall)
                     Text(
                         result.sidingPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }

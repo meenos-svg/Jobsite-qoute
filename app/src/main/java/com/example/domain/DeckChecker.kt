@@ -8,7 +8,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /** Which takeoff check ran. */
-enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check"), SIDING("Siding check") }
+enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check"), SIDING("Siding check"), ROOF("Roof check"), FLOOR("Flooring check") }
 
 /** What the deck check found: fixes it can apply, and things only you can fix. */
 data class DeckCheckResult(
@@ -25,6 +25,8 @@ data class DeckCheckResult(
     val roomPlan: RoomPlan? = null,
     /** The walls a siding check used ([SidingChecker]). */
     val sidingPlan: SidingPlan? = null,
+    val roofPlan: RoofPlan? = null,
+    val floorPlan: FloorPlan? = null,
     /** Which check made this: the window shows that check's plan. */
     val kind: CheckKind = CheckKind.DECK
 ) {
@@ -35,7 +37,8 @@ data class DeckCheckResult(
     fun toPending(estimateId: Long): PendingScopeModification = PendingScopeModification(
         estimateId = estimateId,
         instruction = "Deck check",
-        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }, doorPlan?.let { "Openings: " + it.summary() }, roomPlan?.let { "Rooms: " + it.summary() }, sidingPlan?.let { "Walls: " + it.summary() }) + warnings).joinToString("\n"),
+        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }, doorPlan?.let { "Openings: " + it.summary() }, roomPlan?.let { "Rooms: " + it.summary() }, sidingPlan?.let { "Walls: " + it.summary() },
+            roofPlan?.let { "Roof: " + it.summary() }, floorPlan?.let { "Floors: " + it.summary() }) + warnings).joinToString("\n"),
         additions = additions,
         updates = updates
     )
@@ -646,7 +649,8 @@ object DeckChecker {
                 val balLines = lines.filter { lc(it).contains("baluster") }
                 ensure(additions, updates, balLines, balLines.sumOf { it.qty }, t.balusters.toDouble(),
                     "2-in x 2-in x 42-in Pressure-Treated Wood Deck Balusters", "Framing", "each", 2.5, 0.05,
-                    "${fmt(t.guardFt)} ft of guard at ${fmt(facts.balusterSpacingIn)} in on center + 5%: ${t.balusters} balusters.")
+                    "${fmt(t.guardFt)} ft of guard, ${fmt(facts.balusterWidthIn)} in balusters with a ${fmt(minOf(facts.balusterGapIn, facts.balusterMaxGapIn))} in gap " +
+                        "(code max ${fmt(facts.balusterMaxGapIn)} in) = ${fmt(facts.balusterSpacingIn)} in on center + 5%: ${t.balusters} balusters.")
             }
             if (rr.woodRails) {
                 val railLines = lines.filter { isWoodRail(it) }

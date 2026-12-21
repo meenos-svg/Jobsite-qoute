@@ -1448,8 +1448,11 @@ fun EstimateTabScreen(
     var doorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var roomPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var sidingPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var roofPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var floorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     deckCheck?.let { result ->
-        if (!showRefineQuote && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null) {
+        if (!showRefineQuote && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
+            roofPlanEditing == null && floorPlanEditing == null) {
             DeckCheckDialog(
                 result = result,
                 onApply = { viewModel.applyDeckCheck() },
@@ -1457,9 +1460,27 @@ fun EstimateTabScreen(
                 onEditPlan = { deckPlanEditing = result },
                 onEditDoors = { doorPlanEditing = result },
                 onEditRooms = { roomPlanEditing = result },
-                onEditSiding = { sidingPlanEditing = result }
+                onEditSiding = { sidingPlanEditing = result },
+                onEditRoof = { roofPlanEditing = result },
+                onEditFloor = { floorPlanEditing = result }
             )
         }
+    }
+    roofPlanEditing?.let { result ->
+        RoofPlanDialog(
+            start = result.roofPlan,
+            onSave = { plan -> roofPlanEditing = null; viewModel.saveRoofPlan(plan) },
+            onUseQuote = { roofPlanEditing = null; viewModel.saveRoofPlan(null) },
+            onClose = { roofPlanEditing = null }
+        )
+    }
+    floorPlanEditing?.let { result ->
+        FloorPlanDialog(
+            start = result.floorPlan,
+            onSave = { plan -> floorPlanEditing = null; viewModel.saveFloorPlan(plan) },
+            onUseQuote = { floorPlanEditing = null; viewModel.saveFloorPlan(null) },
+            onClose = { floorPlanEditing = null }
+        )
     }
     sidingPlanEditing?.let { result ->
         SidingPlanDialog(
