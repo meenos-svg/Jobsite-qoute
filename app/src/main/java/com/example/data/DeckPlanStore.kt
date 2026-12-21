@@ -29,6 +29,14 @@ object DeckPlanStore {
 
     private fun key(id: Long) = "plan_$id"
 
+    /** Wall lists for siding jobs, the same way. */
+    fun loadSiding(estimateId: Long): com.example.domain.SidingPlan? =
+        prefs?.getString("siding_$estimateId", null)?.let { com.example.domain.SidingPlan.parse(it) }
+
+    fun saveSiding(estimateId: Long, plan: com.example.domain.SidingPlan?) {
+        prefs?.edit()?.apply { if (plan == null) remove("siding_$estimateId") else putString("siding_$estimateId", plan.encode()) }?.apply()
+    }
+
     /** Room lists for drywall and paint jobs, the same way. */
     fun loadRooms(estimateId: Long): com.example.domain.RoomPlan? =
         prefs?.getString("rooms_$estimateId", null)?.let { com.example.domain.RoomPlan.parse(it) }

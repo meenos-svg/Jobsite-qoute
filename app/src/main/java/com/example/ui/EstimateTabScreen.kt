@@ -1447,17 +1447,27 @@ fun EstimateTabScreen(
     var deckPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var doorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var roomPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var sidingPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     deckCheck?.let { result ->
-        if (!showRefineQuote && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null) {
+        if (!showRefineQuote && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null) {
             DeckCheckDialog(
                 result = result,
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
                 onEditPlan = { deckPlanEditing = result },
                 onEditDoors = { doorPlanEditing = result },
-                onEditRooms = { roomPlanEditing = result }
+                onEditRooms = { roomPlanEditing = result },
+                onEditSiding = { sidingPlanEditing = result }
             )
         }
+    }
+    sidingPlanEditing?.let { result ->
+        SidingPlanDialog(
+            start = result.sidingPlan,
+            onSave = { plan -> sidingPlanEditing = null; viewModel.saveSidingPlan(plan) },
+            onUseQuote = { sidingPlanEditing = null; viewModel.saveSidingPlan(null) },
+            onClose = { sidingPlanEditing = null }
+        )
     }
     roomPlanEditing?.let { result ->
         RoomPlanDialog(

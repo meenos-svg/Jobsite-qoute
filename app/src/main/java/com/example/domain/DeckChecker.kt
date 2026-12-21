@@ -8,7 +8,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /** Which takeoff check ran. */
-enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check") }
+enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check"), SIDING("Siding check") }
 
 /** What the deck check found: fixes it can apply, and things only you can fix. */
 data class DeckCheckResult(
@@ -23,6 +23,8 @@ data class DeckCheckResult(
     val doorPlan: DoorPlan? = null,
     /** The rooms a drywall or paint check used ([RoomChecker]). */
     val roomPlan: RoomPlan? = null,
+    /** The walls a siding check used ([SidingChecker]). */
+    val sidingPlan: SidingPlan? = null,
     /** Which check made this: the window shows that check's plan. */
     val kind: CheckKind = CheckKind.DECK
 ) {
@@ -33,7 +35,7 @@ data class DeckCheckResult(
     fun toPending(estimateId: Long): PendingScopeModification = PendingScopeModification(
         estimateId = estimateId,
         instruction = "Deck check",
-        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }, doorPlan?.let { "Openings: " + it.summary() }, roomPlan?.let { "Rooms: " + it.summary() }) + warnings).joinToString("\n"),
+        assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }, doorPlan?.let { "Openings: " + it.summary() }, roomPlan?.let { "Rooms: " + it.summary() }, sidingPlan?.let { "Walls: " + it.summary() }) + warnings).joinToString("\n"),
         additions = additions,
         updates = updates
     )
@@ -486,6 +488,10 @@ object DeckChecker {
         confidence: ConfidenceLevel = ConfidenceLevel.MEDIUM,
         sku: String? = null
     ) {
+        // Lines are billed with their own waste % (EstimateCalculator.computeBilledQty), so count what they bill
+        fun billed(l: EstimateLineItemEntity) = EstimateCalculator.computeBilledQty(l.qty, l.wastePct).toDouble()
+        @Suppress("NAME_SHADOWING")
+        val have = have + matched.sumOf { (billed(it) - it.qty) * perUnit(it) }
         if (need <= 0.0 || have >= need - 1e-6) return
         if (matched.isEmpty()) {
             if (additions.any { it.itemName == addName }) return
@@ -500,8 +506,12 @@ object DeckChecker {
         val line = matched.maxBy { it.qty * perUnit(it) }
         if (updates.any { it.lineItemId == line.id }) return
         val per = perUnit(line).takeIf { it > 0 } ?: 1.0
-        val newQty = line.qty + ceil((need - have) / per - 1e-9)
-        updates += qtyUpdate(line, newQty, "$why The quote has ${fmt(have)}, the plan needs ${fmt(need)}.")
+        // Units this line must bill, then the fewest raw units that bill that many after its waste %
+        val mustBill = billed(line) + ceil((need - have) / per - 1e-9)
+        var newQty = ceil(mustBill / (1.0 + line.wastePct.coerceAtLeast(0.0) / 100.0) - 1e-9)
+        while (EstimateCalculator.computeBilledQty(newQty, line.wastePct) < mustBill) newQty += 1.0
+        val wasteNote = if (line.wastePct > 0) " (with its ${fmt(line.wastePct)}% waste)" else ""
+        updates += qtyUpdate(line, newQty, "$why The quote has ${fmt(have)}$wasteNote, the plan needs ${fmt(need)}.")
     }
 
     private fun lumberLf(line: EstimateLineItemEntity): Double = stockLengthFt(line.itemName) ?: 0.0

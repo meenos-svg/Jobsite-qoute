@@ -25,7 +25,8 @@ fun DeckCheckDialog(
     onClose: () -> Unit,
     onEditPlan: () -> Unit = {},
     onEditDoors: () -> Unit = {},
-    onEditRooms: () -> Unit = {}
+    onEditRooms: () -> Unit = {},
+    onEditSiding: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -38,7 +39,16 @@ fun DeckCheckDialog(
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
-                if (result.kind == com.example.domain.CheckKind.ROOMS) {
+                if (result.kind == com.example.domain.CheckKind.SIDING) {
+                    Text("Walls", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        result.sidingPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                            ?: "None yet: the quote gives no wall sizes or area.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = onEditSiding) { Text(if (result.sidingPlan == null) "Type in the walls" else "Change the walls") }
+                } else if (result.kind == com.example.domain.CheckKind.ROOMS) {
+
                     Text("Rooms", style = MaterialTheme.typography.titleSmall)
                     Text(
                         result.roomPlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
