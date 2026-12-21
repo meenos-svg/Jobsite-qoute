@@ -28,8 +28,8 @@ data class DeckFacts(
     val balusterGapIn: Double = 3.5,
     /** Code limit on the gap (IRC: a 4 in sphere must not pass). [balusterGapIn] is held under it. */
     val balusterMaxGapIn: Double = 4.0,
-    /** Baluster width: a 2x2 is 1.5 in. */
-    val balusterWidthIn: Double = 1.5,
+    /** Baluster width: Phillip's balusters are 1-1/4 in. */
+    val balusterWidthIn: Double = 1.25,
     val handrailBracketsPerFlight: Int = 3,
     /** Takeoff rules by decking material ([DeckTakeoff]). Verax cards "<word>decking <kind>" change them. */
     val decking: Map<Decking, DeckingRule> = Decking.entries.associateWith { it.builtIn },
@@ -153,7 +153,7 @@ data class DeckFacts(
                 inches(c.text)?.let { x ->
                     when {
                         x in 2.0..4.0 && "baluster max gap" !in names -> { f = f.copy(balusterMaxGapIn = x); names += "baluster max gap" }
-                        x in 4.5..5.5 && "baluster gap" !in names -> { f = f.copy(balusterGapIn = x - f.balusterWidthIn); names += "baluster gap" }
+                        x in 4.25..5.5 && "baluster gap" !in names -> { f = f.copy(balusterGapIn = x - f.balusterWidthIn); names += "baluster gap" }
                         else -> Unit
                     }
                 }

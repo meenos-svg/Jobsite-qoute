@@ -3818,6 +3818,23 @@ class JobSiteViewModel(
                     plan = com.example.data.DeckPlanStore.loadDoor(targetId)
                         ?: com.example.domain.DoorPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.proposalScopeNarrative)
                 )
+            } else if (!isDeck && com.example.domain.ConcreteChecker.isConcreteJob(estimate.projectTitle + " " + estimate.scopeNotes) &&
+                lines.none { com.example.domain.DoorPlanReader.isDoorUnit(it) }) {
+                com.example.domain.ConcreteChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadConcrete(targetId)
+                        ?: com.example.domain.ConcretePlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
+                )
+            } else if (!isDeck && com.example.domain.FrameChecker.isFrameJob(estimate.projectTitle + " " + estimate.scopeNotes)) {
+                com.example.domain.FrameChecker.check(
+                    lines = lines,
+                    clientName = estimate.clientName,
+                    priceBook = repository.getPriceBookSnapshot(),
+                    plan = com.example.data.DeckPlanStore.loadFrame(targetId)
+                        ?: com.example.domain.FramePlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative)
+                )
             } else if (!isDeck && com.example.domain.RoofChecker.isRoofJob(jobText + " " + estimate.projectTitle)) {
                 com.example.domain.RoofChecker.check(
                     lines = lines,
@@ -3881,6 +3898,20 @@ class JobSiteViewModel(
 
     fun dismissDeckCheck() {
         _deckCheck.value = null
+    }
+
+    fun saveFramePlan(plan: com.example.domain.FramePlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveFrame(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
+    }
+
+    fun saveConcretePlan(plan: com.example.domain.ConcretePlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveConcrete(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, auto = false)
     }
 
     /** Saves a roof plan or floor list typed in the check window (null = back to the one read from the quote), then checks again. */

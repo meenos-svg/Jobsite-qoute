@@ -15,8 +15,8 @@ class DeckFactsTest {
         Card("sixbysix", "cap", "lpc6z"), Card("sixbysix", "base", "abu66z"),
         Card("fourbyfour", "cap", "lpc4z"), Card("fourbyfour", "base", "abu44z"),
         Card("fourbyfour", "maxheight", "8", "feet"), Card("guardpost", "spacing", "5", "feet"),
-        Card("baluster", "spacing", "5", "inches"), Card("handrail", "brackets", "3 per flight"),
-        Card("baluster", "maxgap", "4", "inches"), Card("baluster", "width", "1.5", "inches"),
+        Card("baluster", "spacing", "4.75", "inches"), Card("handrail", "brackets", "3 per flight"),
+        Card("baluster", "maxgap", "4", "inches"), Card("baluster", "width", "1.25", "inches"),
         Card("twobysix", "depth", "5.5", "inches"), Card("twobyeight", "depth", "7.25", "inches"),
         Card("twobyten", "depth", "9.25", "inches"), Card("twobytwelve", "depth", "11.25", "inches"),
         Card("stock", "lengths", "8, 10, 12, 14, 16, 18, 20 ft"),
@@ -44,13 +44,13 @@ class DeckFactsTest {
 
     @Test
     fun balusterGapUnderTheCodeMax() {
-        // Phillip: IRC max gap 4 in; he spaces with a 2x4 block (3.5 in); 2x2 balusters 1.5 in -> 5 in on center
-        assertEquals(5.0, DeckFacts.DEFAULT.balusterSpacingIn, 0.0)
+        // Phillip: IRC max gap 4 in; he spaces with a 2x4 block (3.5 in); his balusters are 1-1/4 in -> 4.75 in on center
+        assertEquals(4.75, DeckFacts.DEFAULT.balusterSpacingIn, 0.0)
         val f = DeckFacts.fromVerax(listOf(Card("baluster", "spacing", "4", "inches")))
-        assertEquals(4.0, f.balusterMaxGapIn, 0.0); assertEquals(5.0, f.balusterSpacingIn, 0.0)
+        assertEquals(4.0, f.balusterMaxGapIn, 0.0); assertEquals(4.75, f.balusterSpacingIn, 0.0)
         // a gap over the code max is held at the max
-        assertEquals(5.5, DeckFacts.DEFAULT.copy(balusterGapIn = 4.5).balusterSpacingIn, 0.0)
-        assertEquals(4.5, DeckFacts.fromVerax(listOf(Card("baluster", "gap", "3", "inches"))).balusterSpacingIn, 0.0)
+        assertEquals(5.25, DeckFacts.DEFAULT.copy(balusterGapIn = 4.5).balusterSpacingIn, 0.0)
+        assertEquals(4.25, DeckFacts.fromVerax(listOf(Card("baluster", "gap", "3", "inches"))).balusterSpacingIn, 0.0)
     }
 
     @Test
