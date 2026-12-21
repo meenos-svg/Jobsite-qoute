@@ -236,8 +236,23 @@ fun ProposalTabScreen(
         SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date())
     }
 
+    Column(modifier = modifier.fillMaxSize()) {
+    // Pinned above the list so it stays in view however far down the tab you are
+    (state.proposalScopeAiState as? AiTaskState.Loading)?.let { writing ->
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            AiProgressPanel(
+                label = "Writing client scope",
+                state = writing,
+                expectedSeconds = com.example.domain.AiProgress.SCOPE_WRITER_SECONDS,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
+    }
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -910,14 +925,6 @@ fun ProposalTabScreen(
                             }
                         }
                     }
-
-                    if (scopeAiState is AiTaskState.Loading) {
-                        AiProgressPanel(
-                            label = "Writing client scope",
-                            state = scopeAiState,
-                            expectedSeconds = com.example.domain.AiProgress.SCOPE_WRITER_SECONDS
-                        )
-                    }
                 }
             }
         }
@@ -970,6 +977,7 @@ fun ProposalTabScreen(
         } // end if (isAdmin)
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
     }
 
     pendingExport?.let { action ->
@@ -1041,7 +1049,8 @@ fun ProposalTabScreen(
                 }
             },
             onDismiss = { showClientPreviewDialog = false },
-            contact = proposalContact
+            contact = proposalContact,
+            scopeWriterState = state.proposalScopeAiState
         )
     }
 
