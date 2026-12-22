@@ -81,7 +81,8 @@ data class ChangeOrderItem(
                 unit = item.unit.ifBlank { "each" },
                 wastePct = wastePct.coerceIn(0.0, 200.0),
                 unitMaterialCost = item.unitCost.coerceAtLeast(0.0),
-                laborHours = item.defaultLaborHrs.coerceAtLeast(0.0),
+                // The Price Book holds hours per unit; a change order line holds hours for the whole line
+                laborHours = item.defaultLaborHrs.coerceAtLeast(0.0) * qty.coerceAtLeast(0.0),
                 matchedSkuCode = normalizedId.takeIf { it.isNotBlank() },
                 lowesItemNumber = normalizedId
             )

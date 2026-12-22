@@ -263,7 +263,7 @@ object ProposalExporter {
                                 EstimateCalculator.formatDecimal(i.laborHours),
                                 line.clientLaborTotal.toPlainString(),
                                 line.clientLineTotal.toPlainString(),
-                                csvEscape(if (i.needsVerification) i.verificationNote.ifBlank { "Subject to site verification" } else "")
+                                csvEscape(if (i.needsVerification) ClientNotes.forClient(i.verificationNote, "Subject to site verification") else "")
                             ).joinToString(",")
                         )
                     }
@@ -370,7 +370,7 @@ object ProposalExporter {
                 } else {
                     item.itemName
                 }
-                sb.appendLine("${csvEscape(item.category)},${csvEscape(displayName)},${csvEscape(item.verificationNote.ifBlank { "Requires on-site field confirmation." })}")
+                sb.appendLine("${csvEscape(item.category)},${csvEscape(displayName)},${csvEscape(ClientNotes.forClient(item.verificationNote, "Requires on-site field confirmation."))}")
             }
         }
         return sb.toString()
@@ -905,7 +905,7 @@ object ProposalExporter {
             canvas.drawText("SITE VERIFICATION & EXCLUSIONS", MARGIN, y, sectionTitle)
             y += 14f
             calculation.verificationItems.forEach { item ->
-                val note = item.verificationNote.ifBlank { "Final conditions subject to field verification prior to work." }
+                val note = ClientNotes.forClient(item.verificationNote, "Final conditions subject to field verification prior to work.")
                 val label = if (showSummaryTotal || item.hiddenInClientProposal) {
                     "${item.category} (Grouped Scope)"
                 } else {

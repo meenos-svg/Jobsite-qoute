@@ -12,6 +12,8 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,8 +128,22 @@ class CloudSyncCoordinator(
     @Volatile
     private var isStopped = false
 
-    @Volatile
-    private var applyingRemoteSnapshot = false
+    /** How many cloud updates are being written to the phone right now. Uploads wait until it is back to 0. */
+    private val remoteApplies = MutableStateFlow(0)
+
+    /**
+     * Uploads wait for cloud updates to finish landing instead of skipping: a change made in that moment used to be
+     * dropped until the next edit. Callers read a fresh copy of the local data afterwards.
+     */
+    private suspend fun awaitRemoteChangesApplied() {
+        remoteApplies.first { it == 0 }
+    }
+
+    /** Ends one cloud update after a short settle time, also when a newer update cancelled this one. */
+    private suspend fun finishRemoteApply(settleMs: Long) = withContext(NonCancellable) {
+        delay(settleMs)
+        remoteApplies.update { it - 1 }
+    }
 
     // Last-synced fingerprints for diff-based incremental uploads
     private var syncedEstimates: Map<Long, EstimateEntity> = emptyMap()
@@ -1154,7 +1170,7 @@ class CloudSyncCoordinator(
             return false
         }
 
-        applyingRemoteSnapshot = true
+        remoteApplies.update { it + 1 }
         try {
             val remoteCompany = cloudSnapshot.company
             val currentSettings = settingsStore.getCurrentSettingsSnapshot()
@@ -1226,6 +1242,7 @@ class CloudSyncCoordinator(
 
                 val localEstimatesById = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
                 val localLineItemsById = localRepository.getAllLineItemsSnapshot().associateBy { it.id }
+                val unsentHere = localRepository.unsentLines.marks()
                 cloudSnapshot.estimates.forEach { cloudEst ->
                     if (cloudEst.localId >= 1L) {
                         val local = localEstimatesById[cloudEst.localId]
@@ -1237,8 +1254,9 @@ class CloudSyncCoordinator(
                         cloudSnapshot.lineItemsByEstimateLocalId[cloudEst.localId].orEmpty().forEach { li ->
                             if (li.localId >= 1L) {
                                 val entity = li.toLocalEntity()
-                                // Skip rows that are already identical on this phone
-                                if (localLineItemsById[entity.id] != entity) {
+                                val local = localLineItemsById[entity.id]
+                                // Skip rows already identical here, and rows changed or deleted here but not sent yet
+                                if (local != entity && !LineSync.keepLocal(entity.id, local, unsentHere)) {
                                     localRepository.upsertLineItemFromCloud(entity)
                                 }
                             }
@@ -1290,13 +1308,25 @@ class CloudSyncCoordinator(
             // Push Local -> Cloud for any records missing or newer locally
             var firstError: Throwable? = null
 
+            // Records whose upload fails stay out of the baselines below. Otherwise the live listener would see them
+            // missing from the cloud, take that as "a teammate deleted it", and delete them from this phone.
+            val failedClientIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            val failedTemplateItemIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            val failedLineIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            val failedReceiptIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            val failedChangeOrderIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            val failedPhotoDocIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
             val finalClients = localRepository.getAllClientsSnapshot()
             val cloudClientsById = cloudSnapshot.clients.associateBy { it.localId }
             forEachParallel(finalClients) { client ->
                 val remote = cloudClientsById[client.id]
                 if (remote == null || client.updatedAt > remote.clientUpdatedAtMs) {
                     cloudRepository.upsertClient(currentUserId, companyId, client)
-                        .onFailure { if (firstError == null) firstError = it }
+                        .onFailure {
+                            failedClientIds.add(client.id)
+                            if (firstError == null) firstError = it
+                        }
                 }
             }
 
@@ -1306,9 +1336,13 @@ class CloudSyncCoordinator(
                 val remote = cloudPbById[PriceBookIdNormalizer.normalize(pb.lowes_item_number)]
                 remote == null || pb.lastUpdated > remote.effectiveLastUpdatedMs()
             }
+            val failedPriceBookIds = mutableSetOf<String>()
             if (priceBookToPush.isNotEmpty()) {
                 cloudRepository.upsertPriceBookItemsBatch(currentUserId, companyId, priceBookToPush)
-                    .onFailure { if (firstError == null) firstError = it }
+                    .onFailure {
+                        failedPriceBookIds.addAll(priceBookToPush.map { pb -> pb.lowes_item_number })
+                        if (firstError == null) firstError = it
+                    }
             }
 
             val finalTemplates = localRepository.getAllTemplatesSnapshot()
@@ -1332,11 +1366,16 @@ class CloudSyncCoordinator(
             forEachParallel(finalTemplateItems) { item ->
                 if (item.templateId !in failedTemplateIds && (item.templateId to item.id) !in cloudTplItemIds) {
                     cloudRepository.upsertTemplateItem(currentUserId, companyId, item)
-                        .onFailure { if (firstError == null) firstError = it }
+                        .onFailure {
+                            failedTemplateItemIds.add(item.id)
+                            if (firstError == null) firstError = it
+                        }
                 }
             }
 
             val finalEstimates = localRepository.getAllEstimatesSnapshot()
+            // Marks first, then the lines: an edit made in between is sent now and keeps its mark for the next upload
+            val unsent = localRepository.unsentLines.marks()
             val finalLineItems = localRepository.getAllLineItemsSnapshot()
             val cloudEstById = cloudSnapshot.estimates.associateBy { it.localId }
             val failedEstimateIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
@@ -1355,11 +1394,35 @@ class CloudSyncCoordinator(
                 .map { it.estimateLocalId to it.localId }
                 .toSet()
             forEachParallel(finalLineItems) { li ->
-                if (li.estimateId !in failedEstimateIds && (li.estimateId to li.id) !in cloudLineItemIds) {
+                val needsSending = (li.estimateId to li.id) !in cloudLineItemIds || li.id in unsent.changed
+                if (li.estimateId !in failedEstimateIds && needsSending) {
                     cloudRepository.upsertLineItem(currentUserId, companyId, li)
-                        .onFailure { if (firstError == null) firstError = it }
+                        .onFailure {
+                            failedLineIds.add(li.id)
+                            if (firstError == null) firstError = it
+                        }
                 }
             }
+            // Lines deleted here before the cloud heard about it
+            val linesOnPhone = finalLineItems.map { it.id }.toSet()
+            val refusedDeletes: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+            val linesToDelete = unsent.deleted
+                .filter { (id, d) -> id !in linesOnPhone && (d.first to id) in cloudLineItemIds }
+                .map { (id, d) -> d.first to id }
+            forEachParallel(linesToDelete) { (estimateId, lineId) ->
+                cloudRepository.deleteLineItem(currentUserId, companyId, estimateId, lineId)
+                    .onFailure {
+                        // Not allowed to delete (crew): let the line come back. Anything else: try again later.
+                        if (isFirestorePermissionDenied(it)) refusedDeletes.add(lineId) else failedLineIds.add(lineId)
+                        if (firstError == null) firstError = it
+                    }
+            }
+            finalLineItems.filter { it.estimateId in failedEstimateIds }.forEach { failedLineIds.add(it.id) }
+            localRepository.unsentLines.clear(unsent.without(failedLineIds))
+            val undeletedLines = cloudSnapshot.lineItemsByEstimateLocalId.values.flatten()
+                .filter { it.localId in refusedDeletes || (it.localId in failedLineIds && it.localId !in linesOnPhone) }
+                .map { it.toLocalEntity() }
+            undeletedLines.filter { it.id in refusedDeletes }.forEach { localRepository.upsertLineItemFromCloud(it) }
 
             val finalReceipts = localRepository.getAllReceiptsSnapshot()
             val cloudReceiptsById = cloudSnapshot.receipts.associateBy { it.localId }
@@ -1368,7 +1431,10 @@ class CloudSyncCoordinator(
                     val remote = cloudReceiptsById[rec.id]
                     if (remote == null || rec.updatedAt > remote.clientUpdatedAtMs) {
                         cloudRepository.upsertReceipt(currentUserId, companyId, rec)
-                            .onFailure { if (firstError == null) firstError = it }
+                            .onFailure {
+                                failedReceiptIds.add(rec.id)
+                                if (firstError == null) firstError = it
+                            }
                     }
                 }
             }
@@ -1380,7 +1446,10 @@ class CloudSyncCoordinator(
                     val remote = cloudChangeOrdersById[co.id]
                     if (remote == null || co.updatedAt > remote.clientUpdatedAtMs) {
                         cloudRepository.upsertChangeOrder(currentUserId, companyId, co)
-                            .onFailure { if (firstError == null) firstError = it }
+                            .onFailure {
+                                failedChangeOrderIds.add(co.id)
+                                if (firstError == null) firstError = it
+                            }
                     }
                 }
             }
@@ -1420,23 +1489,33 @@ class CloudSyncCoordinator(
                         )
                         localRepository.updateProjectPhoto(enriched)
                         cloudRepository.upsertJobPhoto(currentUserId, companyId, enriched)
-                            .onFailure { if (firstError == null) firstError = it }
+                            .onFailure {
+                                failedPhotoDocIds.add(docId)
+                                if (firstError == null) firstError = it
+                            }
                     }
+                } else {
+                    failedPhotoDocIds.add(CloudDocIds.jobPhotoDocId(photo.remotePhotoId, photo.id))
                 }
             }
 
             // Record baseline snapshots for incremental diff watchers
             syncedSettings = effectiveSettings
-            syncedClients = finalClients.associateBy { it.id }
-            syncedPriceBook = finalPriceBook.associateBy { it.lowes_item_number }
-            syncedTemplates = finalTemplates.associateBy { it.id }
-            syncedTemplateItems = finalTemplateItems.associateBy { it.id }
-            syncedEstimates = finalEstimates.associateBy { it.id }
-            syncedLineItems = finalLineItems.associateBy { it.id }
-            syncedReceipts = finalReceipts.associateBy { it.id }
-            syncedChangeOrders = finalChangeOrders.associateBy { it.id }
+            syncedClients = finalClients.filter { it.id !in failedClientIds }.associateBy { it.id }
+            syncedPriceBook = finalPriceBook.filter { it.lowes_item_number !in failedPriceBookIds }.associateBy { it.lowes_item_number }
+            syncedTemplates = finalTemplates.filter { it.id !in failedTemplateIds }.associateBy { it.id }
+            syncedTemplateItems = finalTemplateItems
+                .filter { it.id !in failedTemplateItemIds && it.templateId !in failedTemplateIds }.associateBy { it.id }
+            syncedEstimates = finalEstimates.filter { it.id !in failedEstimateIds }.associateBy { it.id }
+            // A line that couldn't be deleted in the cloud stays in the baseline, so the delete is tried again
+            syncedLineItems = (finalLineItems.filter { it.id !in failedLineIds } + undeletedLines).associateBy { it.id }
+            syncedReceipts = finalReceipts
+                .filter { it.id !in failedReceiptIds && it.estimateId !in failedEstimateIds }.associateBy { it.id }
+            syncedChangeOrders = finalChangeOrders
+                .filter { it.id !in failedChangeOrderIds && it.estimateId !in failedEstimateIds }.associateBy { it.id }
             syncedJobPhotoIds = localRepository.getAllProjectPhotosSnapshot()
                 .map { CloudDocIds.jobPhotoDocId(it.remotePhotoId, it.id) }
+                .filter { it !in failedPhotoDocIds }
                 .toSet()
 
             val resolvedRole = cloudSnapshot.members
@@ -1475,8 +1554,7 @@ class CloudSyncCoordinator(
             updateAdminPrivateAiConfigListener(resolvedRole == CompanyRoles.ADMIN)
             return firstError == null
         } finally {
-            delay(250L)
-            applyingRemoteSnapshot = false
+            finishRemoteApply(250L)
         }
     }
 
@@ -1519,14 +1597,13 @@ class CloudSyncCoordinator(
                         }
                         val incoming = remoteCompany.toGlobalSettings(resolvedLogoPath)
                         if (incoming != current && incoming != syncedSettings) {
-                            applyingRemoteSnapshot = true
+                            remoteApplies.update { it + 1 }
                             try {
                                 syncedSettings = incoming
                                 settingsStore.updateSettings(incoming)
                                 markSyncedNow()
                             } finally {
-                                delay(150L)
-                                applyingRemoteSnapshot = false
+                                finishRemoteApply(150L)
                             }
                         }
                     }
@@ -1569,7 +1646,7 @@ class CloudSyncCoordinator(
                         val remoteIds = remoteEstimates.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
                         val membersByUid = _syncState.value.teamMembers.associateBy { it.userId }
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteEstimates.forEach { cloudEst ->
                                 if (cloudEst.localId >= 1L) {
@@ -1615,8 +1692,7 @@ class CloudSyncCoordinator(
                                 }
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -1645,7 +1721,7 @@ class CloudSyncCoordinator(
                             if (isStopped) return@withLock
                             val localEstExists = localRepository.getAllEstimatesSnapshot().any { it.id == estId }
                             if (!localEstExists) return@withLock
-                            applyingRemoteSnapshot = true
+                            remoteApplies.update { it + 1 }
                             try {
                                 val anyChanged = reconcileRemoteLineItemsForEstimate(
                                     estimateId = estId,
@@ -1655,8 +1731,7 @@ class CloudSyncCoordinator(
                                     markSyncedNow()
                                 }
                             } finally {
-                                delay(120L)
-                                applyingRemoteSnapshot = false
+                                finishRemoteApply(120L)
                             }
                         }
                     }
@@ -1677,7 +1752,7 @@ class CloudSyncCoordinator(
                         }
                         val localMap = localRepository.getAllEstimatesSnapshot().associateBy { it.id }
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteJobs.forEach { cloudJob ->
                                 val estId = cloudJob.estimateLocalId
@@ -1730,8 +1805,7 @@ class CloudSyncCoordinator(
                                 )
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -1747,7 +1821,7 @@ class CloudSyncCoordinator(
                         val localMap = localRepository.getAllClientsSnapshot().associateBy { it.id }
                         val remoteIds = remoteClients.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteClients.forEach { cloudClient ->
                                 if (cloudClient.localId >= 1L) {
@@ -1776,8 +1850,7 @@ class CloudSyncCoordinator(
                                 }
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -1796,7 +1869,7 @@ class CloudSyncCoordinator(
                             .mapNotNull { it.resolvedLowesItemNumber().takeIf { id -> id.isNotBlank() } }
                             .toSet()
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteItems.forEach { cloudPb ->
                                 val resolvedId = cloudPb.resolvedLowesItemNumber()
@@ -1830,8 +1903,7 @@ class CloudSyncCoordinator(
                                 }
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -1863,7 +1935,7 @@ class CloudSyncCoordinator(
                         if (isStopped) return@collectLatest
                         val localMap = localRepository.getAllTemplatesSnapshot().associateBy { it.id }
                         val remoteIds = remoteTemplates.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteTemplates.forEach { cloudTpl ->
                                 if (cloudTpl.localId >= 1L) {
@@ -1891,8 +1963,7 @@ class CloudSyncCoordinator(
                                 syncedTemplates = syncedTemplates - removedId
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -1909,7 +1980,7 @@ class CloudSyncCoordinator(
                         val localMap = localRepository.getAllReceiptsSnapshot().associateBy { it.id }
                         val remoteIds = remoteReceipts.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteReceipts.forEach { cloudRec ->
                                 if (cloudRec.localId >= 1L && cloudRec.estimateLocalId in localEstIds) {
@@ -1943,8 +2014,7 @@ class CloudSyncCoordinator(
                                 _syncState.update { it.copy(syncedReceiptIds = syncedReceipts.keys) }
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -2107,7 +2177,7 @@ class CloudSyncCoordinator(
                         val localMap = localRepository.getAllChangeOrdersSnapshot().associateBy { it.id }
                         val remoteIds = remoteCos.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remoteCos.forEach { cloudCo ->
                                 if (cloudCo.localId >= 1L && cloudCo.estimateLocalId in localEstIds) {
@@ -2130,8 +2200,7 @@ class CloudSyncCoordinator(
                                 markSyncedNow()
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -2153,7 +2222,7 @@ class CloudSyncCoordinator(
                             .filter { it.isNotBlank() }
                             .toSet()
                         var changed = false
-                        applyingRemoteSnapshot = true
+                        remoteApplies.update { it + 1 }
                         try {
                             remotePhotos.forEach { cloudPhoto ->
                                 val docId = cloudPhoto.photoId.ifBlank { cloudPhoto.id }
@@ -2182,8 +2251,7 @@ class CloudSyncCoordinator(
                                 markSyncedNow()
                             }
                         } finally {
-                            delay(150L)
-                            applyingRemoteSnapshot = false
+                            finishRemoteApply(150L)
                         }
                     }
             }
@@ -2195,10 +2263,12 @@ class CloudSyncCoordinator(
         // Push Estimates diff
         activeJobs.add(
             scope.launch {
-                localRepository.allEstimates.debounce(650L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allEstimates.debounce(650L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.allEstimates.first()
                         val currentMap = list.associateBy { it.id }
                         val deletedIds = syncedEstimates.keys - currentMap.keys
                         val changed = currentMap.values.filter { syncedEstimates[it.id] != it }
@@ -2261,14 +2331,20 @@ class CloudSyncCoordinator(
         // Push Line Items diff
         activeJobs.add(
             scope.launch {
-                localRepository.allLineItems.debounce(650L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allLineItems.debounce(650L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val unsent = localRepository.unsentLines.marks()
+                        val list = localRepository.allLineItems.first()
                         val currentMap = list.associateBy { it.id }
                         val deleted = syncedLineItems.filterKeys { it !in currentMap }.values
                         val changed = currentMap.values.filter { syncedLineItems[it.id] != it }
-                        if (deleted.isEmpty() && changed.isEmpty()) return@withLock
+                        if (deleted.isEmpty() && changed.isEmpty()) {
+                            localRepository.unsentLines.clear(unsent.copy(deleted = emptyMap()))
+                            return@withLock
+                        }
 
                         _syncState.update { it.copy(status = CloudSyncStatus.SYNCING, errorMessage = null) }
                         var failed: Throwable? = null
@@ -2289,13 +2365,23 @@ class CloudSyncCoordinator(
                                     .onFailure { if (failed == null) failed = it }
                             }
                         }
+                        val deletesDone = mutableSetOf<Long>()
                         deleted.forEach { oldLi ->
                             if (oldLi.estimateId in syncedEstimates) {
                                 cloudRepository.deleteLineItem(currentUserId, companyId, oldLi.estimateId, oldLi.id)
-                                    .onFailure { if (failed == null) failed = it }
+                                    .onSuccess { deletesDone.add(oldLi.id) }
+                                    .onFailure {
+                                        // Not allowed to delete (crew): stop holding the line back
+                                        if (isFirestorePermissionDenied(it)) deletesDone.add(oldLi.id)
+                                        if (failed == null) failed = it
+                                    }
                             }
                         }
+                        localRepository.unsentLines.clear(
+                            UnsentLines.Marks(deleted = unsent.deleted.filterKeys { it in deletesDone })
+                        )
                         if (failed == null) {
+                            localRepository.unsentLines.clear(unsent.copy(deleted = emptyMap()))
                             syncedLineItems = currentMap
                             markSyncedNow()
                         } else {
@@ -2309,10 +2395,12 @@ class CloudSyncCoordinator(
         // Push Clients diff
         activeJobs.add(
             scope.launch {
-                localRepository.allClients.debounce(650L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allClients.debounce(650L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.allClients.first()
                         val currentMap = list.associateBy { it.id }
                         val deletedIds = syncedClients.keys - currentMap.keys
                         val changed = currentMap.values.filter { syncedClients[it.id] != it }
@@ -2349,10 +2437,12 @@ class CloudSyncCoordinator(
         // Push Company Price Book diff
         activeJobs.add(
             scope.launch {
-                localRepository.priceBookItems.debounce(800L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.priceBookItems.debounce(800L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.priceBookItems.first()
                         val currentMap = list.associateBy { it.lowes_item_number }
                         val deletedIds = syncedPriceBook.keys - currentMap.keys
                         val changed = currentMap.values.filter { syncedPriceBook[it.lowes_item_number] != it }
@@ -2389,10 +2479,12 @@ class CloudSyncCoordinator(
         // Push Templates diff
         activeJobs.add(
             scope.launch {
-                localRepository.allTemplates.debounce(700L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allTemplates.debounce(700L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.allTemplates.first()
                         val currentMap = list.associateBy { it.id }
                         val deletedIds = syncedTemplates.keys - currentMap.keys
                         val changed = currentMap.values.filter { syncedTemplates[it.id] != it }
@@ -2429,10 +2521,12 @@ class CloudSyncCoordinator(
         // Push Template Items diff
         activeJobs.add(
             scope.launch {
-                localRepository.allTemplateItems.debounce(700L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allTemplateItems.debounce(700L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.allTemplateItems.first()
                         val currentMap = list.associateBy { it.id }
                         val deleted = syncedTemplateItems.filterKeys { it !in currentMap }.values
                         val changed = currentMap.values.filter { syncedTemplateItems[it.id] != it }
@@ -2476,10 +2570,12 @@ class CloudSyncCoordinator(
         // Push Shared Company Quoting Rates & Branding diff
         activeJobs.add(
             scope.launch {
-                localRepository.settingsFlow.debounce(800L).collect { settings ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.settingsFlow.debounce(800L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val settings = localRepository.settingsFlow.first()
                         if (settings == syncedSettings) return@withLock
                         val isAdmin = _syncState.value.isAdmin
                         if (!isAdmin) {
@@ -2508,10 +2604,12 @@ class CloudSyncCoordinator(
         // Push Job Receipts diff
         activeJobs.add(
             scope.launch {
-                localRepository.allReceipts.debounce(650L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allReceipts.debounce(650L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.allReceipts.first()
                         val currentMap = list.associateBy { it.id }
                         val deletedIds = syncedReceipts.keys - currentMap.keys
                         val changed = currentMap.values.filter { syncedReceipts[it.id] != it }
@@ -2558,10 +2656,12 @@ class CloudSyncCoordinator(
         // Push Change Orders diff & keep active job Material Shopping List synchronized
         activeJobs.add(
             scope.launch {
-                localRepository.allChangeOrders.debounce(650L).collect { list ->
-                    if (isStopped || applyingRemoteSnapshot) return@collect
+                localRepository.allChangeOrders.debounce(650L).collect {
+                    if (isStopped) return@collect
                     syncMutex.withLock {
-                        if (isStopped || applyingRemoteSnapshot) return@withLock
+                        awaitRemoteChangesApplied()
+                        if (isStopped) return@withLock
+                        val list = localRepository.allChangeOrders.first()
                         val currentMap = list.associateBy { it.id }
                         val deleted = syncedChangeOrders.filterKeys { it !in currentMap }.values
                         val changed = currentMap.values.filter { syncedChangeOrders[it.id] != it }
@@ -2625,6 +2725,7 @@ class CloudSyncCoordinator(
         estimateId: Long,
         remoteItems: List<CloudLineItem>
     ): Boolean {
+        val unsent = localRepository.unsentLines.marks()
         val localExisting = localRepository.getLineItemsSnapshot(estimateId).associateBy { it.id }
         val remoteIds = mutableSetOf<Long>()
         var changed = false
@@ -2632,7 +2733,10 @@ class CloudSyncCoordinator(
             if (li.localId >= 1L) {
                 val localLi = li.toLocalEntity()
                 remoteIds.add(localLi.id)
-                if (localExisting[localLi.id] != localLi) {
+                // Newer here and still on its way up: keep it. The baseline below still takes the cloud copy, so the
+                // difference gets sent.
+                val existing = localExisting[localLi.id]
+                if (existing != localLi && !LineSync.keepLocal(localLi.id, existing, unsent)) {
                     localRepository.upsertLineItemFromCloud(localLi)
                     changed = true
                 }

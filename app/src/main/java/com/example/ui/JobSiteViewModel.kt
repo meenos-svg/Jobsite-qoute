@@ -2335,7 +2335,7 @@ class JobSiteViewModel(
             repository.updateEstimate(
                 current.copy(photoPathsSerialized = EstimateEntity.serializePhotoPaths(updated))
             )
-            repository.deleteCachedPhotoFile(path)
+            repository.deleteCachedPhotoFileIfUnused(path)
         }
     }
 

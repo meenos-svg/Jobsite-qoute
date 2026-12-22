@@ -27,6 +27,9 @@ class JobSiteRepository(
     private val database: JobSiteDatabase,
     private val settingsStore: SettingsStore
 ) {
+    /** Line edits the cloud hasn't confirmed; cloud sync keeps these over its own older copy. */
+    val unsentLines = UnsentLines(context)
+
     private val estimateDao = database.estimateDao()
     private val priceBookDao = database.priceBookDao()
     private val clientDao = database.clientDao()
@@ -160,6 +163,7 @@ class JobSiteRepository(
         priceBookDao.deleteAllPriceBookItems()
         templateDao.deleteAllTemplates()
         settingsStore.clearActiveEstimateId()
+        unsentLines.clearAll()
     }
 
     suspend fun getAllLineItemsSnapshot(): List<EstimateLineItemEntity> =
@@ -451,9 +455,9 @@ class JobSiteRepository(
             )
         )
         if (sourceLines.isNotEmpty()) {
-            estimateDao.insertLineItems(
-                sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
-            )
+            val copies = sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
+            estimateDao.insertLineItems(copies)
+            unsentLines.markChanged(copies.map { it.id })
         }
         settingsStore.setActiveEstimateId(newId)
         return newId
@@ -610,10 +614,8 @@ class JobSiteRepository(
         val memos = estimateDao.getVoiceMemosForEstimate(estimateId)
         val galleryPhotos = projectPhotoDao.getPhotosForEstimate(estimateId)
         estimateDao.deleteEstimateById(estimateId)
-        // Clean up cached photo files not referenced elsewhere
-        existing?.photoPaths()?.forEach { path ->
-            runCatching { File(path).takeIf { it.exists() }?.delete() }
-        }
+        // Clean up cached photo files. A duplicated quote shares its photos with the original, so keep any still in use.
+        existing?.photoPaths()?.forEach { path -> deleteCachedPhotoFileIfUnused(path) }
         memos.forEach { memo ->
             deleteVoiceMemoFile(memo.filePath)
         }
@@ -622,29 +624,51 @@ class JobSiteRepository(
         }
     }
 
-    suspend fun addLineItem(item: EstimateLineItemEntity): Long =
-        estimateDao.insertLineItem(item.copy(id = UniqueIds.orNew(item.id)))
+    suspend fun addLineItem(item: EstimateLineItemEntity): Long {
+        val line = item.copy(id = UniqueIds.orNew(item.id))
+        return estimateDao.insertLineItem(line).also { unsentLines.markChanged(listOf(line.id)) }
+    }
 
-    suspend fun addLineItems(items: List<EstimateLineItemEntity>) =
-        estimateDao.insertLineItems(items.map { it.copy(id = UniqueIds.orNew(it.id)) })
+    suspend fun addLineItems(items: List<EstimateLineItemEntity>) {
+        val lines = items.map { it.copy(id = UniqueIds.orNew(it.id)) }
+        estimateDao.insertLineItems(lines)
+        unsentLines.markChanged(lines.map { it.id })
+    }
 
-    suspend fun updateLineItem(item: EstimateLineItemEntity) = estimateDao.updateLineItem(item)
+    suspend fun updateLineItem(item: EstimateLineItemEntity) {
+        estimateDao.updateLineItem(item)
+        unsentLines.markChanged(listOf(item.id))
+    }
 
     suspend fun getEstimateIdForLineItem(itemId: Long): Long? = estimateDao.getEstimateIdForLineItem(itemId)
 
-    suspend fun deleteLineItem(itemId: Long) = estimateDao.deleteLineItemById(itemId)
+    suspend fun deleteLineItem(itemId: Long) {
+        val estimateId = estimateDao.getEstimateIdForLineItem(itemId)
+        estimateDao.deleteLineItemById(itemId)
+        if (estimateId != null) unsentLines.markDeleted(estimateId, listOf(itemId))
+    }
 
-    suspend fun setLineItemHiddenInProposal(itemId: Long, hidden: Boolean) =
+    suspend fun setLineItemHiddenInProposal(itemId: Long, hidden: Boolean) {
         estimateDao.setLineItemHiddenInProposal(itemId, hidden)
+        unsentLines.markChanged(listOf(itemId))
+    }
 
-    suspend fun setAllLineItemsHiddenInProposal(estimateId: Long, hidden: Boolean) =
+    suspend fun setAllLineItemsHiddenInProposal(estimateId: Long, hidden: Boolean) {
         estimateDao.setAllLineItemsHiddenInProposal(estimateId, hidden)
+        unsentLines.markChanged(estimateDao.getLineItemsForEstimate(estimateId).map { it.id })
+    }
 
+    /** Swaps all of a quote's lines in one step, so the app closing halfway can't leave the quote empty. */
     suspend fun replaceEstimateLineItems(estimateId: Long, newItems: List<EstimateLineItemEntity>) {
-        estimateDao.deleteAllLineItemsForEstimate(estimateId)
-        if (newItems.isNotEmpty()) {
-            estimateDao.insertLineItems(newItems.map { it.copy(id = UniqueIds.orNew(it.id)) })
+        val lines = newItems.map { it.copy(id = UniqueIds.orNew(it.id)) }
+        val oldIds = database.withTransaction {
+            val old = estimateDao.getLineItemsForEstimate(estimateId).map { it.id }
+            estimateDao.deleteAllLineItemsForEstimate(estimateId)
+            if (lines.isNotEmpty()) estimateDao.insertLineItems(lines)
+            old
         }
+        unsentLines.markDeleted(estimateId, oldIds)
+        unsentLines.markChanged(lines.map { it.id })
     }
 
     // --- Estimate Templates ---
@@ -1185,6 +1209,11 @@ class JobSiteRepository(
             bitmap.recycle()
             out.toByteArray()
         }.getOrNull()
+    }
+
+    /** Deletes a quote's photo file unless another quote (a duplicate shares the same files) still shows it. */
+    suspend fun deleteCachedPhotoFileIfUnused(path: String) {
+        if (estimateDao.getAllEstimatesSnapshot().none { path in it.photoPaths() }) deleteCachedPhotoFile(path)
     }
 
     fun deleteCachedPhotoFile(path: String) {

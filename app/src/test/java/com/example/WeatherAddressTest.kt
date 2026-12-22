@@ -10,14 +10,14 @@ class WeatherAddressTest {
     @Test
     fun bareStreetNames_areIncomplete() {
         assertFalse(WeatherService.looksLikeCompleteAddress("7 orman"))
-        assertFalse(WeatherService.looksLikeCompleteAddress("628 miller road"))
+        assertFalse(WeatherService.looksLikeCompleteAddress("628 sample road"))
         assertFalse(WeatherService.looksLikeCompleteAddress("shower replacement"))
     }
 
     @Test
     fun addressesWithTownStateOrZip_areComplete() {
-        assertTrue(WeatherService.looksLikeCompleteAddress("7 Orman Rd, Frostburg"))
-        assertTrue(WeatherService.looksLikeCompleteAddress("628 Miller Rd 21532"))
-        assertTrue(WeatherService.looksLikeCompleteAddress("628 Miller Rd Frostburg MD"))
+        assertTrue(WeatherService.looksLikeCompleteAddress("7 Sample Rd, Testville"))
+        assertTrue(WeatherService.looksLikeCompleteAddress("628 Sample Rd 21500"))
+        assertTrue(WeatherService.looksLikeCompleteAddress("628 Sample Rd Testville MD"))
     }
 }

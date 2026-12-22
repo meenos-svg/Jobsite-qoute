@@ -18,7 +18,7 @@ class DailyJobReportTest {
         val report = DailyJobReport.build(
             companyName = "PPM Construction LLC",
             jobTitle = "shower replacement",
-            jobAddress = "7 Orman Rd",
+            jobAddress = "7 Sample Rd",
             labor = listOf(
                 LaborEntryEntity(estimateId = 1, workerUid = "a", workerName = "Phillip", startedAt = day + 8 * hour, endedAt = day + 12 * hour),
                 LaborEntryEntity(estimateId = 1, workerUid = "b", workerName = "Mike", startedAt = day + 9 * hour, endedAt = day + 11 * hour),
