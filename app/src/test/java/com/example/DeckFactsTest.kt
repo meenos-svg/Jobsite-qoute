@@ -27,7 +27,7 @@ class DeckFactsTest {
     fun builtInCardsGiveTheBuiltInFacts() {
         val f = DeckFacts.fromVerax(seeds)
         assertEquals(DeckFacts.DEFAULT, f.copy(fromVeraxNames = emptyList()))
-        assertEquals(17, f.fromVeraxNames.size)
+        assertEquals(16, f.fromVeraxNames.size)
         // framing depth changes with every build: a Verax card for it is ignored
         assertEquals(DeckFacts.DEFAULT.framingDepthFt, DeckFacts.fromVerax(listOf(Card("deckframing", "depth", "30", "inches"))).framingDepthFt, 0.0)
         assertTrue(f.sourceLine()!!.startsWith("Deck facts from Verax"))
@@ -45,7 +45,10 @@ class DeckFactsTest {
     fun cardsChangeTheFacts() {
         val f = DeckFacts.fromVerax(listOf(Card("fourbyfour", "maxheight", "7", "feet"), Card("guardpost", "spacing", "6", "feet"),
             Card("sixbysix", "cap", "bc6z")))
-        assertEquals(7.0, f.max4x4PostFt, 0.0); assertEquals(6.0, f.guardPostSpacingFt, 0.0); assertEquals("BC6Z", f.cap6)
+        assertEquals(7.0, f.max4x4PostFt, 0.0); assertEquals("BC6Z", f.cap6)
+        // the old guard post spacing card is not read: wood rail posts follow the rail sections, at most 8 ft apart
+        assertEquals(8.0, f.railing(DeckFacts.Railing.WOOD).postSpacingFt, 0.0)
+        assertTrue(DeckFacts.asCards().none { it.second.thing == "guardpost" && it.second.kind == "spacing" })
         assertEquals(DeckFacts.DEFAULT.base6, f.base6)
     }
 
@@ -75,7 +78,7 @@ class DeckFactsTest {
     @Test
     fun missingFactsAreSuggestedWithTheBuiltInValue() {
         val m = DeckFacts.missing(listOf(Card("fourbyfour", "maxheight", "8", "feet")))
-        assertEquals(16, m.size)
+        assertEquals(15, m.size)
         assertEquals("6, 8 ft", m.single { it.thing == "guardpost" && it.kind == "railsections" }.value)
         assertEquals("6x6", m.single { it.thing == "deckpost" }.value)
         assertTrue(m.none { it.thing == "deckframing" })

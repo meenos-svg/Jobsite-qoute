@@ -61,9 +61,9 @@ fun BlueprintAskDialog(
                     }
                     Text("That side has the ledger and sits at the top of the drawing.", style = MaterialTheme.typography.bodySmall)
                 }
-                Text("Structural posts", style = MaterialTheme.typography.titleSmall)
+                Text("Structural posts (hold up the beams; rail posts are separate)", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(a.structuralPost >= 6, { a = a.copy(structuralPost = 6) }, { Text("6x6 for all") })
+                    FilterChip(a.structuralPost >= 6, { a = a.copy(structuralPost = 6) }, { Text("6x6 for every structural post") })
                     FilterChip(a.structuralPost < 6, { a = a.copy(structuralPost = 4) }, { Text("4x4 when short enough") })
                 }
                 Text("Rail sections (ft)", style = MaterialTheme.typography.titleSmall)
