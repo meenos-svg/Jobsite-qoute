@@ -21,7 +21,17 @@ import com.example.domain.OldPrices
 import com.example.domain.PnlStatusFilter
 import com.example.domain.PnlTimeframeFilter
 import com.example.domain.ProfitLossCalculator
+import android.os.Looper
+import com.example.data.GeminiAiService
+import com.example.data.PriceLookupRequest
+import com.example.data.parsePriceResults
+import com.example.data.pricesTogetherPrompt
+import com.example.ui.AiTaskState
+import com.example.ui.JobSiteViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.robolectric.Shadows.shadowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,8 +165,38 @@ class PhillipsAnswersTest {
     fun oldAndMissingPricesAreFound() {
         val now = System.currentTimeMillis()
         val lines = listOf(line(1, 1), line(2, 1, cost = 0.0, hours = 0.0), line(3, 1, cost = 0.0, hours = 2.0), line(4, 1, sku = null))
-        assertEquals(listOf(1L, 2L), OldPrices.find(lines, listOf(bookItem(4.0, now - 15 * day)), now).map { it.id })
-        assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(4.0, now)), now).map { it.id })
+        assertEquals(listOf(1L, 2L), OldPrices.find(lines, listOf(bookItem(4.0, now - 15 * day)), now).map { it.line.id })
+        assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(4.0, now)), now).map { it.line.id })
+        // Says what's wrong; a price typed on the line, or a Price Book item with no price, doesn't flag it
+        assertEquals(listOf("price is 15 days old", "no price"), OldPrices.find(lines, listOf(bookItem(4.0, now - 15 * day)), now).map { it.why })
+        assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(9.0, now - 15 * day)), now).map { it.line.id })
+        assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(0.0, now - 15 * day)), now).map { it.line.id })
+        val guess = bookItem(4.0, now - 15 * day).copy(sourceNote = "AI Estimate • ${OldPrices.AI_GUESS_NOTE}")
+        assertEquals("AI guess, never looked up", OldPrices.find(lines, listOf(guess), now).first().why)
+    }
+
+    @Test
+    fun sendingOnlyLooksAtPricesOnThatQuote() = runBlocking {
+        val now = System.currentTimeMillis()
+        val vm = JobSiteViewModel(repo, GeminiAiService())
+        suspend fun settle(done: suspend () -> Boolean) = withTimeout(10_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(20) }
+        }
+        suspend fun status(id: Long) = repo.getEstimate(id)!!.estimateStatus()
+        // Old prices in the Price Book that this quote doesn't use don't hold it up or start any lookups
+        repo.updateLineItem(line(10, 1, sku = "FRESH"))
+        repo.upsertPriceBookItems(listOf(bookItem(4.0, now).copy(lowes_item_number = "FRESH"), bookItem(4.0, now - 15 * day)))
+        vm.updateEstimateStatus(1, EstimateStatus.PROPOSAL_SENT)
+        settle { status(1) == EstimateStatus.PROPOSAL_SENT }
+        assertNull(vm.oldPriceWarning.value)
+        assertTrue(vm.uiState.value.priceLookupAiState is AiTaskState.Idle)
+        // An old price on the quote asks first, and Send anyway sends it
+        vm.updateEstimateStatus(2, EstimateStatus.PROPOSAL_SENT)
+        settle { vm.oldPriceWarning.value != null }
+        assertEquals(1, vm.oldPriceWarning.value!!.items.size)
+        assertEquals(EstimateStatus.DRAFT, status(2))
+        vm.sendWithOldPrices()
+        settle { status(2) == EstimateStatus.PROPOSAL_SENT }
     }
 
     private fun pnl(
@@ -217,5 +257,21 @@ class PhillipsAnswersTest {
         val tm = pnl(won.copy(isTimeAndMaterials = true), cos = listOf(co.copy(itemsJson = ChangeOrderItem.encodeListToJson(filled)))).jobRows.single()
         assertEquals(1, tm.approvedChangeOrderCount)
         assertTrue("2 h x $100 + markup", tm.quotedRevenue.toDouble() >= 200.0)
+    }
+
+    private fun ask(id: String, name: String) = PriceLookupRequest(id, name, "Framing", "each")
+
+    @Test
+    fun pricesAskedForTogetherLandOnTheirOwnItems() {
+        val asked = listOf(ask("00142891", "2x4x8 Stud"), ask("CUSTOM-AB12", "2x6x8 Stud"), ask("555", "Joist hanger"), ask("777", "Deck screws"))
+        fun item(id: String, name: String, cost: Double) = """{"lowes_item_number":"$id","item_name":"$name","unit_cost":$cost,"standard_spec":"","unit":"each"}"""
+        // Out of order; one swapped name; one never asked for; one with no price; one left out
+        val answer = listOf(
+            item("CUSTOM-AB12", "2x6x8 stud", 6.5), item("142891", "2x4x8 Stud", 3.98), item("555", "2x4x8 Stud", 99.0),
+            item("999", "Ladder", 200.0), item("777", "Deck screws", 0.0), item("00142891", "2x4x8 Stud", 50.0)
+        ).joinToString(prefix = "{\"items\":[", postfix = "]}")
+        assertEquals(listOf("CUSTOM-AB12" to 6.5, "00142891" to 3.98), parsePriceResults(answer, asked).map { it.lowesItemNumber to it.unitCost })
+        val prompt = pricesTogetherPrompt(asked, "ZIP code 12345")
+        assertTrue(asked.all { it.lowesItemNumber in prompt && it.itemName in prompt })
     }
 }

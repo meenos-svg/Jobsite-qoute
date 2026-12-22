@@ -746,8 +746,8 @@ async function changeStatus(e, status) {
   const billing = S.billing[e.localId];
   if (to === 'PROPOSAL_SENT') {
     const old = oldPriceLines(S.lineItems[e.localId] || [], await priceBook());
-    if (old.length && !confirm(`${old.length} price${old.length === 1 ? ' is' : 's are'} over ${EXPIRY_DAYS} days old or missing:\n\n${
-      old.slice(0, 5).map((l) => `• ${l.itemName}`).join('\n')}${old.length > 5 ? `\n…and ${old.length - 5} more` : ''}\n\nRefresh them in the phone app first, or press OK to send anyway.`)) return false;
+    if (old.length && !confirm(`${old.length} price${old.length === 1 ? ' needs' : 's need'} a look on ${title(e)}:\n\n${
+      old.slice(0, 5).map((o) => `• ${o.line.itemName}: ${o.why}`).join('\n')}${old.length > 5 ? `\n…and ${old.length - 5} more` : ''}\n\nRefresh them in the phone app first, or press OK to send anyway.`)) return false;
   }
   const rates = ratesFor(billing, S.settings, e.status);
   if (!billing?.timeAndMaterials) {

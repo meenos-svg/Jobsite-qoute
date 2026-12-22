@@ -3181,7 +3181,7 @@ private fun PriceBookSyncCompactBanner(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Price Book: ${sync.label} (${sync.totalSkus} SKUs offline)",
+                    text = if (sync.isActivelySyncing) sync.label else "Price Book: ${sync.label} (${sync.totalSkus} items saved)",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = fg,
                     maxLines = 1,

@@ -251,8 +251,8 @@ data class PriceBookSyncSummary(
     val isOnline: Boolean = true,
     val isActivelySyncing: Boolean = false,
     val totalSkus: Int = 0,
-    val staleCount: Int = 0,
-    val unpricedEstimateCount: Int = 0,
+    /** Lines on the open draft whose price is old or missing. */
+    val oldOnQuote: Int = 0,
     val lastUpdatedMs: Long? = null
 )
 
@@ -375,11 +375,10 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
 }
 
 private const val MAX_TAKEOFF_LIVE_PRICE_ITEMS = 12
-private const val AUTO_PRICE_REFRESH_DELAY_MS = 45_000L
 private const val TAKEOFF_LIVE_PRICE_BUDGET_MS = 75_000L
 
-/** A draft that's about to go out with [itemNames] old or missing prices; [send] carries on anyway. */
-data class OldPriceWarning(val estimateId: Long, val itemNames: List<String>, val send: () -> Unit)
+/** A draft that's about to go out with old or missing prices on [items] ("name: what's wrong"); [send] carries on anyway. */
+data class OldPriceWarning(val estimateId: Long, val quoteTitle: String, val items: List<String>, val send: () -> Unit)
 
 class JobSiteViewModel(
     private val repository: JobSiteRepository,
@@ -1052,7 +1051,11 @@ class JobSiteViewModel(
         )
         val priceBookSync = computePriceBookSyncSummary(
             priceBook = core.priceBook,
-            unpricedEstimateCount = calc.unpricedCount,
+            oldOnQuote = if (core.activeEstimate?.takesPriceBookUpdates == true) {
+                OldPrices.find(core.lineItems, core.priceBook, System.currentTimeMillis()).size
+            } else {
+                0
+            },
             priceLookupAiState = meta.priceLookupAiState,
             receiptScanAiState = meta.receiptScanAiState,
             pendingReceiptReview = syncMeta.pendingReceipt,
@@ -1637,8 +1640,9 @@ class JobSiteViewModel(
                 _proposalScopeAiState.value = AiTaskState.Idle
             }
             _snackbarEvents.tryEmit(
-                if (needsResend) "Back in Drafts with today's prices. Check it and send it again." else "Restored to Active Jobs."
+                if (needsResend) "Back in Drafts. Old prices on it get looked up now. Check it and send it again." else "Restored to Active Jobs."
             )
+            if (needsResend) refreshQuotePrices(estimateId)
         }
     }
 
@@ -2960,7 +2964,7 @@ class JobSiteViewModel(
                         sourceNote = when (item.priceSource) {
                             ScopePriceSource.LOCAL_WEB -> "AI Estimate • local store price"
                             ScopePriceSource.SUPPLIER_LIST -> "Supplier list PDF"
-                            else -> "AI Estimate • AI price estimate"
+                            else -> "AI Estimate • ${OldPrices.AI_GUESS_NOTE}"
                         }
                     )
                     links[item.draftId] = id
@@ -4434,8 +4438,11 @@ class JobSiteViewModel(
         }
     }
 
-    /** [first] = quote lines to price before anything else (the quote that's about to be sent). */
-    fun batchRefreshMissingOrStalePrices(first: List<EstimateLineItemEntity> = emptyList()) {
+    /**
+     * Looks up prices for [lines] and nothing else. Every lookup costs AI use, so the only ones made are for lines on a
+     * quote whose price is old or missing.
+     */
+    private fun lookUpPrices(lines: List<EstimateLineItemEntity>) {
         if (batchRefreshJob?.isActive == true) return
         batchRefreshStopRequested.set(false)
 
@@ -4532,21 +4539,15 @@ class JobSiteViewModel(
             try {
                 val now = System.currentTimeMillis()
                 priceBookSnapshot = repository.getPriceBookSnapshot()
-                val activeLines = first + uiState.value.lineItems
-                val firstIds = first.map { it.id }.toSet()
-
-                // 1. Prioritize unpriced active estimate items first
                 val existingIds = priceBookSnapshot.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
                 val requests = LinkedHashMap<String, PriceLookupRequest>()
-                activeLines
-                    .filter { it.unitMaterialCost <= 0.0 || it.id in firstIds }
-                    .forEach { line ->
+                lines.forEach { line ->
                         val itemId = PriceBookIdNormalizer.normalize(line.matchedSkuCode.orEmpty()).ifBlank {
                             val gen = PriceBookIdNormalizer.generateCustomId("${line.category}|${line.itemName}", existingIds)
                             existingIds.add(gen)
                             gen
                         }
-                        if (!requests.containsKey(itemId) && requests.size < 15) {
+                        if (!requests.containsKey(itemId)) {
                             requests[itemId] = PriceLookupRequest(
                                 lowesItemNumber = itemId,
                                 itemName = line.itemName,
@@ -4556,25 +4557,7 @@ class JobSiteViewModel(
                         }
                     }
 
-                // 2. Then add unpriced or stale (>14 days) Price Book items up to 15 total
-                priceBookSnapshot
-                    .filter { it.isStale(now) }
-                    .forEach { pb ->
-                        val itemId = PriceBookIdNormalizer.normalize(pb.lowes_item_number)
-                        if (itemId.isNotBlank() && !requests.containsKey(itemId) && requests.size < 15) {
-                            requests[itemId] = PriceLookupRequest(
-                                lowesItemNumber = itemId,
-                                itemName = pb.itemName,
-                                category = pb.category,
-                                unit = pb.unit
-                            )
-                        }
-                    }
-
-                if (requests.isEmpty()) {
-                    _snackbarEvents.tryEmit("All Price Book and estimate items have fresh prices (<14 days old).")
-                    return@launch
-                }
+                if (requests.isEmpty()) return@launch
 
                 requestsMap = requests
                 requestList = requests.values.toList()
@@ -4592,9 +4575,9 @@ class JobSiteViewModel(
                 }
                 _priceLookupAiState.value = AiTaskState.Loading(
                     if (savedZip.isNotBlank()) {
-                        "Refreshing 1/${requestList.size} near ZIP $savedZip…"
+                        "${requestList.size} price(s) from this quote, near ZIP $savedZip…"
                     } else {
-                        "Refreshing 1/${requestList.size} items…"
+                        "${requestList.size} price(s) from this quote…"
                     }
                 )
 
@@ -4636,29 +4619,19 @@ class JobSiteViewModel(
                         }
                 }
 
-                val rawOutcome = aiService.batchLookupPrices(
+                aiService.lookUpPricesTogether(
                     requests = requestList,
                     localZipCode = savedZip,
                     localRegionHint = savedRegion,
-                    onProgress = { completed, total, currentItemName ->
-                        if (!batchRefreshStopRequested.get()) {
-                            val shortName = currentItemName.trim().take(26)
-                            _priceLookupAiState.value = AiTaskState.Loading(
-                                "Refreshing $completed/$total: $shortName…"
-                            )
-                        }
-                    },
-                    onItemRefreshed = { results, queries, sources ->
+                    onPage = { results, queries, sources ->
                         collectedResults.addAll(results)
                         collectedQueries.addAll(queries)
                         collectedSources.addAll(sources)
                     },
-                    onItemSkipped = { skipped ->
-                        collectedSkipped.add(skipped)
-                    }
+                    onSkipped = { skipped -> collectedSkipped.add(skipped) }
                 )
 
-                val wasCanceled = rawOutcome.wasCanceled || batchRefreshStopRequested.get()
+                val wasCanceled = batchRefreshStopRequested.get()
                 val (updatedEntities, finalOutcome) = withContext(NonCancellable) {
                     persistPartialAndBuildOutcome(wasCanceled = wasCanceled)
                 }
@@ -5161,7 +5134,9 @@ class JobSiteViewModel(
             } else {
                 emptyList()
             }
-            if (old.isEmpty()) send() else _oldPriceWarning.value = OldPriceWarning(estimateId, old.map { it.itemName }, send)
+            if (old.isEmpty()) send() else _oldPriceWarning.value = OldPriceWarning(
+                estimateId, estimate?.projectTitle.orEmpty().ifBlank { "this quote" }, old.map { "${it.line.itemName}: ${it.why}" }, send
+            )
         }
     }
 
@@ -5178,11 +5153,34 @@ class JobSiteViewModel(
     fun refreshOldPricesFirst() {
         val warning = _oldPriceWarning.value ?: return
         _oldPriceWarning.value = null
+        refreshQuotePrices(warning.estimateId, doneMessage = "Prices looked up. Check the total on ${warning.quoteTitle}, then send it.")
+    }
+
+    /** Looks up the old and missing prices on one draft. Prices still inside their 14 days are left alone. */
+    fun refreshQuotePrices(estimateId: Long, doneMessage: String? = null) {
+        if (batchRefreshJob?.isActive == true) {
+            _snackbarEvents.tryEmit("Already looking up prices. Try again when it's done.")
+            return
+        }
         viewModelScope.launch {
-            val lines = OldPrices.find(
-                repository.getLineItemsSnapshot(warning.estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis()
-            )
-            batchRefreshMissingOrStalePrices(first = lines)
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            if (!estimate.takesPriceBookUpdates) {
+                _snackbarEvents.tryEmit("This quote is locked, so its prices stay as they are.")
+                return@launch
+            }
+            val old = OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
+            if (old.isEmpty()) {
+                _snackbarEvents.tryEmit("Every price on this quote is current.")
+                return@launch
+            }
+            if (!uiState.value.priceBookSync.isOnline) {
+                _snackbarEvents.tryEmit("No signal. ${old.size} price(s) on this quote still need looking up.")
+                return@launch
+            }
+            _lastBatchRefresh.value = null
+            lookUpPrices(old.map { it.line })
+            batchRefreshJob?.join()
+            if (doneMessage != null && _lastBatchRefresh.value?.let { !it.wasCanceled && it.updatedCount > 0 } == true) _snackbarEvents.tryEmit(doneMessage)
         }
     }
 
@@ -5285,26 +5283,6 @@ class JobSiteViewModel(
             val pct = Math.round((factor - 1.0) * 100.0)
             _snackbarEvents.tryEmit("Adjusted labor on ${updated.size} $category item(s) by ${if (pct >= 0) "+" else ""}$pct%.")
         }
-    }
-
-    init {
-        // Once a day, quietly refresh stale/missing Price Book prices (admins, online, within the daily quota).
-        viewModelScope.launch {
-            delay(AUTO_PRICE_REFRESH_DELAY_MS)
-            autoRefreshStalePricesIfDue()
-        }
-    }
-
-    private fun autoRefreshStalePricesIfDue() {
-        val state = uiState.value
-        val today = todayIsoDate()
-        if (!state.cloudSyncState.isAdmin || !state.priceBookSync.isOnline) return
-        if (repository.lastAutoPriceRefreshDay() == today) return
-        if (batchRefreshJob?.isActive == true || _priceLookupAiState.value is AiTaskState.Loading) return
-        if (state.priceBook.none { it.isStale() }) return
-        repository.markAutoPriceRefreshDay(today)
-        Log.i(TAG, "Auto-refreshing stale Price Book prices for $today")
-        batchRefreshMissingOrStalePrices()
     }
 
     /** Who is logging time on this phone ("local" when not signed in to a company). */
@@ -6680,19 +6658,16 @@ class JobSiteViewModel(
 
     private fun computePriceBookSyncSummary(
         priceBook: List<PriceBookItemEntity>,
-        unpricedEstimateCount: Int,
+        oldOnQuote: Int,
         priceLookupAiState: AiTaskState,
         receiptScanAiState: AiTaskState,
         pendingReceiptReview: ReceiptScanOutcome?,
         isOnline: Boolean
     ): PriceBookSyncSummary {
-        val now = System.currentTimeMillis()
-        val staleCount = priceBook.count { it.isStale(now) }
         val totalSkus = priceBook.size
         val lastUpdatedMs = priceBook.maxOfOrNull { it.lastUpdated }
         val isActivelySyncing = priceLookupAiState is AiTaskState.Loading ||
             receiptScanAiState is AiTaskState.Loading
-        val needsWorkCount = staleCount + unpricedEstimateCount
 
         return when {
             isActivelySyncing -> {
@@ -6701,13 +6676,12 @@ class JobSiteViewModel(
                     ?: "Updating local Price Book…"
                 PriceBookSyncSummary(
                     state = PriceBookSyncState.PENDING,
-                    label = "Pending",
+                    label = if (priceLookupAiState is AiTaskState.Loading) "Looking up prices" else "Pending",
                     detail = activeMsg,
                     isOnline = isOnline,
                     isActivelySyncing = true,
                     totalSkus = totalSkus,
-                    staleCount = staleCount,
-                    unpricedEstimateCount = unpricedEstimateCount,
+                    oldOnQuote = oldOnQuote,
                     lastUpdatedMs = lastUpdatedMs
                 )
             }
@@ -6719,21 +6693,19 @@ class JobSiteViewModel(
                     isOnline = isOnline,
                     isActivelySyncing = false,
                     totalSkus = totalSkus,
-                    staleCount = staleCount,
-                    unpricedEstimateCount = unpricedEstimateCount,
+                    oldOnQuote = oldOnQuote,
                     lastUpdatedMs = lastUpdatedMs
                 )
             }
-            !isOnline && needsWorkCount > 0 -> {
+            !isOnline && oldOnQuote > 0 -> {
                 PriceBookSyncSummary(
                     state = PriceBookSyncState.PENDING,
                     label = "Pending (Offline)",
-                    detail = "Offline — $needsWorkCount item(s) waiting for connection to refresh • $totalSkus items cached locally",
+                    detail = "Offline — $oldOnQuote item(s) on this quote waiting for signal • $totalSkus items cached locally",
                     isOnline = false,
                     isActivelySyncing = false,
                     totalSkus = totalSkus,
-                    staleCount = staleCount,
-                    unpricedEstimateCount = unpricedEstimateCount,
+                    oldOnQuote = oldOnQuote,
                     lastUpdatedMs = lastUpdatedMs
                 )
             }
@@ -6745,25 +6717,19 @@ class JobSiteViewModel(
                     isOnline = isOnline,
                     isActivelySyncing = false,
                     totalSkus = totalSkus,
-                    staleCount = staleCount,
-                    unpricedEstimateCount = unpricedEstimateCount,
+                    oldOnQuote = oldOnQuote,
                     lastUpdatedMs = lastUpdatedMs
                 )
             }
-            needsWorkCount > 0 -> {
-                val parts = buildList {
-                    if (unpricedEstimateCount > 0) add("$unpricedEstimateCount unpriced in quote")
-                    if (staleCount > 0) add("$staleCount stale (>${PriceBookItemEntity.PRICE_FRESH_DAYS}d)")
-                }.joinToString(" • ")
+            oldOnQuote > 0 -> {
                 PriceBookSyncSummary(
                     state = PriceBookSyncState.NEEDS_REFRESH,
                     label = "Refresh Needed",
-                    detail = "$parts • $totalSkus items cached offline",
+                    detail = "$oldOnQuote price(s) on this quote are old or missing",
                     isOnline = isOnline,
                     isActivelySyncing = false,
                     totalSkus = totalSkus,
-                    staleCount = staleCount,
-                    unpricedEstimateCount = unpricedEstimateCount,
+                    oldOnQuote = oldOnQuote,
                     lastUpdatedMs = lastUpdatedMs
                 )
             }
@@ -6772,15 +6738,14 @@ class JobSiteViewModel(
                     state = PriceBookSyncState.SYNCED,
                     label = "Synced",
                     detail = if (isOnline) {
-                        "All $totalSkus items up to date and available offline"
+                        "$totalSkus items available offline"
                     } else {
                         "Offline mode — all $totalSkus items synced & ready locally"
                     },
                     isOnline = isOnline,
                     isActivelySyncing = false,
                     totalSkus = totalSkus,
-                    staleCount = 0,
-                    unpricedEstimateCount = 0,
+                    oldOnQuote = oldOnQuote,
                     lastUpdatedMs = lastUpdatedMs
                 )
             }

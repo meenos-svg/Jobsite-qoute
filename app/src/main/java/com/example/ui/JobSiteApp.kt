@@ -221,7 +221,8 @@ fun JobSiteApp(
     val oldPriceWarning by viewModel.oldPriceWarning.collectAsStateWithLifecycle()
     oldPriceWarning?.let { warning ->
         OldPriceWarningDialog(
-            itemNames = warning.itemNames,
+            quoteTitle = warning.quoteTitle,
+            items = warning.items,
             onRefresh = { viewModel.refreshOldPricesFirst() },
             onSendAnyway = { viewModel.sendWithOldPrices() },
             onDismiss = { viewModel.dismissOldPriceWarning() }

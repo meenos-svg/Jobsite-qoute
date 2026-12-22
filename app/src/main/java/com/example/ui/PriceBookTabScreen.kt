@@ -261,8 +261,7 @@ fun PriceBookTabScreen(
 
     val now = remember(state.priceBook) { System.currentTimeMillis() }
     val staleBookCount = remember(state.priceBook, now) { state.priceBook.count { it.isStale(now) } }
-    val unpricedEstimateCount = state.calculation.unpricedCount
-    val refreshCandidatesCount = (staleBookCount + unpricedEstimateCount).coerceAtMost(15)
+    val oldOnQuote = state.priceBookSync.oldOnQuote
 
     val categories = remember(state.priceBook) {
         listOf("All") + state.priceBook.map { it.category }.distinct().sorted()
@@ -290,7 +289,7 @@ fun PriceBookTabScreen(
         item(key = "sync_status_card") {
             PriceBookSyncStatusCard(
                 sync = state.priceBookSync,
-                onRefreshNow = { viewModel.batchRefreshMissingOrStalePrices() }
+                onRefreshNow = { state.activeEstimate?.let { viewModel.refreshQuotePrices(it.id) } }
             )
         }
 
@@ -352,7 +351,7 @@ fun PriceBookTabScreen(
                                 }
                             }
                             Text(
-                                text = "${state.priceBook.size} saved items • $unpricedEstimateCount unpriced in quote • $staleBookCount stale (>${com.example.data.PriceBookItemEntity.PRICE_FRESH_DAYS}d)",
+                                text = "${state.priceBook.size} saved items • $staleBookCount older than ${com.example.data.PriceBookItemEntity.PRICE_FRESH_DAYS} days, looked up when a quote needs them",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -479,8 +478,8 @@ fun PriceBookTabScreen(
                         }
                     } else {
                         Button(
-                            onClick = { viewModel.batchRefreshMissingOrStalePrices() },
-                            enabled = !isScanning,
+                            onClick = { state.activeEstimate?.let { viewModel.refreshQuotePrices(it.id) } },
+                            enabled = !isScanning && oldOnQuote > 0,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -494,10 +493,7 @@ fun PriceBookTabScreen(
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = when {
-                                    refreshCandidatesCount > 0 -> "Batch Refresh Missing/Stale ($refreshCandidatesCount of ≤15)"
-                                    else -> stringResource(R.string.pricebook_batch_refresh)
-                                },
+                                text = if (oldOnQuote > 0) "Refresh $oldOnQuote old price(s) on open quote" else stringResource(R.string.pricebook_batch_refresh),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
