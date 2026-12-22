@@ -108,6 +108,23 @@ export function settingsFromCompany(c = {}) {
   };
 }
 
+/** The rates saved with a closed-out quote, same text as QuoteRates in the app. */
+export const encodeRates = (s) => [
+  s.hourlyLaborRate, s.emergencyRateMultiplier, s.materialMarkupPct, s.laborMarkupPct, s.taxRatePct, s.taxMaterialsOnly,
+].join('|');
+
+/** Company settings with a closed-out quote's own rates, so later rate changes don't move its total. */
+export function ratesFor(billing, settings) {
+  const parts = billing?.closedOut ? String(billing.lockedRates || '').split('|') : [];
+  const nums = parts.slice(0, 5).map((p) => (p.trim() === '' ? NaN : Number(p)));
+  if (parts.length !== 6 || nums.some((n) => !Number.isFinite(n) || n < 0) || !['true', 'false'].includes(parts[5])) return settings;
+  const [hourlyLaborRate, emergencyRateMultiplier, materialMarkupPct, laborMarkupPct, taxRatePct] = nums;
+  return {
+    ...settings, hourlyLaborRate, emergencyRateMultiplier, materialMarkupPct, laborMarkupPct, taxRatePct,
+    taxMaterialsOnly: parts[5] === 'true',
+  };
+}
+
 export function computeBilledQty(rawQty, wastePct) {
   const q = Number(rawQty);
   if (!Number.isFinite(q) || q <= 0) return 0;
@@ -342,8 +359,8 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
         receiptSpend, receiptCount: j.receipts.length, invoiced, collected, outstanding: max0(invoiced - collected), clockedHours: hours,
       };
     }
-    const calc = calculateEstimate(j.lineItems, settings);
-    const co = summarizeChangeOrders(calc, j.changeOrders, settings);
+    const calc = calculateEstimate(j.lineItems, j.rates || settings);
+    const co = summarizeChangeOrders(calc, j.changeOrders, j.rates || settings);
     const revenue = calc.subtotalBeforeTax + co.approvedPreTaxDelta;
     const estMat = calc.materialSubtotal + co.approvedMaterialCostDelta;
     const estLab = calc.laborSubtotal + co.approvedLaborCostDelta;

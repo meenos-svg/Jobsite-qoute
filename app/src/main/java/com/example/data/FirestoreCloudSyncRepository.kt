@@ -1628,14 +1628,15 @@ class FirestoreCloudSyncRepository(
         }
     }
 
-    suspend fun upsertJobBilling(userId: String, companyId: String, estimateId: Long, timeAndMaterials: Boolean, closedOut: Boolean, updatedAtMs: Long): Result<Unit> =
+    suspend fun upsertJobBilling(userId: String, companyId: String, estimateId: Long, timeAndMaterials: Boolean, closedOut: Boolean, lockedRates: String, updatedAtMs: Long): Result<Unit> =
         runCatching { requireUserId(userId) }.fold(
             onSuccess = { uid ->
-                upsertBillingDoc(
-                    companyId,
-                    CloudDocIds.jobBillingDocId(estimateId),
-                    CloudBilling.jobMap(companyId, uid, estimateId, timeAndMaterials, closedOut, updatedAtMs)
-                )
+                val docId = CloudDocIds.jobBillingDocId(estimateId)
+                val payload = CloudBilling.jobMap(companyId, uid, estimateId, timeAndMaterials, closedOut, lockedRates, updatedAtMs)
+                val isNew = runCatching { !billingCol(companyId).document(docId).get().await().exists() }.getOrDefault(false)
+                // The published rules only take lockedRates on an update, so a new doc is made without it first
+                val created = if (isNew) upsertBillingDoc(companyId, docId, payload - "lockedRates") else Result.success(Unit)
+                if (created.isSuccess) upsertBillingDoc(companyId, docId, payload) else created
             },
             onFailure = { Result.failure(it) }
         )

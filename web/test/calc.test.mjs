@@ -91,3 +91,15 @@ test('labor hours take out lunch', async () => {
   assert.equal(laborHours({ startedAtMs: start, endedAtMs: start + 8 * 3600000, breakMinutes: 30 }), 7.5);
   assert.equal(laborHours({ startedAtMs: start, endedAtMs: start + 2 * 3600000 }), 2);
 });
+
+test('a closed-out quote keeps the rates it was closed with', async () => {
+  const { ratesFor, encodeRates } = await import('../js/calc.js');
+  const then = settingsFromCompany({ hourlyLaborRate: 100, taxRatePct: 6, taxMaterialsOnly: false });
+  const now = settingsFromCompany({ hourlyLaborRate: 120, taxRatePct: 8 });
+  const billing = { closedOut: true, lockedRates: encodeRates(then) };
+  assert.deepEqual(ratesFor(billing, now), then);
+  assert.deepEqual(ratesFor({ closedOut: true, lockedRates: '100.0|1.0|15.0|10.0|6.0|false' }, now), then); // written by the phone
+  assert.deepEqual(ratesFor({ ...billing, closedOut: false }, now), now);
+  assert.deepEqual(ratesFor({ closedOut: true }, now), now);
+  assert.deepEqual(ratesFor(undefined, now), now);
+});

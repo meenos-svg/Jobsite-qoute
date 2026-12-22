@@ -59,7 +59,7 @@ object ClientMetricsCalculator {
         val linesByEstimate = allLineItems.groupBy { it.estimateId }
         val calcByEstimateId = estimates.associate { est ->
             val items = linesByEstimate[est.id].orEmpty()
-            est.id to Pair(items.size, EstimateCalculator.calculate(items, settings))
+            est.id to Pair(items.size, EstimateCalculator.calculate(items, est.ratesFor(settings)))
         }
 
         val clientIds = clients.map { it.id }.toSet()

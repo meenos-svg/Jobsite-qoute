@@ -278,7 +278,7 @@ fun ProposalTabScreen(
                             context = context,
                             estimate = estimate,
                             calculation = calc,
-                            settings = settings,
+                            settings = state.quoteSettings,
                             groupedView = state.proposalGroupedView,
                             changeOrdersSummary = state.changeOrdersSummary,
                             contact = proposalContact
@@ -291,7 +291,7 @@ fun ProposalTabScreen(
                             context = context,
                             estimate = estimate,
                             calculation = calc,
-                            settings = settings,
+                            settings = state.quoteSettings,
                             groupedView = state.proposalGroupedView,
                             changeOrdersSummary = state.changeOrdersSummary,
                             contact = proposalContact
@@ -321,7 +321,7 @@ fun ProposalTabScreen(
             ClientProposalDocumentCard(
                 estimate = estimate,
                 calculation = calc,
-                settings = settings,
+                settings = state.quoteSettings,
                 changeOrdersSummary = state.changeOrdersSummary,
                 summaryTotalMode = state.proposalGroupedView,
                 todayFormatted = todayFormatted,
@@ -339,7 +339,7 @@ fun ProposalTabScreen(
                     ChangeOrdersCard(
                         estimateId = est.id,
                         summary = state.changeOrdersSummary,
-                        settings = settings,
+                        settings = state.quoteSettings,
                         priceBook = state.priceBook,
                         isAdmin = isAdmin,
                         allowCreateAndEdit = est.estimateStatus().isActiveJob,
@@ -1017,7 +1017,7 @@ fun ProposalTabScreen(
         ClientPresentationPreviewDialog(
             estimate = estimate,
             calculation = calc,
-            settings = settings,
+            settings = state.quoteSettings,
             changeOrdersSummary = state.changeOrdersSummary,
             summaryTotalMode = state.proposalGroupedView,
             todayFormatted = todayFormatted,
@@ -1029,7 +1029,7 @@ fun ProposalTabScreen(
                     context = context,
                     estimate = estimate,
                     calculation = calc,
-                    settings = settings,
+                    settings = state.quoteSettings,
                     groupedView = state.proposalGroupedView,
                     changeOrdersSummary = state.changeOrdersSummary,
                     contact = proposalContact
@@ -1040,7 +1040,7 @@ fun ProposalTabScreen(
                     context = context,
                     estimate = estimate,
                     calculation = calc,
-                    settings = settings,
+                    settings = state.quoteSettings,
                     groupedView = state.proposalGroupedView,
                     changeOrdersSummary = state.changeOrdersSummary,
                     contact = proposalContact

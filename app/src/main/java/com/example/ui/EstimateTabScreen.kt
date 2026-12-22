@@ -1062,7 +1062,7 @@ fun EstimateTabScreen(
                                 onDeleteCustomChecklistItem = { estId, itemId ->
                                     viewModel.deleteCustomChecklistItem(estId, itemId)
                                 },
-                                settings = state.settings,
+                                settings = state.quoteSettings,
                                 currentUserId = state.cloudSyncState.currentUserId,
                                 onCreateChangeOrder = { title, reason, items, status, photoIds ->
                                     activeEstimate?.let { est ->
@@ -1254,7 +1254,7 @@ fun EstimateTabScreen(
                             item(key = "invoice_tm_panel") {
                                 TmInvoicePanel(
                                     estimate = activeEstimate,
-                                    settings = state.settings,
+                                    settings = state.quoteSettings,
                                     laborEntries = laborEntries.filter { it.estimateId == activeEstimate.id },
                                     receipts = state.activeJobReceipts.filter { it.estimateId == activeEstimate.id },
                                     onScanReceipt = { requestCameraForReceiptScan() },

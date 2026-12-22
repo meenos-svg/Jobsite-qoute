@@ -111,7 +111,9 @@ data class EstimateEntity(
     /** Billed as Time & Materials: the P&L uses invoiced amounts and clocked hours instead of the quote. */
     val isTimeAndMaterials: Boolean = false,
     /** Closed out = locked on purpose so nobody edits it by accident (admins can reopen). */
-    val isClosedOut: Boolean = false
+    val isClosedOut: Boolean = false,
+    /** Labor rate, markups and tax saved at close out ([QuoteRates]); blank = the company's current ones. */
+    val lockedRates: String = ""
 ) {
     val scheduled_date: Long?
         get() = scheduledDateMs
@@ -132,6 +134,10 @@ data class EstimateEntity(
     /** Closed-out and sent quotes are locked, so a Price Book change must not move their prices. */
     val takesPriceBookUpdates: Boolean
         get() = !isClosedOut && estimateStatus() != EstimateStatus.PROPOSAL_SENT
+
+    /** The company settings with this quote's own rates once it's closed out, so later rate changes don't move its total. */
+    fun ratesFor(settings: GlobalSettings): GlobalSettings =
+        if (isClosedOut) QuoteRates.apply(lockedRates, settings) else settings
 
     /** Only quotes sent to a client expire (drafts never do). */
     fun isExpiredPending(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -729,6 +735,25 @@ data class GlobalSettings(
                 .filter { it.isNotBlank() }
                 .distinct()
                 .take(10)
+    }
+}
+
+/** The rates that turn a quote's lines into a total, saved as "rate|emergency|material %|labor %|tax %|materials only". */
+object QuoteRates {
+    fun encode(s: GlobalSettings): String = listOf(
+        s.hourlyLaborRate, s.safeEmergencyMultiplier, s.materialMarkupPct, s.laborMarkupPct, s.taxRatePct, s.taxMaterialsOnly
+    ).joinToString("|")
+
+    /** [settings] with the saved rates put in; unreadable or blank rates leave it as it is. */
+    fun apply(rates: String, settings: GlobalSettings): GlobalSettings {
+        val parts = rates.split("|")
+        val numbers = parts.take(5).mapNotNull { it.toDoubleOrNull()?.takeIf { n -> n.isFinite() && n >= 0.0 } }
+        val materialsOnly = parts.getOrNull(5)?.toBooleanStrictOrNull()
+        if (parts.size != 6 || numbers.size != 5 || materialsOnly == null) return settings
+        return settings.copy(
+            hourlyLaborRate = numbers[0], emergencyRateMultiplier = numbers[1], materialMarkupPct = numbers[2],
+            laborMarkupPct = numbers[3], taxRatePct = numbers[4], taxMaterialsOnly = materialsOnly
+        )
     }
 }
 

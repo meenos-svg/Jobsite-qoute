@@ -1523,18 +1523,20 @@ data class CloudBilling(
     val estimateLocalId: Long = 0L,
     val timeAndMaterials: Boolean = false,
     val closedOut: Boolean = false,
+    val lockedRates: String = "",
     val crewCostPerHour: Double = 0.0,
     val clientUpdatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     companion object {
-        fun jobMap(companyId: String, updatedByUid: String, estimateId: Long, timeAndMaterials: Boolean, closedOut: Boolean, updatedAtMs: Long): Map<String, Any> = mapOf(
+        fun jobMap(companyId: String, updatedByUid: String, estimateId: Long, timeAndMaterials: Boolean, closedOut: Boolean, lockedRates: String, updatedAtMs: Long): Map<String, Any> = mapOf(
             "companyId" to companyId.clampStr(128),
             "updatedByUid" to updatedByUid.clampStr(128),
             "estimateLocalId" to estimateId.coerceAtLeast(1L),
             "timeAndMaterials" to timeAndMaterials,
             "closedOut" to closedOut,
+            "lockedRates" to lockedRates.clampStr(200),
             "crewCostPerHour" to 0.0,
             "clientUpdatedAtMs" to updatedAtMs.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()

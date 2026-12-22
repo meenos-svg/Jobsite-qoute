@@ -692,7 +692,7 @@ class CloudSyncCoordinator(
         val est = localRepository.getEstimate(estimateId)
             ?: return Result.failure(IllegalStateException("Estimate $estimateId not found."))
         val res = cloudRepository.upsertJobBilling(
-            currentUserId, companyId, estimateId, est.isTimeAndMaterials, est.isClosedOut, System.currentTimeMillis()
+            currentUserId, companyId, estimateId, est.isTimeAndMaterials, est.isClosedOut, est.lockedRates, System.currentTimeMillis()
         )
         if (res.isFailure) Log.w(SYNC_TAG, "Job billing $estimateId not synced: ${res.exceptionOrNull()?.message}")
         return res
@@ -1188,7 +1188,7 @@ class CloudSyncCoordinator(
                     currentSettings.contractorLogoPath
                 }
                 val merged = remoteCompany.toGlobalSettings(resolvedLogoPath)
-                settingsStore.updateSettings(merged)
+                localRepository.updateSettings(merged)
                 merged
             } else {
                 currentSettings
@@ -1600,7 +1600,7 @@ class CloudSyncCoordinator(
                             remoteApplies.update { it + 1 }
                             try {
                                 syncedSettings = incoming
-                                settingsStore.updateSettings(incoming)
+                                localRepository.updateSettings(incoming)
                                 markSyncedNow()
                             } finally {
                                 finishRemoteApply(150L)
@@ -2146,8 +2146,13 @@ class CloudSyncCoordinator(
                                     if (est != null && est.isTimeAndMaterials != doc.timeAndMaterials) {
                                         localRepository.setEstimateTimeAndMaterials(est.id, doc.timeAndMaterials)
                                     }
-                                    if (est != null && est.isClosedOut != doc.closedOut) {
-                                        localRepository.setEstimateClosedOut(est.id, doc.closedOut)
+                                    if (est != null) {
+                                        val rates = if (doc.closedOut) doc.lockedRates.ifBlank { est.lockedRates } else ""
+                                        if (est.isClosedOut != doc.closedOut || est.lockedRates != rates) {
+                                            localRepository.applyCloseOutFromCloud(est.id, doc.closedOut, rates)
+                                        }
+                                        // Closed out before rates were saved with it, or by an older app
+                                        if (rates.isNotBlank() && doc.lockedRates.isBlank()) pushJobBillingNow(est.id)
                                     }
                                 }
                             }

@@ -80,14 +80,12 @@ export function makeWriter(db, ctx) {
 
     setArchived: (est, archived) => touchEstimate(est, { archived, archivedAtMs: archived ? Date.now() : null }),
 
-    /** Close out / reopen lives in the admin-only billing doc (keeps the T&M flag as it is). */
-    async setClosedOut(est, closedOut, current = {}) {
+    /** Close out / reopen lives in the admin-only billing doc (keeps the T&M flag as it is). Closing saves today's rates with it. */
+    async setClosedOut(est, closedOut, lockedRates, current = {}) {
       const ref = doc(db, ...companyPath(), 'billing', `job_${est.localId}`);
       const now = Date.now();
       const snap = await getDoc(ref);
-      if (snap.exists()) {
-        await updateDoc(ref, { closedOut, clientUpdatedAtMs: now, ...actor() });
-      } else {
+      if (!snap.exists()) {
         await setDoc(ref, {
           companyId: ctx.companyId,
           estimateLocalId: est.localId,
@@ -99,7 +97,9 @@ export function makeWriter(db, ctx) {
           ...actor(),
         });
       }
-      return { ...current, estimateLocalId: est.localId, closedOut };
+      // The published rules only take lockedRates on an update, so a new doc is made without it first
+      await updateDoc(ref, { closedOut, lockedRates, clientUpdatedAtMs: now, ...actor() });
+      return { ...current, estimateLocalId: est.localId, closedOut, lockedRates };
     },
 
     /** Add or update a line item, then bump the estimate so every phone refreshes its items. */

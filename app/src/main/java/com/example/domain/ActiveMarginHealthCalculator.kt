@@ -389,8 +389,8 @@ object ActiveMarginHealthCalculator {
             val items = linesByEstimate[est.id].orEmpty()
             val jobCos = changeOrdersByEstimate[est.id].orEmpty()
             val jobReceipts = receiptsByEstimate[est.id].orEmpty()
-            val calc = EstimateCalculator.calculate(items, settings)
-            val coSummary = ChangeOrderCalculator.summarizeJob(calc, jobCos, settings)
+            val calc = EstimateCalculator.calculate(items, est.ratesFor(settings))
+            val coSummary = ChangeOrderCalculator.summarizeJob(calc, jobCos, est.ratesFor(settings))
 
             val revenue = calc.subtotalBeforeTax.add(coSummary.approvedPreTaxDelta).setScale(2, RoundingMode.HALF_UP)
             val quotedMaterialCost = calc.materialSubtotal.add(coSummary.approvedMaterialCostDelta).setScale(2, RoundingMode.HALF_UP)

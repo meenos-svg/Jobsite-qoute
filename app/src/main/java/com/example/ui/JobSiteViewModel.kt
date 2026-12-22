@@ -300,6 +300,10 @@ data class JobSiteUiState(
     val weatherUiState: WeatherUiState = WeatherUiState.Idle,
     val cloudSyncState: CloudSyncUiState = CloudSyncUiState()
 ) {
+    /** Company settings with the open quote's own rates when it's closed out. */
+    val quoteSettings: GlobalSettings
+        get() = activeEstimate?.ratesFor(settings) ?: settings
+
     val pendingQuickNotes: List<OfflineQuickNoteEntity>
         get() = quickNotes.filter { !it.isConverted }
 
@@ -796,8 +800,8 @@ class JobSiteViewModel(
 
         val summaries = estimates.map { est ->
             val items = linesByEstimate[est.id].orEmpty()
-            val calc = EstimateCalculator.calculate(items, settings)
-            val coSummary = ChangeOrderCalculator.summarizeJob(calc, cosByEstimate[est.id].orEmpty(), settings)
+            val calc = EstimateCalculator.calculate(items, est.ratesFor(settings))
+            val coSummary = ChangeOrderCalculator.summarizeJob(calc, cosByEstimate[est.id].orEmpty(), est.ratesFor(settings))
             EstimateListSummary(
                 estimate = est,
                 itemCount = items.size,
@@ -1028,11 +1032,12 @@ class JobSiteViewModel(
         pnlBundleFlow,
         directoryAndTemplatesFlow
     ) { core, meta, syncMeta, pnl, dirTemplates ->
-        val calc = EstimateCalculator.calculate(core.lineItems, core.settings)
+        val quoteSettings = core.activeEstimate?.ratesFor(core.settings) ?: core.settings
+        val calc = EstimateCalculator.calculate(core.lineItems, quoteSettings)
         val changeOrdersSummary = ChangeOrderCalculator.summarizeJob(
             baseCalculation = calc,
             changeOrders = dirTemplates.activeJobChangeOrders,
-            settings = core.settings,
+            settings = quoteSettings,
             priceBook = core.priceBook
         )
         val priceBookSync = computePriceBookSyncSummary(
@@ -1665,7 +1670,7 @@ class JobSiteViewModel(
             }
             val lineItems = repository.getLineItemsSnapshot(estimateId)
             val priceBook = repository.getPriceBookSnapshot()
-            val settings = uiState.value.settings
+            val settings = estimate.ratesFor(uiState.value.settings)
             val snapshot = estimate.approvedScopeSnapshot() ?: ApprovedScopeSnapshot.captureFromEntities(
                 estimate = estimate,
                 lineItems = lineItems,
@@ -6086,7 +6091,7 @@ class JobSiteViewModel(
                     estimate = current,
                     lineItems = lineItems,
                     totalLaborHours = lineItems.sumOf { it.laborHours.coerceAtLeast(0.0) },
-                    emergencyMultiplier = state.settings.safeEmergencyMultiplier,
+                    emergencyMultiplier = current.ratesFor(state.settings).safeEmergencyMultiplier,
                     contractorCompany = state.settings.contractorCompany,
                     extraNotes = moreNotes,
                     onProgress = { status -> _proposalScopeAiState.value = AiTaskState.Loading(status) }
@@ -6305,7 +6310,7 @@ class JobSiteViewModel(
         return ProposalExporter.buildCsv(
             estimate = est,
             calculation = state.calculation,
-            settings = state.settings,
+            settings = state.quoteSettings,
             groupedView = state.proposalGroupedView,
             changeOrdersSummary = state.changeOrdersSummary
         )

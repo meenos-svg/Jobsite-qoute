@@ -9,7 +9,7 @@ import {
 import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
-  calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, folderFor, FOLDERS,
+  calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, encodeRates, folderFor, FOLDERS,
   estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
 } from './calc.js';
 
@@ -130,12 +130,14 @@ function jobBundle(e) {
     invoices: (byEst(S.invoices)[e.localId] || []),
     labor: (byEst(S.labor)[e.localId] || []),
     isTimeAndMaterials: !!S.billing[e.localId]?.timeAndMaterials,
+    rates: ratesFor(S.billing[e.localId], S.settings),
   };
 }
 
 function estimateTotals(e) {
-  const calc = calculateEstimate(S.lineItems[e.localId] || [], S.settings);
-  const co = summarizeChangeOrders(calc, byEst(S.changeOrders)[e.localId] || [], S.settings);
+  const rates = ratesFor(S.billing[e.localId], S.settings);
+  const calc = calculateEstimate(S.lineItems[e.localId] || [], rates);
+  const co = summarizeChangeOrders(calc, byEst(S.changeOrders)[e.localId] || [], rates);
   return { calc, co };
 }
 
@@ -690,7 +692,7 @@ const actions = {
   closeout: (e, el) => {
     const closed = el.dataset.value === '1';
     if (closed && !confirm('Close out this estimate? It will be locked on every device until an admin reopens it.')) return;
-    guarded(async () => { S.billing[e.localId] = await writer.setClosedOut(e, closed, S.billing[e.localId]); render(); },
+    guarded(async () => { S.billing[e.localId] = await writer.setClosedOut(e, closed, closed ? encodeRates(S.settings) : '', S.billing[e.localId]); render(); },
       closed ? 'Closed out and locked.' : 'Reopened for editing.');
   },
   'add-item': (e) => itemForm(e, null),

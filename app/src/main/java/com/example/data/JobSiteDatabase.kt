@@ -430,8 +430,11 @@ interface InvoiceDao {
     @Query("UPDATE estimates SET isTimeAndMaterials = :value WHERE id = :estimateId")
     suspend fun setTimeAndMaterials(estimateId: Long, value: Boolean)
 
-    @Query("UPDATE estimates SET isClosedOut = :value WHERE id = :estimateId")
-    suspend fun setClosedOut(estimateId: Long, value: Boolean)
+    @Query("UPDATE estimates SET isClosedOut = :value, lockedRates = :lockedRates WHERE id = :estimateId")
+    suspend fun setClosedOut(estimateId: Long, value: Boolean, lockedRates: String)
+
+    @Query("UPDATE estimates SET lockedRates = :rates WHERE isClosedOut = 1 AND lockedRates = ''")
+    suspend fun fillMissingLockedRates(rates: String)
 }
 
 @Dao
@@ -481,7 +484,7 @@ interface ChangeOrderDao {
         InvoiceEntity::class,
         CalendarEventEntity::class
     ],
-    version = 25,
+    version = 26,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -815,6 +818,12 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE estimates ADD COLUMN lockedRates TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val MIGRATION_24_25 = object : Migration(24, 25) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE labor_entries ADD COLUMN breakMinutes INTEGER NOT NULL DEFAULT 0")
@@ -967,7 +976,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_21_22,
                         MIGRATION_22_23,
                         MIGRATION_23_24,
-                        MIGRATION_24_25
+                        MIGRATION_24_25,
+                        MIGRATION_25_26
                     )
                     .build()
                     .also { INSTANCE = it }

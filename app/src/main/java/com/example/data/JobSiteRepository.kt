@@ -235,7 +235,8 @@ class JobSiteRepository(
                 approvedAtMs = preservedApprovedAt,
                 // Billing mode syncs separately (admin-only); never reset it from an estimate update
                 isTimeAndMaterials = existing.isTimeAndMaterials,
-                isClosedOut = existing.isClosedOut
+                isClosedOut = existing.isClosedOut,
+                lockedRates = existing.lockedRates
             )
         } else {
             entity
@@ -448,6 +449,7 @@ class JobSiteRepository(
                 approvedAtMs = null,
                 scheduledDateMs = null,
                 isClosedOut = false,
+                lockedRates = "",
                 isTimeAndMaterials = false,
                 lastUpdatedByName = createdByName.trim(),
                 lastUpdatedByUid = createdByUid.trim(),
@@ -1035,7 +1037,16 @@ class JobSiteRepository(
         return imported
     }
 
-    suspend fun updateSettings(settings: GlobalSettings) = settingsStore.updateSettings(settings)
+    suspend fun updateSettings(settings: GlobalSettings) {
+        keepClosedOutRates(settings)
+        settingsStore.updateSettings(settings)
+    }
+
+    /** Call before saving [incoming]: quotes closed out before rates were saved with them keep the rates they show now. */
+    suspend fun keepClosedOutRates(incoming: GlobalSettings) {
+        val current = QuoteRates.encode(settingsStore.getCurrentSettingsSnapshot())
+        if (current != QuoteRates.encode(incoming)) invoiceDao.fillMissingLockedRates(current)
+    }
 
     /**
      * Copies selected Photo Picker URIs into app-internal storage downscaled to <=1024px on the
@@ -1190,8 +1201,14 @@ class JobSiteRepository(
     suspend fun setEstimateTimeAndMaterials(estimateId: Long, value: Boolean) =
         invoiceDao.setTimeAndMaterials(estimateId, value)
 
+    /** Closing out saves today's rates with the quote; reopening goes back to the company's current ones. */
     suspend fun setEstimateClosedOut(estimateId: Long, value: Boolean) =
-        invoiceDao.setClosedOut(estimateId, value)
+        invoiceDao.setClosedOut(
+            estimateId, value, if (value) QuoteRates.encode(settingsStore.getCurrentSettingsSnapshot()) else ""
+        )
+
+    suspend fun applyCloseOutFromCloud(estimateId: Long, closedOut: Boolean, lockedRates: String) =
+        invoiceDao.setClosedOut(estimateId, closedOut, lockedRates)
 
     suspend fun getEstimate(estimateId: Long): EstimateEntity? = estimateDao.getEstimateById(estimateId)
 
