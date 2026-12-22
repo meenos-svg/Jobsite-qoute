@@ -351,14 +351,28 @@ export function daysUntilExpiry(est, expiresMs, nowMs = Date.now()) {
   return Math.ceil(remaining / DAY_MS);
 }
 
-/** Port of OldPrices: lines with no price or labor at all, and lines tied to a Price Book item older than 14 days. */
+const LABOR_ANYWHERE = /\b(labor|installation|demo|demolition|removal|tear[- ]?(out|off)|haul(ing)?([- ]?(off|away))?|clean[- ]?up|disposal)\b/i;
+const LABOR_FIRST = /^\s*(install|remove|demolish|tear|hang|tape|finish|paint|lay|move|relocate|reframe|frame|repair|patch|prep|protect|clean|sand|set up|reset|replace)\b/i;
+const LABOR_UNITS = ['hr', 'hrs', 'hour', 'hours', 'day', 'days'];
+
+/** Port of OldPrices.missing: why a $0 line looks like a forgotten price, or '' when it's priced or plain labor. */
+export function missingPrice(line) {
+  if (Number(line.unitMaterialCost) > 0) return '';
+  if (!(Number(line.laborHours) > 0)) return 'no price';
+  const name = String(line.itemName || '');
+  const labor = !String(line.matchedSkuCode || '').trim() && !String(line.verificationNote || '').includes('NO PRICE YET.')
+    && (LABOR_UNITS.includes(String(line.unit || '').trim().toLowerCase()) || LABOR_ANYWHERE.test(name) || LABOR_FIRST.test(name));
+  return labor ? '' : 'labor only, no material price';
+}
+
+/** Port of OldPrices: lines with a missing price, and lines tied to a Price Book item older than 14 days. */
 export function oldPriceLines(lines, priceBook, nowMs = Date.now()) {
   const old = new Map(priceBook
     .filter((p) => p.unit_price > 0 && nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS)
     .map((p) => [p.lowes_item_number, p]));
   return lines.flatMap((line) => {
     const cost = Number(line.unitMaterialCost) || 0;
-    if (cost <= 0) return Number(line.laborHours) > 0 ? [] : [{ line, why: 'no price' }];
+    if (cost <= 0) return missingPrice(line) ? [{ line, why: missingPrice(line), missing: true }] : [];
     const item = old.get(line.matchedSkuCode);
     // A price typed on the line itself isn't the Price Book's, so that item's age doesn't matter
     if (!item || Math.abs(item.unit_price - cost) >= 0.005) return [];

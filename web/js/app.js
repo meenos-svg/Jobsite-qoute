@@ -10,7 +10,7 @@ import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
-  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber,
+  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice,
 } from './calc.js';
 
 const app = initializeApp(firebaseConfig);
@@ -205,6 +205,7 @@ function renderJob(id) {
   const canEdit = admin && !closedOut;
   const canEditItems = canEdit && !sentLocked && !wonLocked && !e.archived;
 
+  const noPrice = calc.lines.filter((l) => missingPrice(l.item));
   // Labor is lumped per section, not next to each item (the office's ask). Click a line to see or change its own hours.
   const sectionRows = calc.sections.map((s) => `<tr class="section"><td colspan="${admin ? 4 : 3}">${esc(s.category)}</td>
       ${admin ? `<td class="num">${formatMoney(s.clientTotal)}</td>` : ''}</tr>
@@ -213,7 +214,7 @@ function renderJob(id) {
         ${l.item.needsVerification ? `<div class="small" style="color:#b45309">Verify: ${esc(l.item.verificationNote || 'on site')}</div>` : ''}</td>
       <td class="muted">${esc(l.item.matchedSkuCode || '')}</td>
       <td class="num">${l.billedQty} ${esc(l.item.unit || '')}</td>
-      ${admin ? `<td class="num">${formatMoney(l.lineMaterialCost)}</td><td></td>` : ''}
+      ${admin ? `<td class="num">${missingPrice(l.item) ? '<strong class="neg">No price</strong>' : formatMoney(l.lineMaterialCost)}</td><td></td>` : ''}
     </tr>`).join('')}
     ${s.laborHours > 0 ? `<tr><td colspan="2"><strong>${esc(s.category)} labor</strong></td><td class="num">${s.laborHours.toFixed(2)} hrs</td>
       ${admin ? `<td class="num">${formatMoney(s.laborCost)}</td><td></td>` : ''}</tr>` : ''}`).join('');
@@ -276,7 +277,7 @@ function renderJob(id) {
           <tr class="grand"><td>${co.approved.length ? 'Original total' : 'Total'}</td><td class="num">${formatMoney(calc.grandTotal)}</td></tr>
           ${co.approved.length ? `<tr><td>+ ${co.approved.length} approved change order(s)</td><td class="num">${formatMoney(co.approvedGrandTotalDelta)}</td></tr>
             <tr class="grand"><td>Revised total</td><td class="num">${formatMoney(co.revisedContractTotal)}</td></tr>` : ''}
-          ${calc.unpricedCount ? `<tr><td colspan="2" class="small neg">${calc.unpricedCount} item(s) have no price yet</td></tr>` : ''}
+          ${noPrice.length ? `<tr><td colspan="2" class="small neg">No price yet: ${noPrice.map((l) => esc(l.item.itemName || 'Line item')).join(', ')}</td></tr>` : ''}
         </table></div>` : ''}
         <div class="card"><h2>Hours on site</h2>
           ${totalHours ? `<table>${Object.entries(hoursByWorker).map(([n, h]) => `<tr><td>${esc(n)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}
@@ -411,6 +412,7 @@ function renderProposal(id) {
   const e = S.estimates.find((x) => String(x.localId) === String(id));
   if (!e || !S.isAdmin) return '<div class="card center muted">Not available.</div>';
   const { calc, co } = estimateTotals(e);
+  const noPrice = calc.lines.filter((l) => missingPrice(l.item));
   const total = co.approved.length ? co.revisedContractTotal : calc.grandTotal;
   const sectionCosts = calc.sections.map((s) => `<tr><td>${esc(s.category)}</td><td class="num">${formatMoney(s.clientMaterialTotal)}</td>
       <td class="num">${formatMoney(s.clientLaborTotal)}</td><td class="num"><strong>${formatMoney(s.clientTotal)}</strong></td></tr>`).join('');
@@ -423,6 +425,8 @@ function renderProposal(id) {
   return `
     <div class="row no-print" style="margin-bottom:12px"><a class="back grow" href="#/job/${e.localId}">← Back to job</a>
       <button onclick="window.print()">Print / Save as PDF</button></div>
+    ${noPrice.length ? `<div class="error no-print" style="margin-bottom:12px"><strong>${noPrice.length === 1 ? '1 item is' : `${noPrice.length} items are`} missing a price.</strong>
+      Look ${noPrice.length === 1 ? 'it' : 'them'} over before this goes out: ${noPrice.map((l) => esc(l.item.itemName || 'Line item')).join(', ')}.</div>` : ''}
     <div class="doc">
       <div class="doc-head">${companyHeader()}<div><div class="big">PROPOSAL</div><div class="small" style="text-align:right">${fmtDate(Date.now())}</div></div></div>
       <div class="row" style="align-items:flex-start;margin-bottom:18px">
@@ -756,9 +760,17 @@ async function changeStatus(e, status) {
   const from = estimateStatus(e.status);
   const billing = S.billing[e.localId];
   if (to === 'PROPOSAL_SENT') {
-    const old = oldPriceLines(S.lineItems[e.localId] || [], await priceBook());
-    if (old.length && !confirm(`${old.length} price${old.length === 1 ? ' needs' : 's need'} a look on ${title(e)}:\n\n${
-      old.slice(0, 5).map((o) => `• ${o.line.itemName}: ${o.why}`).join('\n')}${old.length > 5 ? `\n…and ${old.length - 5} more` : ''}\n\nRefresh them in the phone app first, or press OK to send anyway.`)) return false;
+    const flags = oldPriceLines(S.lineItems[e.localId] || [], await priceBook());
+    const missing = flags.filter((o) => o.missing);
+    const old = flags.filter((o) => !o.missing);
+    const list = (os) => os.map((o) => `• ${o.line.itemName}: ${o.why}`).join('\n');
+    const parts = [
+      missing.length ? `${missing.length === 1 ? '1 item is' : `${missing.length} items are`} missing a price on ${title(e)}:\n\n${list(missing)}` : '',
+      old.length ? `${old.length} price${old.length === 1 ? ' needs' : 's need'} a look${missing.length ? '' : ` on ${title(e)}`}:\n\n${
+        list(old.slice(0, 5))}${old.length > 5 ? `\n…and ${old.length - 5} more` : ''}\n\nThe phone app can refresh them.` : '',
+      'Press Cancel to fix it first, or OK to send anyway.',
+    ];
+    if (flags.length && !confirm(parts.filter(Boolean).join('\n\n'))) return false;
   }
   const rates = ratesFor(billing, S.settings, e.status);
   if (!billing?.timeAndMaterials) {

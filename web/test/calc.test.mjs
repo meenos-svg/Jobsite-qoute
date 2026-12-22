@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   D, toNum, computeBilledQty, calculateEstimate, summarizeChangeOrders, paymentSchedule,
   folderFor, daysUntilExpiry, calculatePnl, settingsFromCompany,
-  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber,
+  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice,
 } from '../js/calc.js';
 
 const money = (v) => toNum(v).toFixed(2);
@@ -185,8 +185,22 @@ test('old and missing prices are found; labor-only lines are fine', () => {
   const now = 1_800_000_000_000;
   const book = [{ lowes_item_number: 'A', unit_price: 5, lastUpdatedMs: now - 15 * 86400000 }, { lowes_item_number: 'B', unit_price: 5, lastUpdatedMs: now }];
   const lines = [{ id: 1, unitMaterialCost: 5, matchedSkuCode: 'A' }, { id: 2, unitMaterialCost: 5, matchedSkuCode: 'B' },
-    { id: 3, unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
+    { id: 3, itemName: 'Labor: painting', unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
   assert.deepEqual(oldPriceLines(lines, book, now).map((o) => o.line.id), [1, 4]);
+});
+
+test('a forgotten $ is caught even when the line has labor', () => {
+  const why = (itemName, x = {}) => missingPrice({ itemName, unit: 'each', unitMaterialCost: 0, laborHours: 4, ...x });
+  assert.equal(why('32x80 Steel Entry Door'), 'labor only, no material price');
+  assert.equal(why('32x80 Steel Entry Door', { laborHours: 0 }), 'no price');
+  assert.equal(why('32x80 Steel Entry Door', { unitMaterialCost: 279 }), '');
+  assert.equal(why('Labor: hang doors and set windows'), '');
+  assert.equal(why('Tape and finish'), '');
+  assert.equal(why('Selective Bathroom Demolition & Debris Haul-Off'), '');
+  assert.equal(why('Crew', { unit: 'hours' }), '');
+  // An item number or the walk-through's own note says it has something to buy, whatever the name says
+  assert.equal(why('Paint, 5 gal', { matchedSkuCode: '00012345' }), 'labor only, no material price');
+  assert.equal(why('Replace smoke detector', { verificationNote: 'From the walk-through. NO PRICE YET.' }), 'labor only, no material price');
 });
 
 test('hours clocked onto a change order fill in its labor', () => {

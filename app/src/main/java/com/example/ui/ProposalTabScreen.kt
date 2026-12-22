@@ -305,7 +305,7 @@ fun ProposalTabScreen(
                         showClientPreviewDialog = true
                     }
                 },
-                onExportCsv = {
+                onExportCsv = guarded {
                     val slug = (estimate?.projectTitle ?: "jobsite_quote")
                         .lowercase()
                         .replace(Regex("[^a-z0-9]+"), "_")

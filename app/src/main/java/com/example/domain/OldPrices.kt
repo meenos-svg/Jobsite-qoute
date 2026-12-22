@@ -6,18 +6,43 @@ import kotlin.math.abs
 
 /** Lines on a quote whose price should be looked at before it goes to the client. */
 object OldPrices {
-    /** A line on the quote and, in plain words, what's wrong with its price. */
-    data class Flag(val line: EstimateLineItemEntity, val why: String)
+    /**
+     * A line on the quote and, in plain words, what's wrong with its price. [canLookUp] is false for a line that may
+     * be all labor under a name we don't know: a price lookup there could put a made-up material cost on it.
+     */
+    data class Flag(val line: EstimateLineItemEntity, val why: String, val missing: Boolean = false, val canLookUp: Boolean = true)
+
+    private val LABOR_ANYWHERE = Regex("""\b(labor|installation|demo|demolition|removal|tear[- ]?(out|off)|haul(ing)?([- ]?(off|away))?|clean[- ]?up|disposal)\b""", RegexOption.IGNORE_CASE)
+    private val LABOR_FIRST = Regex(
+        """^\s*(install|remove|demolish|tear|hang|tape|finish|paint|lay|move|relocate|reframe|frame|repair|patch|prep|protect|clean|sand|set up|reset|replace)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val LABOR_UNITS = setOf("hr", "hrs", "hour", "hours", "day", "days")
+
+    /** Work with nothing to buy: it has hours, no store item number, and its name or unit says labor. */
+    private fun isLaborOnly(line: EstimateLineItemEntity): Boolean =
+        line.laborHours > 0.0 && line.matchedSkuCode.isNullOrBlank() && WalkBuilder.NO_PRICE !in line.verificationNote &&
+            (line.unit.trim().lowercase() in LABOR_UNITS || LABOR_ANYWHERE.containsMatchIn(line.itemName) || LABOR_FIRST.containsMatchIn(line.itemName))
+
+    /** The $ somebody forgot: a line at $0 that isn't plain labor. Null when the line is fine. */
+    fun missing(line: EstimateLineItemEntity): Flag? = when {
+        line.unitMaterialCost > 0.0 || isLaborOnly(line) -> null
+        line.laborHours <= 0.0 -> Flag(line, "no price", missing = true)
+        else -> Flag(
+            line, "labor only, no material price", missing = true,
+            canLookUp = !line.matchedSkuCode.isNullOrBlank() || WalkBuilder.NO_PRICE in line.verificationNote
+        )
+    }
 
     /**
-     * Lines with no material price or labor at all, and lines still carrying a Price Book price older than its 14 days.
+     * Lines with a [missing] price, and lines still carrying a Price Book price older than its 14 days.
      * A price typed on the line itself isn't the Price Book's, so the age of the Price Book item doesn't matter for it.
      */
     fun find(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long): List<Flag> {
         val old = priceBook.filter { it.unitCost > 0.0 && it.isStale(nowMs) }.associateBy { it.lowes_item_number }
         return lines.mapNotNull { line ->
             if (line.unitMaterialCost <= 0.0) {
-                if (line.laborHours <= 0.0) Flag(line, "no price") else null
+                missing(line)
             } else {
                 old[line.matchedSkuCode]?.takeIf { abs(it.unitCost - line.unitMaterialCost) < 0.005 }?.let { Flag(line, why(it, nowMs)) }
             }

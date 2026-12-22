@@ -377,8 +377,15 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
 private const val MAX_TAKEOFF_LIVE_PRICE_ITEMS = 12
 private const val TAKEOFF_LIVE_PRICE_BUDGET_MS = 75_000L
 
-/** A draft that's about to go out with old or missing prices on [items] ("name: what's wrong"); [send] carries on anyway. */
-data class OldPriceWarning(val estimateId: Long, val quoteTitle: String, val items: List<String>, val send: () -> Unit)
+/** A quote that's about to go out with [missing] or [old] prices ("name: what's wrong"); [send] carries on anyway. */
+data class OldPriceWarning(
+    val estimateId: Long,
+    val quoteTitle: String,
+    val missing: List<String>,
+    val old: List<String>,
+    val canRefresh: Boolean,
+    val send: () -> Unit
+)
 
 class JobSiteViewModel(
     private val repository: JobSiteRepository,
@@ -1052,7 +1059,7 @@ class JobSiteViewModel(
         val priceBookSync = computePriceBookSyncSummary(
             priceBook = core.priceBook,
             oldOnQuote = if (core.activeEstimate?.takesPriceBookUpdates == true) {
-                OldPrices.find(core.lineItems, core.priceBook, System.currentTimeMillis()).size
+                OldPrices.find(core.lineItems, core.priceBook, System.currentTimeMillis()).count { it.canLookUp }
             } else {
                 0
             },
@@ -5289,17 +5296,28 @@ class JobSiteViewModel(
     /** Set when a draft is about to go out with prices that need a fresh look. */
     val oldPriceWarning: StateFlow<OldPriceWarning?> = _oldPriceWarning.asStateFlow()
 
-    /** Runs [send], unless this draft has old or missing prices: then the person picks refresh or send anyway first. */
+    /**
+     * Runs [send], unless this quote has missing prices, or is a draft with old ones: then the person fixes them,
+     * refreshes, or sends anyway. A sent quote keeps the prices it went out with, so only missing ones count there.
+     */
     fun checkPricesThenSend(estimateId: Long, send: () -> Unit) {
         viewModelScope.launch {
             val estimate = repository.getEstimateById(estimateId)
-            val old = if (estimate?.estimateStatus() == EstimateStatus.DRAFT) {
-                OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
-            } else {
-                emptyList()
+            val flags = when (estimate?.estimateStatus()) {
+                EstimateStatus.DRAFT ->
+                    OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
+                EstimateStatus.PROPOSAL_SENT -> repository.getLineItemsSnapshot(estimateId).mapNotNull(OldPrices::missing)
+                else -> emptyList()
             }
-            if (old.isEmpty()) send() else _oldPriceWarning.value = OldPriceWarning(
-                estimateId, estimate?.projectTitle.orEmpty().ifBlank { "this quote" }, old.map { "${it.line.itemName}: ${it.why}" }, send
+            val (missing, old) = flags.partition { it.missing }
+            fun words(list: List<OldPrices.Flag>) = list.map { "${it.line.itemName}: ${it.why}" }
+            if (flags.isEmpty()) send() else _oldPriceWarning.value = OldPriceWarning(
+                estimateId = estimateId,
+                quoteTitle = estimate?.projectTitle.orEmpty().ifBlank { "this quote" },
+                missing = words(missing),
+                old = words(old),
+                canRefresh = estimate?.takesPriceBookUpdates == true && flags.any { it.canLookUp },
+                send = send
             )
         }
     }
@@ -5332,9 +5350,12 @@ class JobSiteViewModel(
                 _snackbarEvents.tryEmit("This quote is locked, so its prices stay as they are.")
                 return@launch
             }
-            val old = OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
+            val (old, typeIn) = OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
+                .partition { it.canLookUp }
             if (old.isEmpty()) {
-                _snackbarEvents.tryEmit("Every price on this quote is current.")
+                _snackbarEvents.tryEmit(
+                    if (typeIn.isEmpty()) "Every price on this quote is current." else "${typeIn.size} item(s) still need a price typed in."
+                )
                 return@launch
             }
             if (!uiState.value.priceBookSync.isOnline) {

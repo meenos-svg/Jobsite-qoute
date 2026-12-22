@@ -227,7 +227,9 @@ fun JobSiteApp(
     oldPriceWarning?.let { warning ->
         OldPriceWarningDialog(
             quoteTitle = warning.quoteTitle,
-            items = warning.items,
+            missing = warning.missing,
+            old = warning.old,
+            canRefresh = warning.canRefresh,
             onRefresh = { viewModel.refreshOldPricesFirst() },
             onSendAnyway = { viewModel.sendWithOldPrices() },
             onDismiss = { viewModel.dismissOldPriceWarning() }
