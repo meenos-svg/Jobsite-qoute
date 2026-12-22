@@ -72,6 +72,14 @@ class DeckBlueprintTest {
         assertEquals(8.0, d.getJSONArray("levels").getJSONObject(0).getDouble("width_ft"), 1e-9)
     }
 
+    @Test fun beamPostsTypedInTheAskGoToTheDrawing() {
+        // stacked same-size levels share the tall level's posts: only that beam is asked
+        assertEquals(listOf(0), BlueprintAnswers.postLevels(plan).map { it.first })
+        val a = BlueprintAnswers.from(DeckFacts.DEFAULT).copy(beamPosts = mapOf(0 to 4))
+        val d = DeckBlueprint.request(a.applyTo(plan)).getJSONObject("deck")
+        assertEquals(4, d.getJSONArray("levels").getJSONObject(0).getInt("posts_per_beam"))
+    }
+
     @Test fun answersBecomeRules() {
         val a = BlueprintAnswers.from(DeckFacts.DEFAULT)
         assertEquals(listOf(6, 8), a.railSectionsFt); assertEquals(6, a.structuralPost)

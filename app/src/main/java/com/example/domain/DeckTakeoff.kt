@@ -24,7 +24,10 @@ object DeckTakeoff {
         const val LEDGER_FASTENERS_PER_16IN = 2
         const val BALUSTER_WASTE = 1.05
         const val RAIL_WASTE = 1.10
-        /** Rough max span (ft) of a 2-ply beam by its nominal depth, for joists up to 8 ft long. Check your span table. */
+        /**
+         * Rough max span (ft) of a 2-ply beam by its nominal depth, for joists up to 8 ft long. No source, no load: only a
+         * stand-in until the plan has the designer's own posts per beam ([DeckPlan.Level.beamPosts]).
+         */
         val BEAM_SPAN_2PLY = mapOf(6 to 5.0, 8 to 6.5, 10 to 8.0, 12 to 9.0)
     }
 
@@ -64,7 +67,8 @@ object DeckTakeoff {
         fun postsOf(size: Int): Int = posts.filter { it.size == size }.sumOf { it.count }
     }
 
-    data class PostGroup(val what: String, val count: Int, val size: Int, val lengthFt: Int, val heightFt: Double)
+    /** [guessed]: the count came from the rough span rule, not the plan (the check then won't add or raise these). */
+    data class PostGroup(val what: String, val count: Int, val size: Int, val lengthFt: Int, val heightFt: Double, val guessed: Boolean = false)
     data class StringerGroup(val count: Int, val lengthFt: Int, val steps: Int)
 
     fun stairSteps(riseFt: Double): Int = max(1, ceil(riseFt * 12.0 / Rules.RISER_IN - 1e-9).toInt())
@@ -83,8 +87,11 @@ object DeckTakeoff {
         return span
     }
 
-    /** Posts under each beam of a level: enough that no span is over [beamSpanFt]. */
-    fun postsPerBeam(l: DeckPlan.Level): Int = ceil(l.widthFt / beamSpanFt(l) - 1e-9).toInt() + 1
+    /** Posts under each beam of a level: the plan's own number, else a rough guess (no span over [beamSpanFt]). */
+    fun postsPerBeam(l: DeckPlan.Level): Int = l.beamPosts ?: guessPostsPerBeam(l)
+
+    /** The rough-rule guess, shown as a hint where the designer's number is asked for. */
+    fun guessPostsPerBeam(l: DeckPlan.Level): Int = ceil(l.widthFt / beamSpanFt(l) - 1e-9).toInt() + 1
 
     /** A level's post height (ft): its deck height less joist, beam and decking. */
     fun postHeightFt(l: DeckPlan.Level, facts: DeckFacts = DeckFacts.DEFAULT): Double {
@@ -120,9 +127,14 @@ object DeckTakeoff {
             val size = postSize(l, facts)
             posts += PostGroup(
                 if (stacked) "${plan.levels.joinToString("/") { it.name.lowercase() }} deck posts" else "${l.name.lowercase()} deck posts",
-                perBeam * beams, size, stock(postFt), l.heightFt
+                perBeam * beams, size, stock(postFt), l.heightFt, guessed = l.beamPosts == null
             )
-            notes += "${l.name}: ${l.beamPlies}-ply 2x${l.beam} beam spans about ${DeckPlan.n(span)} ft at most (rough rule), so $perBeam posts per ${DeckPlan.n(l.widthFt)} ft beam."
+            if (l.beamPosts != null) {
+                notes += "${l.name}: $perBeam posts per ${DeckPlan.n(l.widthFt)} ft beam (from the plan), ${DeckPlan.n(l.widthFt / (perBeam - 1))} ft apart."
+            } else {
+                warnings += "${l.name}: posts per beam isn't set. Tap Deck plan and type it from your span chart for the load. " +
+                    "Until then the check doesn't add or change beam posts or their footings (a rough guess would be $perBeam, about ${DeckPlan.n(span)} ft apart)."
+            }
         }
         plan.landings.forEach { g ->
             val postFt = g.heightFt - depthFt(8) - 1.0 / 12.0

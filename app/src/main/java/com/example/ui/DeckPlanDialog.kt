@@ -82,6 +82,17 @@ fun DeckPlanDialog(
                         Num("Beam 2x", l.beam.toDouble(), Modifier.width(96.dp)) { set(l.copy(beam = it.toInt().coerceIn(6, 12))) }
                         Num("Beam plies", l.beamPlies.toDouble(), Modifier.width(96.dp)) { set(l.copy(beamPlies = it.toInt().coerceIn(1, 4))) }
                     }
+                    // the designer's number from his span chart; blank = not set (the check won't touch beam posts)
+                    var postsText by remember(i) { mutableStateOf(l.beamPosts?.toString() ?: "") }
+                    OutlinedTextField(
+                        value = postsText,
+                        onValueChange = { t -> postsText = t; set(l.copy(beamPosts = t.toIntOrNull()?.takeIf { it in 2..20 })) },
+                        label = { Text("Posts under each beam (your span chart)", style = MaterialTheme.typography.labelSmall) },
+                        placeholder = { Text("rough guess ${com.example.domain.DeckTakeoff.guessPostsPerBeam(l)}") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = l.attached, onCheckedChange = { set(l.copy(attached = it)) })
                         Text("On a ledger (attached to the house)", style = MaterialTheme.typography.bodySmall)

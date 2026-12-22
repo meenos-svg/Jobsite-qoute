@@ -156,7 +156,8 @@ object DeckChecker {
         // --- Posts and footings the plan needs that the quote doesn't have -----------------------
         if (takeoff != null) {
             val supportLines = lines.filter { isSupportPost(it) }
-            takeoff.posts.groupBy { it.what == "landing posts" }.forEach { (landing, groups) ->
+            // beam posts the designer hasn't set (guessed) are never added: the post count is his call from a span chart
+            takeoff.posts.filter { !it.guessed }.groupBy { it.what == "landing posts" }.forEach { (landing, groups) ->
                 val have = supportLines.filter { lcAll(it).contains("landing") == landing }.sumOf { it.qty.toInt().coerceAtLeast(1) }
                 val need = groups.sumOf { it.count }
                 val g = groups.maxBy { it.heightFt }
@@ -186,7 +187,7 @@ object DeckChecker {
                 }
             }
             val footingLines = lines.filter { lc(it).contains("footing") }
-            ensure(additions, updates, footingLines, footingLines.sumOf { it.qty }, takeoff.footings.toDouble(),
+            if (takeoff.posts.none { it.guessed }) ensure(additions, updates, footingLines, footingLines.sumOf { it.qty }, takeoff.footings.toDouble(),
                 "Excavation and poured concrete footings with rebar for support posts", "Concrete", "each", 45.0, 3.0,
                 "One footing per post: ${takeoff.footings} posts in the deck plan.")
         }
