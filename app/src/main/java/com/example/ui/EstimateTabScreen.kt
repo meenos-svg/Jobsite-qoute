@@ -250,13 +250,14 @@ fun EstimateTabScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
-    // A Sent estimate is locked so the client's copy and the app agree; "Unlock to edit" lifts it for this estimate.
-    var unlockedSentEstimateId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val isSentStatus = activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT
+    // Sent and won quotes are locked; an admin's "Unlock to edit" lifts it for this one quote.
+    val unlockedQuoteId by viewModel.unlockedQuoteId.collectAsState()
+    val isLockedStatus = activeEstimate?.isQuoteLocked == true
     // Closed out = locked on purpose until an admin reopens it (any status, including drafts)
     val isClosedOut = activeEstimate?.isClosedOut == true
-    val isSentLocked = (isSentStatus && unlockedSentEstimateId != activeEstimate.id) || isClosedOut
-    val canEditDetails = isAdmin && !isClosedOut
+    val isSentLocked = (isLockedStatus && unlockedQuoteId != activeEstimate.id) || isClosedOut
+    val canChangeStatus = isAdmin && !isClosedOut
+    val canEditDetails = isAdmin && !isSentLocked
     var showProjectDetails by rememberSaveable { mutableStateOf(false) }
     var showWeatherDetails by rememberSaveable { mutableStateOf(false) }
     val pendingDetailsEstimateId by viewModel.pendingProjectDetailsEstimateId.collectAsState()
@@ -267,7 +268,7 @@ fun EstimateTabScreen(
             viewModel.consumePendingProjectDetails()
         }
     }
-    val isEditingSentEstimate = isSentStatus && !isSentLocked
+    val isEditingSentEstimate = isLockedStatus && !isSentLocked
     // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
     val jobExtrasExpanded = showJobExtras ||
         state.scopeAiState !is AiTaskState.Idle ||
@@ -473,8 +474,11 @@ fun EstimateTabScreen(
                         } else if (isSentLocked) {
                             item(key = "sent_estimate_locked_banner") {
                                 SentEstimateLockedBanner(
+                                    status = activeEstimate.estimateStatus(),
                                     onStartNewEstimate = { viewModel.createNewEstimate() },
-                                    onUnlock = { unlockedSentEstimateId = activeEstimate.id }
+                                    onUnlock = if (isAdmin) {
+                                        { viewModel.unlockQuote(activeEstimate.id) }
+                                    } else null
                                 )
                             }
                             item(key = "sent_estimate_totals") {
@@ -483,7 +487,10 @@ fun EstimateTabScreen(
                         }
                         if (isEditingSentEstimate) {
                             item(key = "sent_estimate_editing_notice") {
-                                SentEstimateEditingNotice(onLockAgain = { unlockedSentEstimateId = null })
+                                SentEstimateEditingNotice(
+                                    status = activeEstimate.estimateStatus(),
+                                    onLockAgain = { viewModel.lockQuoteAgain() }
+                                )
                             }
                         }
 
@@ -557,7 +564,7 @@ fun EstimateTabScreen(
                                             InfoTip(HelpTopics.LineItems)
                                         }
                                         Text(
-                                            text = if (isSentLocked) "Locked while sent • unlock above to edit" else "Tap any item to edit inline",
+                                            text = if (isSentLocked) "Locked • unlock above to edit" else "Tap any item to edit inline",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -852,10 +859,22 @@ fun EstimateTabScreen(
                         if (isAdmin && !isSentLocked) {
                             item(key = "quote_rates_markups_tax_accordion") {
                                 RatesMarkupsTaxAccordionCard(
-                                    settings = state.settings,
+                                    settings = state.quoteSettings,
                                     calculation = state.calculation,
-                                    onUpdateSettings = { updatedSettings ->
-                                        viewModel.updateSettings(updatedSettings)
+                                    // Sent and won quotes always carry their own rates; the switch is for drafts
+                                    justThisQuote = activeEstimate?.takeUnless { it.isTimeAndMaterials }
+                                        ?.let { it.hasOwnRates || isEditingSentEstimate },
+                                    canSwitchBack = !isEditingSentEstimate,
+                                    onJustThisQuoteChange = { on ->
+                                        activeEstimate?.let { viewModel.setQuoteOwnRates(it.id, if (on) state.quoteSettings else null) }
+                                    },
+                                    onUpdateSettings = { updated ->
+                                        val est = activeEstimate
+                                        if (est != null && !est.isTimeAndMaterials && (est.hasOwnRates || isEditingSentEstimate)) {
+                                            viewModel.setQuoteOwnRates(est.id, updated)
+                                        } else {
+                                            viewModel.updateSettings(updated)
+                                        }
                                     }
                                 )
                             }
@@ -1740,7 +1759,7 @@ fun EstimateTabScreen(
                             }
                             }
                         }
-                        if (canEditDetails) {
+                        if (canChangeStatus) {
                             val currentStatus = activeEstimate.estimateStatus()
                             SingleChoiceSegmentedButtonRow(
                                 modifier = Modifier.fillMaxWidth()
@@ -1848,7 +1867,12 @@ fun EstimateTabScreen(
                             },
                             readOnly = !canEditDetails,
                             supportingText = if (canEditDetails) null else {
-                                { Text("Only admins can change the scope. Add what you find in Field → Quick Notes or a voice memo.") }
+                                {
+                                    Text(
+                                        if (isAdmin) "Locked. Unlock it on the Quote tab to change it."
+                                        else "Only admins can change the scope. Add what you find in Field → Quick Notes or a voice memo."
+                                    )
+                                }
                             },
                             label = { Text(stringResource(R.string.estimate_scope_notes)) },
                             placeholder = {
@@ -2184,9 +2208,11 @@ fun EstimateTabScreen(
 
 @Composable
 private fun SentEstimateLockedBanner(
+    status: EstimateStatus,
     onStartNewEstimate: () -> Unit,
-    onUnlock: () -> Unit
+    onUnlock: (() -> Unit)?
 ) {
+    val sent = status == EstimateStatus.PROPOSAL_SENT
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         shape = MaterialTheme.shapes.medium,
@@ -2208,7 +2234,7 @@ private fun SentEstimateLockedBanner(
                     tint = MaterialTheme.colorScheme.onSecondaryContainer
                 )
                 Text(
-                    text = "Sent to client — locked",
+                    text = if (sent) "Sent to client — locked" else "${status.label} — locked",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f)
@@ -2216,7 +2242,11 @@ private fun SentEstimateLockedBanner(
                 InfoTip(HelpTopics.SentLocked)
             }
             Text(
-                text = "This quote matches what the client received, so it can't be changed by accident.",
+                text = if (sent) {
+                    "This quote matches what the client received, so it can't be changed by accident."
+                } else {
+                    "The client agreed to this quote. Put extra work on a change order."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )
@@ -2231,7 +2261,7 @@ private fun SentEstimateLockedBanner(
                 Spacer(Modifier.width(6.dp))
                 Text("Start New Estimate", fontWeight = FontWeight.Bold)
             }
-            TextButton(
+            if (onUnlock != null) TextButton(
                 onClick = onUnlock,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2247,7 +2277,7 @@ private fun SentEstimateLockedBanner(
 }
 
 @Composable
-private fun SentEstimateEditingNotice(onLockAgain: () -> Unit) {
+private fun SentEstimateEditingNotice(status: EstimateStatus, onLockAgain: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         shape = MaterialTheme.shapes.medium,
@@ -2267,7 +2297,11 @@ private fun SentEstimateEditingNotice(onLockAgain: () -> Unit) {
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Editing a sent quote. The client still has the old version, so re-send when you're done.",
+                text = if (status == EstimateStatus.PROPOSAL_SENT) {
+                    "Editing a sent quote. The client still has the old version, so re-send when you're done."
+                } else {
+                    "Editing a quote the client already agreed to. Lock it again when you're done."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.weight(1f)

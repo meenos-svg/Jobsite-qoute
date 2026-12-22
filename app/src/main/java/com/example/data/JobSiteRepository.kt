@@ -481,6 +481,8 @@ class JobSiteRepository(
         updatedByUid: String = ""
     ) {
         val now = System.currentTimeMillis()
+        lockRatesFor(estimateId, status, now)
+        if (status.isApprovedOrWon) estimateDao.markWonAt(estimateId, now)
         if (updatedByName.isNotBlank() || updatedByUid.isNotBlank()) {
             estimateDao.setEstimateStatusWithActor(
                 estimateId = estimateId,
@@ -496,6 +498,33 @@ class JobSiteRepository(
                 updatedAt = now
             )
         }
+    }
+
+    /**
+     * Saves the rates a quote carries into [newStatus]. Sending stamps the day (the 14 days count from it); a quote won
+     * later keeps the rates it was sent at, and one won straight from a draft keeps the rates of that day.
+     */
+    private suspend fun lockRatesFor(estimateId: Long, newStatus: EstimateStatus, now: Long) {
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        if (est.isClosedOut || est.isTimeAndMaterials) return
+        // Marking an already sent quote Sent again doesn't restart its 14 days
+        if (newStatus == est.estimateStatus() && est.lockedRates.isNotBlank()) return
+        val rates = est.ratesFor(settingsStore.getCurrentSettingsSnapshot())
+        val sentAt = QuoteRates.sentAtMs(est.lockedRates)
+        when {
+            newStatus == EstimateStatus.PROPOSAL_SENT ->
+                estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, now, est.hasOwnRates, now))
+            newStatus.isApprovedOrWon && (est.lockedRates.isBlank() || est.estimateStatus() == EstimateStatus.DRAFT) ->
+                estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, sentAt, est.hasOwnRates, now))
+        }
+    }
+
+    /** Gives one quote its own rates ([own] null = back to the company's), so the company's and other quotes don't move. */
+    suspend fun setQuoteOwnRates(estimateId: Long, own: GlobalSettings?) {
+        val now = System.currentTimeMillis()
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        val rates = own ?: settingsStore.getCurrentSettingsSnapshot()
+        estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, QuoteRates.sentAtMs(est.lockedRates), own != null, now))
     }
 
     suspend fun updateEstimateScopeStatus(
@@ -571,6 +600,7 @@ class JobSiteRepository(
         updatedByUid: String
     ): EstimateEntity? {
         val now = System.currentTimeMillis()
+        lockRatesFor(estimateId, EstimateStatus.WON_IN_PROGRESS, now)
         estimateDao.lockApprovedScopeAndStartJob(
             estimateId = estimateId,
             status = EstimateStatus.WON_IN_PROGRESS.wireValue,
@@ -594,19 +624,35 @@ class JobSiteRepository(
         )
     }
 
-    suspend fun unarchiveEstimate(estimateId: Long) {
+    /**
+     * Brings a quote back from the archive. A stale one (sent more than 14 days ago) comes back as a draft with today's
+     * Price Book prices and rates, because it has to be sent again; returns true for those.
+     */
+    suspend fun unarchiveEstimate(estimateId: Long): Boolean {
         val now = System.currentTimeMillis()
+        // Quotes an older version moved to Expired have no send day saved, so they count as stale
+        val stale = estimateDao.getEstimateById(estimateId)?.let {
+            !it.isClosedOut && it.isArchived && it.estimateStatus() == EstimateStatus.PROPOSAL_SENT &&
+                (it.isStaleQuote(now) || QuoteRates.sentAtMs(it.lockedRates) == null)
+        } == true
         estimateDao.setEstimateArchived(
             estimateId = estimateId,
             archived = false,
             archivedAt = null,
             updatedAt = now
         )
+        if (stale) {
+            updateEstimateStatus(estimateId, EstimateStatus.DRAFT)
+            applyPriceBookUpdates(estimateId, getPriceBookSnapshot())
+        }
+        return stale
     }
 
     suspend fun archiveExpiredPendingEstimates(nowMs: Long = System.currentTimeMillis()): Int {
-        val cutoffMs = nowMs - EstimateEntity.PENDING_EXPIRY_MS
-        return estimateDao.archiveExpiredPendingEstimates(cutoffMs = cutoffMs, nowMs = nowMs)
+        saveMissingQuoteRates()
+        val expired = estimateDao.getAllEstimatesSnapshot().filter { it.isExpiredPending(nowMs) }
+        expired.forEach { estimateDao.archiveExpiredQuote(it.id, it.expiresAtMs, nowMs) }
+        return expired.size
     }
 
     suspend fun getAllEstimatesSnapshot(): List<EstimateEntity> =
@@ -643,8 +689,15 @@ class JobSiteRepository(
         unsentLines.markChanged(listOf(item.id))
     }
 
+    /** Carries new Price Book costs onto every draft. */
+    suspend fun applyPriceBookUpdatesToDrafts(updatedBookItems: List<PriceBookItemEntity>) {
+        if (updatedBookItems.isEmpty()) return
+        estimateDao.getAllEstimatesSnapshot().filter { it.takesPriceBookUpdates }
+            .forEach { applyPriceBookUpdates(it.id, updatedBookItems) }
+    }
+
     /**
-     * Carries new Price Book costs onto a quote's linked or unpriced lines. Closed-out and sent quotes are locked,
+     * Carries new Price Book costs onto a draft's linked or unpriced lines. Sent, won and closed-out quotes are locked,
      * so they keep the prices they have.
      */
     suspend fun applyPriceBookUpdates(estimateId: Long, updatedBookItems: List<PriceBookItemEntity>) {
@@ -1038,14 +1091,24 @@ class JobSiteRepository(
     }
 
     suspend fun updateSettings(settings: GlobalSettings) {
-        keepClosedOutRates(settings)
+        keepLockedQuoteRates(settings)
         settingsStore.updateSettings(settings)
     }
 
-    /** Call before saving [incoming]: quotes closed out before rates were saved with them keep the rates they show now. */
-    suspend fun keepClosedOutRates(incoming: GlobalSettings) {
-        val current = QuoteRates.encode(settingsStore.getCurrentSettingsSnapshot())
-        if (current != QuoteRates.encode(incoming)) invoiceDao.fillMissingLockedRates(current)
+    /** Call before saving [incoming]: locked quotes from before rates were saved with them keep the rates they show now. */
+    suspend fun keepLockedQuoteRates(incoming: GlobalSettings) {
+        if (QuoteRates.encode(settingsStore.getCurrentSettingsSnapshot()) != QuoteRates.encode(incoming)) saveMissingQuoteRates()
+    }
+
+    private suspend fun saveMissingQuoteRates() {
+        val current = settingsStore.getCurrentSettingsSnapshot()
+        // Still on the starting rates = the company's may not have come down to this phone yet
+        if (QuoteRates.encode(current) == QuoteRates.encode(GlobalSettings())) return
+        estimateDao.getAllEstimatesSnapshot().filter { it.isQuoteLocked && it.lockedRates.isBlank() }.forEach {
+            // Saved at 0, so a copy another phone saved on purpose always wins over this one
+            val sentAt = it.updatedAt.takeIf { _ -> it.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
+            estimateDao.setLockedRates(it.id, QuoteRates.lock(current, sentAt, own = false, nowMs = 0L))
+        }
     }
 
     /**
@@ -1156,6 +1219,10 @@ class JobSiteRepository(
     /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
     // --- Once-a-day background price refresh marker (per device) ---
     private val autoRefreshPrefs by lazy { context.getSharedPreferences("jobsite_auto_refresh", Context.MODE_PRIVATE) }
+    fun closedStaleQuoteBanners(): Set<String> = autoRefreshPrefs.getStringSet("closed_stale_banners", emptySet()).orEmpty().toSet()
+    fun closeStaleQuoteBanner(key: String) {
+        autoRefreshPrefs.edit().putStringSet("closed_stale_banners", closedStaleQuoteBanners() + key).apply()
+    }
     fun lastAutoPriceRefreshDay(): String = autoRefreshPrefs.getString("last_day", "").orEmpty()
     fun markAutoPriceRefreshDay(day: String) { autoRefreshPrefs.edit().putString("last_day", day).apply() }
 
@@ -1201,11 +1268,18 @@ class JobSiteRepository(
     suspend fun setEstimateTimeAndMaterials(estimateId: Long, value: Boolean) =
         invoiceDao.setTimeAndMaterials(estimateId, value)
 
-    /** Closing out saves today's rates with the quote; reopening goes back to the company's current ones. */
-    suspend fun setEstimateClosedOut(estimateId: Long, value: Boolean) =
-        invoiceDao.setClosedOut(
-            estimateId, value, if (value) QuoteRates.encode(settingsStore.getCurrentSettingsSnapshot()) else ""
+    /**
+     * Closing out saves the rates the quote has right now with it. Reopened, a draft goes back to the company's current
+     * rates; a sent or won quote keeps the ones it was sent at.
+     */
+    suspend fun setEstimateClosedOut(estimateId: Long, value: Boolean) {
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        val now = System.currentTimeMillis()
+        val rates = QuoteRates.lock(
+            est.ratesFor(settingsStore.getCurrentSettingsSnapshot()), QuoteRates.sentAtMs(est.lockedRates), est.hasOwnRates, now
         )
+        invoiceDao.setClosedOut(estimateId, value, rates)
+    }
 
     suspend fun applyCloseOutFromCloud(estimateId: Long, closedOut: Boolean, lockedRates: String) =
         invoiceDao.setClosedOut(estimateId, closedOut, lockedRates)

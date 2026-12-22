@@ -91,11 +91,12 @@ data class DeckFacts(
     )
 
     enum class Railing(val word: String, val label: String, val builtIn: RailRule) {
+        // Phillip (22 Dec 2026): "rail sections are 8' maximum", cable, glass and aluminum too
         // wood: posts follow the rail sections (DeckFacts.railSectionsFt); 8.0 = the longest section, a post at least that often
         WOOD("wood", "Wood balusters", RailRule(8.0, true, true, 0, 0.0, "")),
-        CABLE("cable", "Cable", RailRule(4.0, false, false, 11, 0.0, "1/8-in Stainless Steel Cable Railing (ft)")),
-        GLASS("glass", "Glass panels", RailRule(5.0, false, false, 0, 5.0, "Tempered Glass Railing Panel")),
-        ALUMINUM("aluminum", "Aluminum kit", RailRule(6.0, false, false, 0, 6.0, "Aluminum Railing Section Kit"));
+        CABLE("cable", "Cable", RailRule(8.0, false, false, 11, 0.0, "1/8-in Stainless Steel Cable Railing (ft)")),
+        GLASS("glass", "Glass panels", RailRule(8.0, false, false, 0, 8.0, "Tempered Glass Railing Panel")),
+        ALUMINUM("aluminum", "Aluminum kit", RailRule(8.0, false, false, 0, 8.0, "Aluminum Railing Section Kit"));
 
         companion object { fun of(word: String?): Railing = entries.firstOrNull { it.word == word } ?: WOOD }
     }

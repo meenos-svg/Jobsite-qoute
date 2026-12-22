@@ -11,7 +11,8 @@ service firebase.storage {
 
     // Compressed job-site & line-item photos: companies/{companyId}/jobs/{jobId}/photos/{photoFile}
     match /companies/{companyId}/jobs/{jobId}/photos/{photoFile} {
-      allow read: if request.auth != null &&
+      // get, not list: nobody can browse a company's photos, only open one whose exact path they were given
+      allow get: if request.auth != null &&
                      companyId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
                      jobId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
                      photoFile.matches('^[a-zA-Z0-9_\\-]{1,128}\\.jpg$');

@@ -6,6 +6,7 @@ import com.example.data.EstimateLineItemEntity
 import com.example.data.EstimateStatus
 import com.example.data.GlobalSettings
 import com.example.data.JobReceiptEntity
+import com.example.data.LaborEntryEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -357,13 +358,17 @@ object ActiveMarginHealthCalculator {
         sortMode: ActiveMarginSort = ActiveMarginSort.LOWEST_FIRST,
         allChangeOrders: List<ChangeOrderEntity> = emptyList(),
         allReceipts: List<JobReceiptEntity> = emptyList(),
-        costBasis: PnlCostBasis = PnlCostBasis.QUOTED
+        costBasis: PnlCostBasis = PnlCostBasis.QUOTED,
+        allLaborEntries: List<LaborEntryEntity> = emptyList(),
+        crewCostPerHour: Double = 0.0,
+        nowMs: Long = System.currentTimeMillis()
     ): ActiveMarginHealthSummary {
         val safeTarget = targetMarginPct.coerceIn(5.0, 75.0)
         val watchFloor = CRITICAL_MARGIN_FLOOR_PCT.coerceAtMost(safeTarget)
         val linesByEstimate = allLineItems.groupBy { it.estimateId }
         val changeOrdersByEstimate = allChangeOrders.groupBy { it.estimateId }
         val receiptsByEstimate = allReceipts.groupBy { it.estimateId }
+        val laborByEstimate = allLaborEntries.groupBy { it.estimateId }
 
         val activeEstimates = estimates.filter { !it.isArchived }
         if (activeEstimates.isEmpty()) {
@@ -394,7 +399,7 @@ object ActiveMarginHealthCalculator {
 
             val revenue = calc.subtotalBeforeTax.add(coSummary.approvedPreTaxDelta).setScale(2, RoundingMode.HALF_UP)
             val quotedMaterialCost = calc.materialSubtotal.add(coSummary.approvedMaterialCostDelta).setScale(2, RoundingMode.HALF_UP)
-            val laborCost = calc.laborSubtotal.add(coSummary.approvedLaborCostDelta).setScale(2, RoundingMode.HALF_UP)
+            val quotedLaborCost = calc.laborSubtotal.add(coSummary.approvedLaborCostDelta).setScale(2, RoundingMode.HALF_UP)
             val receiptSpend = jobReceipts
                 .fold(BigDecimal.ZERO) { acc, r -> acc.add(BigDecimal.valueOf(r.totalAmount.coerceAtLeast(0.0))) }
                 .setScale(2, RoundingMode.HALF_UP)
@@ -407,11 +412,13 @@ object ActiveMarginHealthCalculator {
                 BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
             }
 
-            val effectiveMaterialCost = if (costBasis == PnlCostBasis.ACTUALS && hasReceipts) {
-                receiptSpend
-            } else {
-                quotedMaterialCost
-            }
+            // Same rule as the P&L, so the two screens agree
+            val actuals = costBasis == PnlCostBasis.ACTUALS
+            val clockedCost = JobActuals.crewCost(
+                JobActuals.clockedHours(laborByEstimate[est.id].orEmpty(), nowMs), crewCostPerHour
+            )
+            val effectiveMaterialCost = JobActuals.cost(est, quotedMaterialCost, receiptSpend, anyLogged = actuals && hasReceipts)
+            val laborCost = JobActuals.cost(est, quotedLaborCost, clockedCost, anyLogged = actuals && clockedCost.signum() > 0)
             val totalCost = effectiveMaterialCost.add(laborCost).setScale(2, RoundingMode.HALF_UP)
             val profit = revenue.subtract(totalCost).setScale(2, RoundingMode.HALF_UP)
             val marginPct = computeMarginPct(profit, revenue)

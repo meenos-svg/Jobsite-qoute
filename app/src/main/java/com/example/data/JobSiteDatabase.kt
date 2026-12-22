@@ -101,13 +101,20 @@ interface EstimateDao {
         updatedAt: Long
     )
 
-    @Query(
-        // Expired sent quotes keep their status and move to the Expired folder (archived + still 'sent').
-        // archivedAt is the moment the quote ran out, not when the app noticed: the calendar shows it on that day.
-        "UPDATE estimates SET isArchived = 1, archivedAt = updatedAt + ${EstimateEntity.PENDING_EXPIRY_MS}, status = 'proposal_sent', updatedAt = :nowMs " +
-            "WHERE isArchived = 0 AND LOWER(status) IN ('pending', 'proposal_sent') AND updatedAt <= :cutoffMs"
-    )
-    suspend fun archiveExpiredPendingEstimates(cutoffMs: Long, nowMs: Long): Int
+    /**
+     * An expired sent quote keeps its status and moves to the Expired folder (archived + still 'sent'). [expiredAtMs] is
+     * the moment it ran out, not when the app noticed: the calendar shows it on that day.
+     */
+    @Query("UPDATE estimates SET isArchived = 1, archivedAt = :expiredAtMs, status = 'proposal_sent', updatedAt = :nowMs WHERE id = :estimateId")
+    suspend fun archiveExpiredQuote(estimateId: Long, expiredAtMs: Long, nowMs: Long)
+
+    /** Doesn't touch updatedAt: the rates sync with the billing flags, so it never looks like a scope edit. */
+    @Query("UPDATE estimates SET lockedRates = :rates WHERE id = :estimateId")
+    suspend fun setLockedRates(estimateId: Long, rates: String)
+
+    /** The first time a job counts as won (a job marked Completed without going through Won gets its date here). */
+    @Query("UPDATE estimates SET approvedAtMs = COALESCE(approvedAtMs, :nowMs) WHERE id = :estimateId")
+    suspend fun markWonAt(estimateId: Long, nowMs: Long)
 
     @Query("UPDATE estimates SET clientId = :clientId, clientName = :clientName, jobAddress = CASE WHEN jobAddress = '' THEN :fallbackAddress ELSE jobAddress END, updatedAt = :updatedAt WHERE id = :estimateId")
     suspend fun linkEstimateToClient(
@@ -433,9 +440,6 @@ interface InvoiceDao {
 
     @Query("UPDATE estimates SET isClosedOut = :value, lockedRates = :lockedRates WHERE id = :estimateId")
     suspend fun setClosedOut(estimateId: Long, value: Boolean, lockedRates: String)
-
-    @Query("UPDATE estimates SET lockedRates = :rates WHERE isClosedOut = 1 AND lockedRates = ''")
-    suspend fun fillMissingLockedRates(rates: String)
 }
 
 @Dao

@@ -49,10 +49,9 @@ class FeatureCheckFixesTest {
     )
 
     @Test
-    fun lunchComesOutOfLongShiftsUnlessOneWasPicked() {
-        assertEquals(7.5, punch(8).clockedOutAt(day + 16 * hour).hours(), 1e-9)
-        assertEquals(8.0, punch(8).clockedOutAt(day + 16 * hour, breakMinutes = 0).hours(), 1e-9)
-        assertEquals(4.0, punch(8).clockedOutAt(day + 12 * hour).hours(), 1e-9)
+    fun lunchOnlyComesOutWhenItsTicked() {
+        assertEquals(8.0, punch(8).clockedOutAt(day + 16 * hour).hours(), 1e-9)
+        assertEquals(7.5, punch(8).clockedOutAt(day + 16 * hour, breakMinutes = 30).hours(), 1e-9)
     }
 
     @Test

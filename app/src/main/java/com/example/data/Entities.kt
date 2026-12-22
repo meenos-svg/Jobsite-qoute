@@ -112,7 +112,7 @@ data class EstimateEntity(
     val isTimeAndMaterials: Boolean = false,
     /** Closed out = locked on purpose so nobody edits it by accident (admins can reopen). */
     val isClosedOut: Boolean = false,
-    /** Labor rate, markups and tax saved at close out ([QuoteRates]); blank = the company's current ones. */
+    /** The quote's own labor rate, markups, tax and send day ([QuoteRates]); blank = the company's current rates. */
     val lockedRates: String = ""
 ) {
     val scheduled_date: Long?
@@ -131,23 +131,49 @@ data class EstimateEntity(
     val hasLockedApprovedScope: Boolean
         get() = approvedScopeJson.isNotBlank()
 
-    /** Closed-out and sent quotes are locked, so a Price Book change must not move their prices. */
+    /** Only drafts follow the Price Book. Once a quote is sent, won or closed out its prices are locked. */
     val takesPriceBookUpdates: Boolean
-        get() = !isClosedOut && estimateStatus() != EstimateStatus.PROPOSAL_SENT
+        get() = !isClosedOut && !isArchived && estimateStatus() == EstimateStatus.DRAFT
 
-    /** The company settings with this quote's own rates once it's closed out, so later rate changes don't move its total. */
-    fun ratesFor(settings: GlobalSettings): GlobalSettings =
-        if (isClosedOut) QuoteRates.apply(lockedRates, settings) else settings
+    /** Sent, won and completed quotes are locked until an admin unlocks them. Hourly (T&M) jobs have no quote to lock. */
+    val isQuoteLocked: Boolean
+        get() = isClosedOut || (!isTimeAndMaterials && estimateStatus() in LOCKED_STATUSES)
+
+    /** The draft uses its own labor rate, markups and tax instead of the company's (emergency work, a different job). */
+    val hasOwnRates: Boolean
+        get() = QuoteRates.isOwn(lockedRates)
+
+    /**
+     * The company settings with this quote's own rates. They are kept from the day it's sent (or won, or closed out),
+     * so later company rate changes don't move its total. A draft follows the company unless it was given its own.
+     */
+    fun ratesFor(settings: GlobalSettings): GlobalSettings = when {
+        isClosedOut || hasOwnRates -> QuoteRates.apply(lockedRates, settings)
+        isTimeAndMaterials || estimateStatus() == EstimateStatus.DRAFT -> settings
+        else -> QuoteRates.apply(lockedRates, settings)
+    }
+
+    /** The moment a sent quote goes stale: 14 days from the day it was sent (last change, for quotes sent by older versions). */
+    val expiresAtMs: Long
+        get() = (QuoteRates.sentAtMs(lockedRates) ?: updatedAt) + PENDING_EXPIRY_MS
+
+    /** Ran out its 14 days: it needs today's prices and has to be sent again. */
+    fun isStaleQuote(nowMs: Long = System.currentTimeMillis()): Boolean =
+        estimateStatus() == EstimateStatus.PROPOSAL_SENT && nowMs >= expiresAtMs
+
+    /** The day the P&L counts this job: when it was won, or when it was written if it isn't won yet. */
+    val pnlDateMs: Long
+        get() = approvedAtMs?.takeIf { it > 0L && estimateStatus().isApprovedOrWon } ?: createdAt
 
     /** Only quotes sent to a client expire (drafts never do). */
     fun isExpiredPending(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (isArchived || estimateStatus() != EstimateStatus.PROPOSAL_SENT) return false
-        return (nowMs - updatedAt) >= PENDING_EXPIRY_MS
+        return isStaleQuote(nowMs)
     }
 
     fun daysUntilPendingExpiry(nowMs: Long = System.currentTimeMillis()): Int? {
         if (isArchived || estimateStatus() != EstimateStatus.PROPOSAL_SENT) return null
-        val remainingMs = (updatedAt + PENDING_EXPIRY_MS) - nowMs
+        val remainingMs = expiresAtMs - nowMs
         if (remainingMs <= 0L) return 0
         return ((remainingMs + DAY_MS - 1L) / DAY_MS).toInt()
     }
@@ -157,6 +183,8 @@ data class EstimateEntity(
 
     companion object {
         private const val DAY_MS = 24L * 60L * 60L * 1000L
+        private val LOCKED_STATUSES = setOf(EstimateStatus.PROPOSAL_SENT, EstimateStatus.WON_IN_PROGRESS, EstimateStatus.COMPLETED)
+
         /** Title prefix for jobs started from the time clock for a client with no job (billed T&M). */
         const val TM_TITLE_PREFIX = "T&M – "
 
@@ -449,23 +477,13 @@ data class LaborEntryEntity(
         return (elapsed - breakMinutes.coerceAtLeast(0) / 60.0).coerceIn(0.0, 24.0)
     }
 
-    /** This punch stopped at [nowMs]. Lunch comes out automatically on long shifts unless [breakMinutes] was picked. */
-    fun clockedOutAt(nowMs: Long, breakMinutes: Int? = null): LaborEntryEntity {
-        val shiftHours = (nowMs - startedAt).coerceAtLeast(0L) / 3_600_000.0
-        return copy(
-            endedAt = nowMs,
-            breakMinutes = (breakMinutes ?: suggestedBreakMinutes(shiftHours)).coerceIn(0, 720),
-            updatedAt = nowMs
-        )
-    }
+    /** This punch stopped at [nowMs]. Lunch only comes out when the person ticks it ([breakMinutes]). */
+    fun clockedOutAt(nowMs: Long, breakMinutes: Int = this.breakMinutes): LaborEntryEntity =
+        copy(endedAt = nowMs, breakMinutes = breakMinutes.coerceIn(0, 720), updatedAt = nowMs)
 
     companion object {
-        /** Automatic lunch: shifts at least this long get [AUTO_LUNCH_MINUTES] taken out at clock-out. */
-        const val AUTO_LUNCH_AFTER_HOURS = 6.0
-        const val AUTO_LUNCH_MINUTES = 30
-
-        fun suggestedBreakMinutes(shiftHours: Double): Int =
-            if (shiftHours >= AUTO_LUNCH_AFTER_HOURS) AUTO_LUNCH_MINUTES else 0
+        /** What ticking "Took lunch" takes out. */
+        const val LUNCH_MINUTES = 30
     }
 }
 
@@ -748,23 +766,47 @@ data class GlobalSettings(
     }
 }
 
-/** The rates that turn a quote's lines into a total, saved as "rate|emergency|material %|labor %|tax %|materials only". */
+/**
+ * The rates that turn a quote's lines into a total, saved with the quote as
+ * "rate|emergency|material %|labor %|tax %|materials only|sent at|own|saved at".
+ * Quotes closed out before the last three were added have only the first six.
+ */
 object QuoteRates {
     fun encode(s: GlobalSettings): String = listOf(
         s.hourlyLaborRate, s.safeEmergencyMultiplier, s.materialMarkupPct, s.laborMarkupPct, s.taxRatePct, s.taxMaterialsOnly
     ).joinToString("|")
+
+    /** [sentAtMs] null = never sent. [own] = the contractor gave this quote its own rates. */
+    fun lock(s: GlobalSettings, sentAtMs: Long?, own: Boolean, nowMs: Long): String =
+        "${encode(s)}|${sentAtMs ?: 0L}|$own|$nowMs"
 
     /** [settings] with the saved rates put in; unreadable or blank rates leave it as it is. */
     fun apply(rates: String, settings: GlobalSettings): GlobalSettings {
         val parts = rates.split("|")
         val numbers = parts.take(5).mapNotNull { it.toDoubleOrNull()?.takeIf { n -> n.isFinite() && n >= 0.0 } }
         val materialsOnly = parts.getOrNull(5)?.toBooleanStrictOrNull()
-        if (parts.size != 6 || numbers.size != 5 || materialsOnly == null) return settings
+        if ((parts.size != 6 && parts.size != 9) || numbers.size != 5 || materialsOnly == null) return settings
         return settings.copy(
             hourlyLaborRate = numbers[0], emergencyRateMultiplier = numbers[1], materialMarkupPct = numbers[2],
             laborMarkupPct = numbers[3], taxRatePct = numbers[4], taxMaterialsOnly = materialsOnly
         )
     }
+
+    fun sentAtMs(rates: String): Long? = part(rates, 6)?.toLongOrNull()?.takeIf { it > 0L }
+
+    fun isOwn(rates: String): Boolean = part(rates, 7) == "true"
+
+    fun savedAtMs(rates: String): Long = part(rates, 8)?.toLongOrNull() ?: 0L
+
+    /** The phone's copy and the cloud's copy of one quote's rates: a blank never wipes a saved one, else the newer wins. */
+    fun newer(local: String, cloud: String): String = when {
+        cloud.isBlank() -> local
+        local.isBlank() -> cloud
+        savedAtMs(local) > savedAtMs(cloud) -> local
+        else -> cloud
+    }
+
+    private fun part(rates: String, index: Int): String? = rates.split("|").takeIf { it.size == 9 }?.get(index)
 }
 
 data class ImportedCompanyLogo(

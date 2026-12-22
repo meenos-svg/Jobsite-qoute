@@ -24,7 +24,5 @@ class LaborNoteTest {
         val start = 1_700_000_000_000L
         val e = LaborEntryEntity(estimateId = 1, workerUid = "u", workerName = "U", startedAt = start, endedAt = start + 8 * 3_600_000L, breakMinutes = 30)
         assertEquals(7.5, e.hours(), 1e-9)
-        assertEquals(30, LaborEntryEntity.suggestedBreakMinutes(6.5))
-        assertEquals(0, LaborEntryEntity.suggestedBreakMinutes(5.9))
     }
 }

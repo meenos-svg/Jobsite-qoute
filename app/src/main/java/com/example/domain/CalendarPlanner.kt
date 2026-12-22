@@ -117,7 +117,7 @@ object CalendarPlanner {
         val meetings = events.filter { !it.isJobReminder }.map { CalendarItem.Meeting(it) }
         // A quote stays on the day it went stale after it moves to the Expired folder (archivedAt is that moment)
         val expiring = estimates.filter { it.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
-            .map { CalendarItem.QuoteExpires(it, it.archivedAt?.takeIf { _ -> it.isArchived } ?: (it.updatedAt + EstimateEntity.PENDING_EXPIRY_MS)) }
+            .map { CalendarItem.QuoteExpires(it, it.archivedAt?.takeIf { _ -> it.isArchived } ?: it.expiresAtMs) }
         return (jobs + meetings + expiring).sortedBy { it.sortMs }
     }
 

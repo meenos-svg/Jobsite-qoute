@@ -108,16 +108,28 @@ export function settingsFromCompany(c = {}) {
   };
 }
 
-/** The rates saved with a closed-out quote, same text as QuoteRates in the app. */
+/** The six rates that make a total, same text as QuoteRates in the app. */
 export const encodeRates = (s) => [
   s.hourlyLaborRate, s.emergencyRateMultiplier, s.materialMarkupPct, s.laborMarkupPct, s.taxRatePct, s.taxMaterialsOnly,
 ].join('|');
 
-/** Company settings with a closed-out quote's own rates, so later rate changes don't move its total. */
-export function ratesFor(billing, settings) {
-  const parts = billing?.closedOut ? String(billing.lockedRates || '').split('|') : [];
+/** What's saved with a quote when it's sent, won or closed out: its rates, the day it was sent, and whether they're its own. */
+export const lockRates = (s, sentAtMs, own, nowMs) => `${encodeRates(s)}|${sentAtMs || 0}|${!!own}|${nowMs}`;
+
+const lockPart = (billing, i) => {
+  const parts = String(billing?.lockedRates || '').split('|');
+  return parts.length === 9 ? parts[i] : '';
+};
+export const sentAtMs = (billing) => Number(lockPart(billing, 6)) || 0;
+export const hasOwnRates = (billing) => lockPart(billing, 7) === 'true';
+
+/** Company settings with a quote's own rates once it's sent, won or closed out, so later rate changes don't move its total. */
+export function ratesFor(billing, settings, status) {
+  const applies = billing?.closedOut || hasOwnRates(billing)
+    || (!billing?.timeAndMaterials && estimateStatus(status) !== 'DRAFT');
+  const parts = applies ? String(billing?.lockedRates || '').split('|') : [];
   const nums = parts.slice(0, 5).map((p) => (p.trim() === '' ? NaN : Number(p)));
-  if (parts.length !== 6 || nums.some((n) => !Number.isFinite(n) || n < 0) || !['true', 'false'].includes(parts[5])) return settings;
+  if (![6, 9].includes(parts.length) || nums.some((n) => !Number.isFinite(n) || n < 0) || !['true', 'false'].includes(parts[5])) return settings;
   const [hourlyLaborRate, emergencyRateMultiplier, materialMarkupPct, laborMarkupPct, taxRatePct] = nums;
   return {
     ...settings, hourlyLaborRate, emergencyRateMultiplier, materialMarkupPct, laborMarkupPct, taxRatePct,
@@ -307,12 +319,57 @@ export function folderFor(est) {
 export const EXPIRY_DAYS = 14;
 const DAY_MS = 86400000;
 
-/** Days left before a sent quote moves to Expired (null when it can't expire). */
-export function daysUntilExpiry(est, updatedMs, nowMs = Date.now()) {
+/** When a sent quote goes stale: 14 days from the day it was sent (last change, for quotes sent by older versions). */
+export const expiresAtMs = (billing, updatedMs) => (sentAtMs(billing) || updatedMs) + EXPIRY_DAYS * DAY_MS;
+
+/** Days left before a sent quote moves to Expired (null when it can't expire). [expiresMs] from expiresAtMs. */
+export function daysUntilExpiry(est, expiresMs, nowMs = Date.now()) {
   if (est.archived || estimateStatus(est.status) !== 'PROPOSAL_SENT') return null;
-  const remaining = updatedMs + EXPIRY_DAYS * DAY_MS - nowMs;
+  const remaining = expiresMs - nowMs;
   if (remaining <= 0) return 0;
   return Math.ceil(remaining / DAY_MS);
+}
+
+/** Port of OldPrices: lines with no price or labor at all, and lines tied to a Price Book item older than 14 days. */
+export function oldPriceLines(lines, priceBook, nowMs = Date.now()) {
+  const oldSkus = new Set(priceBook
+    .filter((p) => !(p.unit_price > 0) || nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS)
+    .map((p) => p.lowes_item_number));
+  return lines.filter((l) => (Number(l.unitMaterialCost) > 0 ? oldSkus.has(l.matchedSkuCode) : !(Number(l.laborHours) > 0)));
+}
+
+// ---------------- Calendar ----------------
+
+/** Local "YYYY-M-D" key for a moment; scheduled job days are saved as UTC midnight, so those use [utc]. */
+export function dayKey(ms, utc = false) {
+  const d = new Date(ms);
+  return utc ? `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}` : `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * Port of CalendarPlanner.items: job starts, meetings and the day each sent quote goes stale.
+ * [expiresMs] gives a quote's last moment. Returns { dayKey: [{ kind, label, est, event, timeMs }] }.
+ */
+export function calendarItems(estimates, events, expiresMs) {
+  const days = {};
+  const add = (key, item) => { (days[key] = days[key] || []).push(item); };
+  const reminders = {};
+  events.filter((ev) => ev.kind === 'job' && ev.estimateLocalId > 0)
+    .sort((a, b) => (a.clientUpdatedAtMs || 0) - (b.clientUpdatedAtMs || 0))
+    .forEach((ev) => { reminders[ev.estimateLocalId] = ev; });
+  estimates.forEach((est) => {
+    if (est.scheduled_date != null && !est.archived) {
+      add(dayKey(est.scheduled_date, true), { kind: 'job', est, timeMs: reminders[est.localId]?.startMs || 0 });
+    }
+    if (estimateStatus(est.status) === 'PROPOSAL_SENT') {
+      add(dayKey(est.archived && est.archivedAtMs > 0 ? est.archivedAtMs : expiresMs(est)), { kind: 'stale', est, timeMs: 0 });
+    }
+  });
+  events.filter((ev) => ev.kind !== 'job' && ev.startMs > 0)
+    .forEach((ev) => add(dayKey(ev.startMs), { kind: 'meeting', event: ev, timeMs: ev.startMs }));
+  const minutes = (ms) => { const d = new Date(ms); return ms ? d.getHours() * 60 + d.getMinutes() : -1; };
+  Object.values(days).forEach((list) => list.sort((a, b) => minutes(a.timeMs) - minutes(b.timeMs)));
+  return days;
 }
 
 // ---------------- Labor ----------------
@@ -321,6 +378,26 @@ export function laborHours(entry, nowMs = Date.now()) {
   const end = entry.endedAtMs > 0 ? entry.endedAtMs : nowMs;
   const h = (end - (entry.startedAtMs || 0)) / 3600000 - Math.max(0, Number(entry.breakMinutes) || 0) / 60;
   return Math.max(0, Math.min(24, h));
+}
+
+const coNumberOf = (note) => (/^CO-\d+\b/i.exec(String(note || '').trim())?.[0] || '').toUpperCase();
+
+/** Port of ChangeOrderClock.hours: finished punches clocked onto this change order. */
+export const changeOrderHours = (co, labor) => labor
+  .filter((l) => l.estimateLocalId === co.estimateLocalId && l.endedAtMs > 0 && coNumberOf(l.note) === String(co.co_number || '').trim().toUpperCase())
+  .reduce((a, l) => a + laborHours(l), 0);
+
+/** Port of ChangeOrderClock.withClockedLabor: clocked hours go on the form; labor typed in by hand is left alone. */
+export function withClockedLabor(items, hours) {
+  const laborHrs = Math.round(hours * 100) / 100;
+  if (laborHrs <= 0) return items;
+  if (items.some((i) => i.itemName === 'Clocked labor')) {
+    return items.map((i) => (i.itemName === 'Clocked labor' ? { ...i, laborHours: laborHrs } : i));
+  }
+  if (items.some((i) => Number(i.laborHours) > 0)) return items;
+  return [...items, {
+    category: 'Labor', itemName: 'Clocked labor', qty: 1, unit: 'job', wastePct: 0, unitMaterialCost: 0, laborHours: laborHrs, lowesItemNumber: '',
+  }];
 }
 
 // ---------------- P&L ----------------
@@ -340,9 +417,21 @@ export function timeframeStart(filter, nowMs = Date.now()) {
   }
 }
 
+/** Port of JobActuals: an open job starts at the budget; a finished one costs what was really spent. */
+export function actualCost(finished, budget, spent, anyLogged) {
+  if (!anyLogged) return budget;
+  return finished || spent > budget ? spent : budget;
+}
+
+/** The day the P&L counts a job: when it was won, or when it was written if it isn't won yet. */
+export const pnlDateMs = (j) => {
+  const st = estimateStatus(j.est.status);
+  return ((st === 'WON_IN_PROGRESS' || st === 'COMPLETED') && j.est.approvedAtMs > 0) ? j.est.approvedAtMs : j.createdMs;
+};
+
 /**
  * Port of ProfitLossCalculator.calculate (job rows + totals + monthly series).
- * jobs: [{ est, createdMs, lineItems, receipts, changeOrders, invoices, labor, isTimeAndMaterials }]
+ * jobs: [{ est, createdMs, lineItems, receipts, changeOrders, invoices, labor, isTimeAndMaterials, closedOut, rates }]
  */
 export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe = 'ALL_TIME', crewCostPerHour = 0, nowMs = Date.now() } = {}) {
   const cutoff = timeframeStart(timeframe, nowMs);
@@ -356,12 +445,14 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
 
   const rows = matches.map((j) => {
     const receiptSpend = j.receipts.reduce((a, r) => a + round(D(Math.max(0, Number(r.totalAmount) || 0)), 2), 0n);
+    const hours = j.labor.filter((l) => l.endedAtMs > 0).reduce((a, l) => a + laborHours(l, nowMs), 0);
+    const laborCost = round(mul(crewRate, D(hours)), 2);
+    const calc = calculateEstimate(j.lineItems, j.rates || settings);
+    const co = summarizeChangeOrders(calc, j.changeOrders, j.rates || settings);
     if (j.isTimeAndMaterials) {
-      const revenue = j.invoices.reduce((a, i) => a + round(D(Math.max(0, i.subtotal || 0)), 2), 0n);
+      const revenue = j.invoices.reduce((a, i) => a + round(D(Math.max(0, i.subtotal || 0)), 2), 0n) + co.approvedPreTaxDelta;
       const invoiced = j.invoices.reduce((a, i) => a + round(D(Math.max(0, i.total || 0)), 2), 0n);
       const collected = j.invoices.reduce((a, i) => a + round(D(Math.max(0, Math.min(i.amountPaid || 0, i.total || 0))), 2), 0n);
-      const hours = j.labor.filter((l) => l.endedAtMs > 0).reduce((a, l) => a + laborHours(l, nowMs), 0);
-      const laborCost = round(mul(crewRate, D(hours)), 2);
       const cost = receiptSpend + laborCost;
       const profit = revenue - cost;
       return {
@@ -370,23 +461,24 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
         receiptSpend, receiptCount: j.receipts.length, invoiced, collected, outstanding: max0(invoiced - collected), clockedHours: hours,
       };
     }
-    const calc = calculateEstimate(j.lineItems, j.rates || settings);
-    const co = summarizeChangeOrders(calc, j.changeOrders, j.rates || settings);
     const revenue = calc.subtotalBeforeTax + co.approvedPreTaxDelta;
     const estMat = calc.materialSubtotal + co.approvedMaterialCostDelta;
     const estLab = calc.laborSubtotal + co.approvedLaborCostDelta;
     const cost = estMat + estLab;
     const profit = revenue - cost;
-    const actualCost = j.receipts.length ? receiptSpend + estLab : cost;
-    const actualProfit = revenue - actualCost;
+    const finished = !!j.closedOut || estimateStatus(j.est.status) === 'COMPLETED';
+    const actualJobCost = actualCost(finished, estMat, receiptSpend, j.receipts.length > 0)
+      + actualCost(finished, estLab, laborCost, laborCost > 0n);
+    const actualProfit = revenue - actualJobCost;
     return {
       job: j, isTimeAndMaterials: false, revenue, contractTotal: co.revisedContractTotal, jobCost: cost, netProfit: profit,
-      marginPct: marginPct(profit, revenue), actualJobCost: actualCost, actualNetProfit: actualProfit,
+      marginPct: marginPct(profit, revenue), actualJobCost, actualNetProfit: actualProfit,
       actualMarginPct: marginPct(actualProfit, revenue), estimatedMaterialCost: estMat, receiptSpend, receiptCount: j.receipts.length,
+      clockedHours: hours,
     };
   });
 
-  const inRange = cutoff == null ? rows : rows.filter((r) => r.job.createdMs >= cutoff);
+  const inRange = cutoff == null ? rows : rows.filter((r) => pnlDateMs(r.job) >= cutoff);
   const sum = (arr, f) => arr.reduce((a, r) => a + f(r), 0n);
   const totalRevenue = sum(inRange, (r) => r.revenue);
   const totalCosts = sum(inRange, (r) => r.jobCost);
@@ -395,7 +487,7 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
 
   const months = {};
   inRange.forEach((r) => {
-    const d = new Date(r.job.createdMs);
+    const d = new Date(pnlDateMs(r.job));
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     months[key] = months[key] || { key, label: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }), revenue: 0n, cost: 0n, actualCost: 0n, jobs: 0 };
     months[key].revenue += r.revenue;
@@ -418,6 +510,6 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
     totalInvoiced: sum(tm, (r) => r.invoiced),
     totalCollected: sum(tm, (r) => r.collected),
     totalOutstanding: sum(tm, (r) => r.outstanding),
-    missingCrewCost: crewRate === 0n && tm.some((r) => r.clockedHours > 0),
+    missingCrewCost: crewRate === 0n && inRange.some((r) => r.clockedHours > 0),
   };
 }

@@ -114,7 +114,8 @@ fun ProposalTabScreen(
         com.example.domain.ScopeFreshness.isStale(estimate.proposalScopeNarrative, calc.lines.map { it.item })
     var pendingExport by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun guarded(action: () -> Unit): () -> Unit = {
-        if (scopeStale) pendingExport = action else action()
+        val send = { if (estimate == null) action() else viewModel.checkPricesThenSend(estimate.id, action) }
+        if (scopeStale) pendingExport = send else send()
     }
     val proposalContact = remember(estimate, state.clientsSummary) {
         com.example.domain.ProposalContact.from(estimate, state.clientsSummary.profiles.map { it.client })

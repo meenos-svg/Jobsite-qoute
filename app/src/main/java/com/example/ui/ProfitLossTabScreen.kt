@@ -250,11 +250,11 @@ fun ProfitLossTabScreen(
                             Text(
                                 text = when {
                                     overCount > 0 ->
-                                        "Actuals Mode: $overCount job(s) over material budget across ${summary.totalReceiptsCount} logged receipt(s)."
-                                    summary.hasActualReceipts ->
-                                        "Actuals Mode: Using ${summary.totalReceiptsCount} logged receipt(s) + estimated labor."
+                                        "Actuals: $overCount job(s) over budget."
+                                    summary.jobRows.any { it.hasActuals } ->
+                                        "Actuals: open jobs start at the budget, and receipts and clocked hours come out of it. Finished jobs count what was really spent."
                                     else ->
-                                        "Actuals Mode: No receipts logged in this range yet — showing quoted costs as baseline."
+                                        "Actuals: no receipts or clocked hours in this range yet, so this shows the quoted costs."
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = bannerFg
@@ -981,7 +981,7 @@ private fun JobPnlBreakdownCard(
                     modifier = Modifier.weight(1f)
                 )
                 MetricCell(
-                    label = if (isActuals && row.hasReceipts) "Actual Cost" else "Est. Cost",
+                    label = if (isActuals && row.hasActuals) "Actual Cost" else "Est. Cost",
                     value = EstimateCalculator.formatCurrency(displayCost),
                     valueColor = if (highlightOverBudget) {
                         MaterialTheme.colorScheme.error
@@ -991,7 +991,7 @@ private fun JobPnlBreakdownCard(
                     modifier = Modifier.weight(1f)
                 )
                 MetricCell(
-                    label = if (isActuals && row.hasReceipts) "Actual Profit" else "Net Profit",
+                    label = if (isActuals && row.hasActuals) "Actual Profit" else "Net Profit",
                     value = EstimateCalculator.formatCurrency(displayProfit),
                     valueColor = when {
                         displayProfit < BigDecimal.ZERO -> MaterialTheme.colorScheme.error
@@ -1096,7 +1096,7 @@ private fun JobPnlBreakdownCard(
                                         text = if (row.isOverMaterialBudget) {
                                             "Over mat. by ${EstimateCalculator.formatCurrency(row.materialVariance.abs())}"
                                         } else {
-                                            "Under mat. by ${EstimateCalculator.formatCurrency(row.materialVariance.abs())}"
+                                            "${EstimateCalculator.formatCurrency(row.materialVariance)} of materials left"
                                         },
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = varianceFg,
@@ -1307,13 +1307,13 @@ private fun TmBillingSummaryCard(summary: PnlDashboardSummary) {
                 }
             }
             Text(
-                "For T&M jobs, revenue is what you invoiced (before tax) and cost is receipts plus clocked hours × crew cost.",
+                "For T&M jobs, revenue is what you invoiced (before tax) plus approved change orders. Cost is receipts plus clocked hours × crew cost.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (summary.missingCrewCost) {
                 Text(
-                    "Set your crew cost per hour on a job's Invoice tab — until then T&M labor counts as \$0 and profit looks too high.",
+                    "Set your crew cost per hour on a job's Invoice tab — until then clocked hours don't count as a cost and profit can look too high.",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.error
                 )

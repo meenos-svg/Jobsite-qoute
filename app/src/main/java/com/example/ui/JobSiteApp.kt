@@ -78,6 +78,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,6 +99,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.CloudSyncStatus
+import com.example.domain.ChangeOrderClock
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -214,6 +216,16 @@ fun JobSiteApp(
             onBack = { showBusinessSettings = false }
         )
         return
+    }
+
+    val oldPriceWarning by viewModel.oldPriceWarning.collectAsStateWithLifecycle()
+    oldPriceWarning?.let { warning ->
+        OldPriceWarningDialog(
+            itemNames = warning.itemNames,
+            onRefresh = { viewModel.refreshOldPricesFirst() },
+            onSendAnyway = { viewModel.sendWithOldPrices() },
+            onDismiss = { viewModel.dismissOldPriceWarning() }
+        )
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -499,6 +511,15 @@ fun JobSiteApp(
                             .widthIn(max = 880.dp)
                     ) {
                         AppUpdateBanner()
+                        val staleQuotes by viewModel.staleQuoteBanners.collectAsStateWithLifecycle()
+                        if (state.cloudSyncState.isAdmin) staleQuotes.firstOrNull()?.let { quote ->
+                            StaleQuoteBanner(
+                                title = quote.projectTitle.ifBlank { quote.clientName.ifBlank { "A quote" } },
+                                moreCount = staleQuotes.size - 1,
+                                onRestore = { viewModel.unarchiveEstimate(quote.id, switchToRestored = true) },
+                                onClose = { viewModel.closeStaleQuoteBanner(quote) }
+                            )
+                        }
                         val currentEst = state.activeEstimate
                         if (currentEst != null && currentEst.isArchived) {
                             Surface(
@@ -551,6 +572,7 @@ fun JobSiteApp(
 
                         // Time clock: a floating bubble on every tab (see below); state shared with the window
                         val allLabor by viewModel.laborEntries.collectAsState()
+                        val allChangeOrders by viewModel.changeOrders.collectAsState()
                         val myUid = viewModel.currentLaborWorkerUid()
                         val myRunningClock = allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }
                         // What the clock goes onto: the running job, else what was picked, else the open estimate
@@ -572,6 +594,7 @@ fun JobSiteApp(
                         ) { }
 
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            CompositionLocalProvider(LocalLaborEntries provides allLabor) {
                             when (state.selectedTab) {
                                 AppTab.HUB -> HubTabScreen(
                                     state = state,
@@ -638,6 +661,7 @@ fun JobSiteApp(
                                     )
                                 }
                             }
+                            }
 
                             run {
                                 TimeClockBubble(
@@ -671,6 +695,21 @@ fun JobSiteApp(
                                     estimatedHours = if (clockJobId != null && clockJobId == state.activeEstimate?.id) {
                                         state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta
                                     } else 0.0,
+                                    changeOrderTasks = clockJobId?.let { id ->
+                                        allChangeOrders.filter { it.estimateId == id }
+                                            .sortedBy { it.createdAt }.map { ChangeOrderClock.taskFor(it) }
+                                    }.orEmpty(),
+                                    onFileChangeOrder = clockJobId?.takeIf { id ->
+                                        state.allEstimateSummaries.any {
+                                            it.estimate.id == id && !it.estimate.isClosedOut && it.estimate.estimateStatus().isActiveJob
+                                        }
+                                    }?.let { id ->
+                                        { title, reason ->
+                                            viewModel.fileChangeOrderAndClockIn(id, title, reason)
+                                            pickedClockTarget = null
+                                            showTimeClock = false
+                                        }
+                                    },
                                     onClockIn = { task ->
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                             ContextCompat.checkSelfPermission(clockContext, Manifest.permission.POST_NOTIFICATIONS) !=

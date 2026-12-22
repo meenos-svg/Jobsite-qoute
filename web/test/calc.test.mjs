@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   D, toNum, computeBilledQty, calculateEstimate, summarizeChangeOrders, paymentSchedule,
   folderFor, daysUntilExpiry, calculatePnl, settingsFromCompany,
+  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours,
 } from '../js/calc.js';
 
 const money = (v) => toNum(v).toFixed(2);
@@ -67,7 +68,9 @@ test('folders and expiry', () => {
   assert.equal(folderFor({ status: 'denied', archived: true }), 'Archived');
   assert.equal(folderFor({ status: 'completed' }), 'Closed');
   const now = 1_800_000_000_000;
-  assert.equal(daysUntilExpiry({ status: 'proposal_sent' }, now - 13 * 86400000, now), 1);
+  const sentAt = now - 13 * 86400000;
+  assert.equal(daysUntilExpiry({ status: 'proposal_sent' }, expiresAtMs({ lockedRates: lockRates(settingsFromCompany({}), sentAt, false, now) }, now), now), 1);
+  assert.equal(expiresAtMs(undefined, sentAt), now + 86400000); // sent by an older version: counts from the last change
   assert.equal(daysUntilExpiry({ status: 'draft' }, now - 60 * 86400000, now), null);
 });
 
@@ -93,7 +96,7 @@ test('labor hours take out lunch', async () => {
 });
 
 test('a closed-out quote keeps the rates it was closed with', async () => {
-  const { ratesFor, encodeRates } = await import('../js/calc.js');
+  const { encodeRates } = await import('../js/calc.js');
   const then = settingsFromCompany({ hourlyLaborRate: 100, taxRatePct: 6, taxMaterialsOnly: false });
   const now = settingsFromCompany({ hourlyLaborRate: 120, taxRatePct: 8 });
   const billing = { closedOut: true, lockedRates: encodeRates(then) };
@@ -113,4 +116,59 @@ test('no sales tax on permits and dumpsters, same as TaxRulesTest', () => {
   ];
   assert.equal(money(calculateEstimate(items, s).taxAmount), '60.00');
   assert.equal(money(calculateEstimate(items, { ...s, taxMaterialsOnly: false }).taxAmount), '60.00');
+});
+
+test('a sent quote keeps the rates and day it was sent; a draft follows the company unless it has its own', () => {
+  const then = settingsFromCompany({ hourlyLaborRate: 100 });
+  const now = settingsFromCompany({ hourlyLaborRate: 120 });
+  const sent = { lockedRates: lockRates(then, 5000, false, 6000) };
+  assert.equal(sent.lockedRates, '100|1|15|10|8.25|true|5000|false|6000'); // same text as QuoteRates.lock
+  assert.deepEqual(ratesFor(sent, now, 'proposal_sent'), then);
+  assert.deepEqual(ratesFor(sent, now, 'won_in_progress'), then);
+  assert.deepEqual(ratesFor(sent, now, 'draft'), now);
+  assert.deepEqual(ratesFor({ lockedRates: lockRates(then, 0, true, 6000) }, now, 'draft'), then);
+  assert.deepEqual(ratesFor({ ...sent, timeAndMaterials: true }, now, 'won_in_progress'), now);
+});
+
+test('open jobs start at the budget, finished ones cost what was spent', () => {
+  assert.equal(actualCost(false, 100n, 40n, true), 100n);
+  assert.equal(actualCost(false, 100n, 140n, true), 140n);
+  assert.equal(actualCost(true, 100n, 40n, true), 40n);
+  assert.equal(actualCost(true, 100n, 0n, false), 100n);
+});
+
+test('P&L counts a job in the month it was won', () => {
+  const nov = new Date(2026, 10, 20).getTime(), dec = new Date(2026, 11, 3).getTime();
+  const job = (est) => ({ est, createdMs: nov, lineItems: [], receipts: [], changeOrders: [], invoices: [], labor: [] });
+  const pnl = calculatePnl([job({ status: 'won_in_progress', approvedAtMs: dec }), job({ status: 'draft', approvedAtMs: dec })], settingsFromCompany({}));
+  assert.deepEqual(pnl.monthly.map((m) => [m.key, m.jobs]), [['2026-11', 1], ['2026-12', 1]]);
+});
+
+test('calendar shows job starts, meetings and stale quotes on their days', () => {
+  const stale = new Date(2026, 11, 20, 9).getTime();
+  const days = calendarItems(
+    [{ localId: 1, status: 'won_in_progress', scheduled_date: Date.UTC(2026, 11, 22) }, { localId: 2, status: 'proposal_sent' },
+      { localId: 3, status: 'won_in_progress', scheduled_date: Date.UTC(2026, 11, 22), archived: true }],
+    [{ kind: 'meeting', title: 'Walkthrough', startMs: stale }, { kind: 'job', estimateLocalId: 1, startMs: stale }],
+    () => stale,
+  );
+  assert.deepEqual(days['2026-12-22'].map((i) => i.kind), ['job']);
+  assert.deepEqual(days[dayKey(stale)].map((i) => i.kind), ['stale', 'meeting']);
+});
+
+test('old and missing prices are found; labor-only lines are fine', () => {
+  const now = 1_800_000_000_000;
+  const book = [{ lowes_item_number: 'A', unit_price: 5, lastUpdatedMs: now - 15 * 86400000 }, { lowes_item_number: 'B', unit_price: 5, lastUpdatedMs: now }];
+  const lines = [{ id: 1, unitMaterialCost: 5, matchedSkuCode: 'A' }, { id: 2, unitMaterialCost: 5, matchedSkuCode: 'B' },
+    { id: 3, unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
+  assert.deepEqual(oldPriceLines(lines, book, now).map((l) => l.id), [1, 4]);
+});
+
+test('hours clocked onto a change order fill in its labor', () => {
+  const start = 1_700_000_000_000;
+  const punch = (note) => ({ estimateLocalId: 7, note, startedAtMs: start, endedAtMs: start + 2 * 3600000 });
+  const hours = changeOrderHours({ estimateLocalId: 7, co_number: 'CO-1' }, [punch('CO-1 · Outlet — moved it'), punch('CO-12 · Fence'), punch('Framing')]);
+  assert.equal(hours, 2);
+  assert.equal(withClockedLabor([], hours)[0].laborHours, 2);
+  assert.deepEqual(withClockedLabor([{ itemName: 'Labor', laborHours: 3 }], hours), [{ itemName: 'Labor', laborHours: 3 }]);
 });

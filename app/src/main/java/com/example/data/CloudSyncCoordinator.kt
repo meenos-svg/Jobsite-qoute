@@ -2147,12 +2147,12 @@ class CloudSyncCoordinator(
                                         localRepository.setEstimateTimeAndMaterials(est.id, doc.timeAndMaterials)
                                     }
                                     if (est != null) {
-                                        val rates = if (doc.closedOut) doc.lockedRates.ifBlank { est.lockedRates } else ""
+                                        val rates = QuoteRates.newer(local = est.lockedRates, cloud = doc.lockedRates)
                                         if (est.isClosedOut != doc.closedOut || est.lockedRates != rates) {
                                             localRepository.applyCloseOutFromCloud(est.id, doc.closedOut, rates)
                                         }
-                                        // Closed out before rates were saved with it, or by an older app
-                                        if (rates.isNotBlank() && doc.lockedRates.isBlank()) pushJobBillingNow(est.id)
+                                        // Sent or closed out offline, before rates were saved with it, or by an older app
+                                        if (rates != doc.lockedRates) pushJobBillingNow(est.id)
                                     }
                                 }
                             }
@@ -2160,7 +2160,7 @@ class CloudSyncCoordinator(
                             autoTm.forEach { localRepository.setEstimateTimeAndMaterials(it, true) }
                             // Push T&M / closed-out flags set on this phone that the cloud doesn't have yet
                             estimatesById.values
-                                .filter { (it.isTimeAndMaterials || it.isClosedOut || it.id in autoTm) && it.id !in remoteJobIds }
+                                .filter { (it.isTimeAndMaterials || it.isClosedOut || it.lockedRates.isNotBlank() || it.id in autoTm) && it.id !in remoteJobIds }
                                 .forEach { pushJobBillingNow(it.id) }
                             if (remote.none { it.id == CloudDocIds.BILLING_SETTINGS_DOC_ID }) {
                                 val (localCost, localUpdated) = localRepository.getCrewCost()

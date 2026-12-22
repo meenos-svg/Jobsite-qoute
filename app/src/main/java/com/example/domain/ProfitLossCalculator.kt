@@ -105,7 +105,7 @@ data class JobPnlRow(
     val approvedChangeOrderCount: Int = 0,
     val approvedChangeOrderRevenue: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val approvedChangeOrderCost: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-    /** Time & Materials job: revenue = invoiced (pre-tax), cost = receipts + clocked hours × crew cost. */
+    /** Time & Materials job: revenue = invoiced (pre-tax) + approved change orders, cost = receipts + clocked hours × crew cost. */
     val isTimeAndMaterials: Boolean = false,
     val invoiceCount: Int = 0,
     val invoicedTotal: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
@@ -130,9 +130,13 @@ data class JobPnlRow(
     val isOverMaterialBudget: Boolean
         get() = hasReceipts && actualReceiptSpend > estimatedMaterialCost
 
-    /** True when logged receipt actuals push total job cost above the quoted cost baseline. */
+    /** True when receipts or clocked hours push total job cost above the quoted cost baseline. */
     val isOverBudget: Boolean
-        get() = hasReceipts && actualJobCost > jobCost
+        get() = actualJobCost > jobCost
+
+    /** Something real is logged, so the Actuals numbers are more than the quote. */
+    val hasActuals: Boolean
+        get() = hasReceipts || clockedLaborCost.signum() > 0
 
     /** Positive = under total budget; Negative = over total budget. */
     val budgetVariance: BigDecimal
@@ -190,7 +194,7 @@ data class PnlDashboardSummary(
     val totalInvoiced: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val totalCollected: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val totalOutstanding: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-    /** True when a T&M job has clocked hours but no crew cost per hour is set (labor cost shows as $0). */
+    /** True when a job has clocked hours but no crew cost per hour is set, so they can't count as a cost. */
     val missingCrewCost: Boolean = false
 ) {
     val hasActualReceipts: Boolean
@@ -202,7 +206,7 @@ data class PnlDashboardSummary(
     val displayNetProfit: BigDecimal
         get() = if (costBasis == PnlCostBasis.ACTUALS) actualNetProfit else netProfit
 
-    /** Net profit of the jobs created this month, whatever timeframe is picked: what one month of overhead is held against. */
+    /** Net profit of the jobs won (or, for open quotes, written) this month, whatever timeframe is picked: what one month of overhead is held against. */
     fun currentMonthNetProfit(nowMs: Long = System.currentTimeMillis()): BigDecimal =
         allTimeMonthlySeries.firstOrNull { it.yearMonthKey == ProfitLossCalculator.currentYearMonthKey(nowMs) }
             ?.let { if (costBasis == PnlCostBasis.ACTUALS) it.actualNetProfit else it.quotedNetProfit }
@@ -225,7 +229,7 @@ data class PnlDashboardSummary(
  * Quoted Revenue uses pre-tax customer-facing quoted totals (`subtotalBeforeTax`) so pass-through
  * sales tax does not artificially inflate net profit or profit margin.
  * Estimated Job Costs = direct material subtotal + crew labor subtotal.
- * When receipts are logged on a job, Actual Job Costs = actual receipt spend + estimated labor subtotal,
+ * Actual Job Costs come from receipts and clocked hours × crew cost, held against that budget ([JobActuals]),
  * enabling live Quoted vs. Actuals switching across KPIs, charts, and job breakdowns.
  */
 object ProfitLossCalculator {
@@ -249,7 +253,6 @@ object ProfitLossCalculator {
         val linesByEstimate = allLineItems.groupBy { it.estimateId }
         val invoicesByEstimate = allInvoices.groupBy { it.estimateId }
         val laborByEstimate = allLaborEntries.groupBy { it.estimateId }
-        val crewRate = BigDecimal.valueOf(if (crewCostPerHour.isFinite()) crewCostPerHour.coerceAtLeast(0.0) else 0.0)
         val receiptsByEstimate = allReceipts.groupBy { it.estimateId }
         val changeOrdersByEstimate = allChangeOrders.groupBy { it.estimateId }
         val cutoffMs = computeTimeframeStartMs(timeframeFilter, nowMs)
@@ -285,11 +288,11 @@ object ProfitLossCalculator {
             val receiptSpend = jobReceipts
                 .fold(BigDecimal.ZERO) { acc, r -> acc.add(BigDecimal.valueOf(r.totalAmount.coerceAtLeast(0.0))) }
                 .setScale(2, RoundingMode.HALF_UP)
-            val actualCost = if (jobReceipts.isNotEmpty()) {
-                receiptSpend.add(estLab).setScale(2, RoundingMode.HALF_UP)
-            } else {
-                cost
-            }
+            val hours = JobActuals.clockedHours(laborByEstimate[est.id].orEmpty(), nowMs)
+            val clockedCost = JobActuals.crewCost(hours, crewCostPerHour)
+            val actualMat = JobActuals.cost(est, estMat, receiptSpend, anyLogged = jobReceipts.isNotEmpty())
+            val actualLab = JobActuals.cost(est, estLab, clockedCost, anyLogged = clockedCost.signum() > 0)
+            val actualCost = actualMat.add(actualLab).setScale(2, RoundingMode.HALF_UP)
             val actualProfit = revenue.subtract(actualCost).setScale(2, RoundingMode.HALF_UP)
             val actualMargin = computeMarginPct(actualProfit, revenue)
             val approvedCoItemsCount = coSummary.approvedChangeOrders.sumOf { it.itemCount }
@@ -301,7 +304,9 @@ object ProfitLossCalculator {
                     labor = laborByEstimate[est.id].orEmpty(),
                     receiptSpend = receiptSpend,
                     receiptCount = jobReceipts.size,
-                    crewRate = crewRate,
+                    crewCostPerHour = crewCostPerHour,
+                    approvedChangeOrderCount = coSummary.approvedCount,
+                    approvedChangeOrderRevenue = coApprovedRevenue,
                     nowMs = nowMs
                 )
             }
@@ -324,14 +329,16 @@ object ProfitLossCalculator {
                 actualMarginPct = actualMargin,
                 approvedChangeOrderCount = coSummary.approvedCount,
                 approvedChangeOrderRevenue = coApprovedRevenue,
-                approvedChangeOrderCost = coApprovedCost
+                approvedChangeOrderCost = coApprovedCost,
+                clockedHours = hours,
+                clockedLaborCost = clockedCost
             )
         }.sortedByDescending { it.estimate.updatedAt }
 
         val jobRows = if (cutoffMs == null) {
             allStatusRows
         } else {
-            allStatusRows.filter { it.estimate.createdAt >= cutoffMs }
+            allStatusRows.filter { it.estimate.pnlDateMs >= cutoffMs }
         }
 
         val totalRevenue = jobRows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.quotedRevenue) }
@@ -371,7 +378,7 @@ object ProfitLossCalculator {
             totalInvoiced = sumOf(tmRows) { it.invoicedTotal },
             totalCollected = sumOf(tmRows) { it.collected },
             totalOutstanding = sumOf(tmRows) { it.outstanding },
-            missingCrewCost = crewRate.signum() == 0 && tmRows.any { it.clockedHours > 0.0 },
+            missingCrewCost = !(crewCostPerHour > 0.0) && jobRows.any { it.clockedHours > 0.0 },
             costBasis = costBasis,
             totalRevenue = totalRevenue,
             totalCosts = totalCosts,
@@ -398,15 +405,18 @@ object ProfitLossCalculator {
         labor: List<LaborEntryEntity>,
         receiptSpend: BigDecimal,
         receiptCount: Int,
-        crewRate: BigDecimal,
+        crewCostPerHour: Double,
+        approvedChangeOrderCount: Int,
+        approvedChangeOrderRevenue: BigDecimal,
         nowMs: Long
     ): JobPnlRow {
         fun money(v: Double) = BigDecimal.valueOf(if (v.isFinite()) v.coerceAtLeast(0.0) else 0.0)
-        val revenue = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(i.subtotal)) }.setScale(2, RoundingMode.HALF_UP)
+        val revenue = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(i.subtotal)) }
+            .add(approvedChangeOrderRevenue).setScale(2, RoundingMode.HALF_UP)
         val invoiced = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(i.total)) }.setScale(2, RoundingMode.HALF_UP)
         val collected = invoices.fold(BigDecimal.ZERO) { a, i -> a.add(money(minOf(i.amountPaid, i.total))) }.setScale(2, RoundingMode.HALF_UP)
-        val hours = labor.filter { !it.isRunning }.sumOf { it.hours(nowMs) }
-        val laborCost = crewRate.multiply(BigDecimal.valueOf(hours)).setScale(2, RoundingMode.HALF_UP)
+        val hours = JobActuals.clockedHours(labor, nowMs)
+        val laborCost = JobActuals.crewCost(hours, crewCostPerHour)
         val cost = receiptSpend.add(laborCost).setScale(2, RoundingMode.HALF_UP)
         val profit = revenue.subtract(cost).setScale(2, RoundingMode.HALF_UP)
         val margin = computeMarginPct(profit, revenue)
@@ -427,6 +437,8 @@ object ProfitLossCalculator {
             actualJobCost = cost,
             actualNetProfit = profit,
             actualMarginPct = margin,
+            approvedChangeOrderCount = approvedChangeOrderCount,
+            approvedChangeOrderRevenue = approvedChangeOrderRevenue,
             isTimeAndMaterials = true,
             invoiceCount = invoices.size,
             invoicedTotal = invoiced,
@@ -444,7 +456,7 @@ object ProfitLossCalculator {
         val keyFmt = SimpleDateFormat("yyyy-MM", Locale.US)
         val labelFmt = SimpleDateFormat("MMM yy", Locale.US)
         return rows
-            .groupBy { row -> keyFmt.format(Date(row.estimate.createdAt)) }
+            .groupBy { row -> keyFmt.format(Date(row.estimate.pnlDateMs)) }
             .toSortedMap()
             .map { (ymKey, rowsInMonth) ->
                 val mRev = rowsInMonth.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.quotedRevenue) }
@@ -457,7 +469,7 @@ object ProfitLossCalculator {
                 val mActualProfit = mRev.subtract(mActualCost).setScale(2, RoundingMode.HALF_UP)
                 val effectiveCost = if (costBasis == PnlCostBasis.ACTUALS) mActualCost else mQuotedCost
                 val effectiveProfit = if (costBasis == PnlCostBasis.ACTUALS) mActualProfit else mQuotedProfit
-                val sampleDate = Date(rowsInMonth.first().estimate.createdAt)
+                val sampleDate = Date(rowsInMonth.first().estimate.pnlDateMs)
                 MonthlyPnlPoint(
                     yearMonthKey = ymKey,
                     monthLabel = labelFmt.format(sampleDate),
