@@ -137,12 +137,14 @@ import com.example.data.EstimateLineItemEntity
 import com.example.data.EstimateStatus
 import com.example.data.EstimateTemplateEntity
 import com.example.data.PriceBookIdNormalizer
+import com.example.data.PriceBookItemEntity
 import com.example.data.ProjectPhotoEntity
 import com.example.data.ScopeStatus
 import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
+import com.example.domain.PriceBookMatcher
 import com.example.domain.ProjectPhotoGalleryOrganizer
 import com.example.domain.TemplateApplyMode
 import com.example.domain.WeatherDelaySeverity
@@ -2099,8 +2101,9 @@ fun EstimateTabScreen(
     editingLineItem?.let { item ->
         LineItemDetailDialog(
             initial = item,
+            priceBook = state.priceBook,
             onDismiss = { editingLineItem = null },
-            onSave = { category, name, qty, unit, waste, unitCost, laborHrs, needsVerify, note ->
+            onSave = { category, name, qty, unit, waste, unitCost, laborHrs, itemNumber, needsVerify, note ->
                 viewModel.updateLineItemDetails(
                     item.copy(
                         category = category,
@@ -2110,6 +2113,7 @@ fun EstimateTabScreen(
                         wastePct = waste,
                         unitMaterialCost = unitCost,
                         laborHours = laborHrs,
+                        matchedSkuCode = itemNumber,
                         needsVerification = needsVerify,
                         verificationNote = note
                     )
@@ -2938,6 +2942,7 @@ fun StatusChip(
 @Composable
 private fun LineItemDetailDialog(
     initial: EstimateLineItemEntity?,
+    priceBook: List<PriceBookItemEntity>,
     onDismiss: () -> Unit,
     onSave: (
         category: String,
@@ -2947,6 +2952,7 @@ private fun LineItemDetailDialog(
         wastePct: Double,
         unitCost: Double,
         laborHrs: Double,
+        itemNumber: String?,
         needsVerification: Boolean,
         verificationNote: String
     ) -> Unit
@@ -2966,6 +2972,9 @@ private fun LineItemDetailDialog(
     }
     var unitCost by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.unitMaterialCost ?: 0.0)) }
     var laborHrs by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.laborHours ?: 1.0)) }
+    var itemNumber by remember { mutableStateOf(initial?.clientItemNumber.orEmpty()) }
+    val bookItem = remember(itemNumber, priceBook) { PriceBookMatcher.findByNumber(itemNumber, priceBook) }
+    val numberChanged = itemNumber.isNotBlank() && !PriceBookIdNormalizer.sameNumber(itemNumber, initial?.clientItemNumber)
     var needsVerification by remember { mutableStateOf(initial?.needsVerification ?: false) }
     var verificationNote by remember { mutableStateOf(initial?.verificationNote.orEmpty()) }
 
@@ -2973,7 +2982,10 @@ private fun LineItemDetailDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Add Scope Line Item" else "Edit Line Item") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 ExposedDropdownMenuBox(
                     expanded = categoryExpanded,
                     onExpandedChange = { categoryExpanded = it }
@@ -3059,7 +3071,7 @@ private fun LineItemDetailDialog(
                     OutlinedTextField(
                         value = waste,
                         onValueChange = { waste = it },
-                        label = { Text("Waste %") },
+                        label = { Text("Waste %", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -3067,19 +3079,50 @@ private fun LineItemDetailDialog(
                     OutlinedTextField(
                         value = unitCost,
                         onValueChange = { unitCost = it },
-                        label = { Text("Unit $") },
+                        label = { Text("Unit $", maxLines = 1) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = laborHrs,
+                        onValueChange = { laborHrs = it },
+                        label = { Text("Labor Hr", maxLines = 1) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
-                        value = laborHrs,
-                        onValueChange = { laborHrs = it },
-                        label = { Text("Labor Hr") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        value = itemNumber,
+                        onValueChange = { itemNumber = it.take(80) },
+                        label = { Text("SKU / Item #", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_line_item_number")
                     )
+                }
+                if (numberChanged) {
+                    if (bookItem == null) {
+                        Text(
+                            text = "This number isn't in your Price Book, so the Unit $ stays the same. Check it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        Text(
+                            text = "Price Book: ${bookItem.itemName}, ${EstimateCalculator.formatCurrency(bookItem.unitCost)} per ${bookItem.unit}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (bookItem.unitCost > 0.0 && unitCost.toDoubleOrNull() != bookItem.unitCost) {
+                            TextButton(
+                                onClick = { unitCost = EstimateCalculator.formatDecimal(bookItem.unitCost) },
+                                modifier = Modifier.testTag("edit_line_use_book_price")
+                            ) { Text("Use this price") }
+                        }
+                    }
                 }
                 Text(
                     text = "Waste % adds extra material for cuts and mistakes (billed qty rounds up to whole units). " +
@@ -3123,6 +3166,7 @@ private fun LineItemDetailDialog(
                         waste.toDoubleOrNull() ?: 0.0,
                         unitCost.toDoubleOrNull() ?: 0.0,
                         laborHrs.toDoubleOrNull() ?: 0.0,
+                        PriceBookMatcher.itemNumberToSave(itemNumber, initial?.matchedSkuCode, priceBook),
                         needsVerification,
                         verificationNote.trim()
                     )

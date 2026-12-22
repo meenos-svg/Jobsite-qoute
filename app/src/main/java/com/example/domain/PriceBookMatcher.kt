@@ -22,22 +22,8 @@ object PriceBookMatcher {
     ): PriceBookItemEntity? {
         if (priceBook.isEmpty()) return null
 
-        // 1. Direct lowes_item_number match (exact first to preserve leading zeros, then case-insensitive)
-        val normalizedHint = PriceBookIdNormalizer.normalize(skuHint)
-        if (normalizedHint.isNotBlank()) {
-            priceBook.firstOrNull { PriceBookIdNormalizer.normalize(it.lowes_item_number) == normalizedHint }
-                ?.let { return it }
-            priceBook.firstOrNull { PriceBookIdNormalizer.normalize(it.lowes_item_number).equals(normalizedHint, ignoreCase = true) }
-                ?.let { return it }
-            // Also match purely numeric IDs if one side omitted leading zeros (e.g., "142891" vs "00142891")
-            if (normalizedHint.all { it.isDigit() }) {
-                val strippedHint = normalizedHint.trimStart('0').ifEmpty { "0" }
-                priceBook.firstOrNull { pb ->
-                    val pbId = PriceBookIdNormalizer.normalize(pb.lowes_item_number)
-                    pbId.all { it.isDigit() } && pbId.trimStart('0').ifEmpty { "0" } == strippedHint
-                }?.let { return it }
-            }
-        }
+        // 1. Direct lowes_item_number match
+        findByNumber(skuHint, priceBook)?.let { return it }
 
         // 2. Exact normalized name match
         val normTarget = normalize(itemName)
@@ -88,6 +74,27 @@ object PriceBookMatcher {
         }
 
         return if (bestScore >= 0.42) bestItem else null
+    }
+
+    /** The Price Book item with this number: exact first, then the same number with leading zeros or case off. */
+    fun findByNumber(number: String?, priceBook: List<PriceBookItemEntity>): PriceBookItemEntity? {
+        val wanted = PriceBookIdNormalizer.normalize(number).ifBlank { return null }
+        return priceBook.firstOrNull { PriceBookIdNormalizer.normalize(it.lowes_item_number) == wanted }
+            ?: priceBook.firstOrNull { PriceBookIdNormalizer.sameNumber(it.lowes_item_number, wanted) }
+    }
+
+    /**
+     * What to save when someone types [typed] in the item number box of a line that had [current]. A number that's in
+     * the Price Book is saved the way the book writes it, so later price updates find the line. Our own CUSTOM-XXXX
+     * codes aren't shown in the box, so leaving it blank keeps one; blanking out a store number removes it.
+     */
+    fun itemNumberToSave(typed: String, current: String?, priceBook: List<PriceBookItemEntity>): String? {
+        val number = PriceBookIdNormalizer.normalize(typed)
+        return when {
+            number.isNotBlank() -> findByNumber(number, priceBook)?.lowes_item_number ?: number
+            PriceBookIdNormalizer.isCustomId(current) -> current
+            else -> null
+        }
     }
 
     /** Words that say what is being done, not what material it is, so they don't help pick Price Book items. */

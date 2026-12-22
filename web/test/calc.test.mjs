@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   D, toNum, computeBilledQty, calculateEstimate, summarizeChangeOrders, paymentSchedule,
   folderFor, daysUntilExpiry, calculatePnl, settingsFromCompany,
-  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice,
+  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice, itemNumberToSave,
 } from '../js/calc.js';
 
 const money = (v) => toNum(v).toFixed(2);
@@ -187,6 +187,14 @@ test('old and missing prices are found; labor-only lines are fine', () => {
   const lines = [{ id: 1, unitMaterialCost: 5, matchedSkuCode: 'A' }, { id: 2, unitMaterialCost: 5, matchedSkuCode: 'B' },
     { id: 3, itemName: 'Labor: painting', unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
   assert.deepEqual(oldPriceLines(lines, book, now).map((o) => o.line.id), [1, 4]);
+});
+
+test('a typed item number is saved the way the Price Book writes it', () => {
+  const book = [{ lowes_item_number: '00142891' }];
+  assert.equal(itemNumberToSave(" Lowe's #142891 ", '00006014', book), '00142891');
+  assert.equal(itemNumberToSave('5550123', '00006014', book), '5550123');
+  assert.equal(itemNumberToSave('', '00006014', book), '');
+  assert.equal(itemNumberToSave('', 'CUSTOM-4F2A', book), 'CUSTOM-4F2A');
 });
 
 test('a forgotten $ is caught even when the line has labor', () => {

@@ -706,13 +706,15 @@ class JobSiteRepository(
         val estimate = estimateDao.getEstimateById(estimateId) ?: return
         if (!estimate.takesPriceBookUpdates) return
         for (line in getLineItemsSnapshot(estimateId)) {
-            val match = PriceBookMatcher.findBestMatch(
+            // A line with a store number only takes that number's price, never one from an item with a similar name
+            val hasStoreNumber = line.clientItemNumber != null
+            val match = if (hasStoreNumber) PriceBookMatcher.findByNumber(line.matchedSkuCode, updatedBookItems) else PriceBookMatcher.findBestMatch(
                 itemName = line.itemName,
                 category = line.category,
                 skuHint = line.matchedSkuCode,
                 priceBook = updatedBookItems
             )
-            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || line.matchedSkuCode == match.lowes_item_number)) {
+            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || hasStoreNumber || line.matchedSkuCode == match.lowes_item_number)) {
                 updateLineItem(line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number))
             }
         }
