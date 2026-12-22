@@ -69,6 +69,12 @@ object DeckPlanStore {
     fun saveWalk(estimateId: Long, sheet: com.example.domain.WalkSheet) {
         prefs?.edit()?.putString("walk_$estimateId", sheet.encode())?.apply()
     }
+    /** Which walk-through room each photo is filed under, by photo id. */
+    fun loadWalkPhotos(estimateId: Long): Map<Long, com.example.domain.RoomPhotos.Tag> =
+        com.example.domain.RoomPhotos.parse(prefs?.getString("walkphotos_$estimateId", null).orEmpty())
+    fun saveWalkPhotos(estimateId: Long, tags: Map<Long, com.example.domain.RoomPhotos.Tag>) {
+        prefs?.edit()?.putString("walkphotos_$estimateId", com.example.domain.RoomPhotos.encode(tags))?.apply()
+    }
     fun loadWalkScope(estimateId: Long): String = prefs?.getString("walkscope_$estimateId", null).orEmpty()
     fun saveWalkScope(estimateId: Long, scope: String) {
         prefs?.edit()?.putString("walkscope_$estimateId", scope)?.apply()

@@ -9,9 +9,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.example.data.ProjectPhotoEntity
+import com.example.domain.RoomPhotos
 import com.example.domain.WalkBuilder
 import com.example.domain.WalkSheet
 import com.example.domain.WalkSheet.F
+import com.example.ui.WalkPhotos
 import com.example.ui.WalkThroughContent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -64,5 +67,25 @@ class WalkThroughScreenTest {
         rule.onNodeWithText("Undo").performClick()
         rule.onNodeWithTag("walk_box_${F.SIZE.label}").assertTextContains("9x9")
         assertEquals("9x9", saved.rooms.single()[F.SIZE])
+    }
+
+    @Test
+    fun picturesStayWithTheirRoom() {
+        val sheet = WalkSheet().addRoom("Kitchen").addRoom("Hall")
+        val (kitchen, hall) = sheet.rooms
+        fun pic(id: Long, caption: String) = ProjectPhotoEntity(id = id, estimateId = 1, filePath = "", caption = caption)
+        val all = listOf(pic(1, "Kitchen: rot under the window"), pic(2, "Hall"), pic(3, ""), pic(4, "").copy(lineItemId = 9))
+        val tags = mapOf(1L to RoomPhotos.Tag(kitchen.id, "Kitchen"), 2L to RoomPhotos.Tag(hall.id, "Hall"))
+        val filed = mutableListOf<Pair<List<Long>, String?>>()
+        val photos = WalkPhotos(all, tags, file = { p, r -> filed += p.map { it.id } to r?.name })
+        rule.setContent { WalkThroughContent("", sheet, {}, { WalkBuilder.build(it) }, {}, {}, {}, {}, photos = photos) }
+        rule.onNodeWithTag("walk_photo_1").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("walk_photo_2").assertDoesNotExist()
+        rule.onNodeWithText("1 picture").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("walk_sort_photos").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_loose_4").assertDoesNotExist()
+        rule.onNodeWithTag("walk_loose_3").performClick()
+        rule.onNodeWithTag("walk_sort_done").performClick()
+        assertEquals(listOf(listOf(3L) to "Kitchen"), filed)
     }
 }
