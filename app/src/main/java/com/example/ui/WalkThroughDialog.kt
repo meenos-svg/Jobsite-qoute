@@ -124,7 +124,7 @@ internal fun WalkThroughContent(
     fun heard(text: String) {
         val r = WalkTalk.fill(sheet, open, text)
         val at = r.sheet.rooms.getOrNull(r.room)?.name.orEmpty()
-        talked = Talked(sheet, if (r.filled.isEmpty()) "No box matched. What you said is in the notes for $at." else r.filled.joinToString("\n"))
+        talked = Talked(sheet, if (r.filled.isEmpty()) "No box matched. What you said is in the notes for $at." else r.filled.joinToString("\n"), r.asks)
         set(r.sheet); open = r.room; reload++
     }
 
@@ -154,7 +154,10 @@ internal fun WalkThroughContent(
             HorizontalDivider()
             talked?.let { t ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.filled, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).heightIn(max = 140.dp).verticalScroll(rememberScrollState()).testTag("walk_filled"))
+                    Column(Modifier.weight(1f).heightIn(max = 180.dp).verticalScroll(rememberScrollState()).testTag("walk_filled")) {
+                        t.asks.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }
+                        Text(t.filled, style = MaterialTheme.typography.bodySmall)
+                    }
                     TextButton(onClick = { set(t.before); if (open !in t.before.rooms.indices) open = t.before.rooms.lastIndex; reload++; talked = null }) { Text("Undo") }
                     TextButton(onClick = { talked = null }) { Text("OK") }
                 }
@@ -296,7 +299,7 @@ private fun JobCard(sheet: WalkSheet, onChange: (WalkSheet) -> Unit) {
 }
 
 /** What the last talk filled in, and the sheet from before it for Undo. */
-private class Talked(val before: WalkSheet, val filled: String)
+private class Talked(val before: WalkSheet, val filled: String, val asks: List<String>)
 
 /** One box. [read] returns null when what's typed can't be used; the box says so and keeps the text. */
 @Composable
