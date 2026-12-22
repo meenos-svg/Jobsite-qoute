@@ -46,11 +46,16 @@ object ProposalExporter {
     private const val MARGIN = 40f
     private const val CONTENT_WIDTH = PAGE_WIDTH - (MARGIN * 2)
 
-    // Itemized scope table columns (right edges); item title wraps before the QTY column
-    private const val ITEM_TITLE_WIDTH = 205f
-    private const val COL_QTY_RIGHT = MARGIN + 292f
-    private const val COL_LABOR_HRS_RIGHT = MARGIN + 352f
-    private const val COL_LABOR_USD_RIGHT = MARGIN + 440f
+    // Itemized scope table columns; item title wraps before the ITEM # column
+    private const val ITEM_TITLE_WIDTH = 235f
+    private const val COL_ITEM_NUMBER_LEFT = MARGIN + 252f
+    private const val ITEM_NUMBER_WIDTH = 95f
+    private const val COL_QTY_RIGHT = MARGIN + 430f
+
+    // Cost by section table columns (right edges); section name is cut to fit before MATERIALS
+    private const val SECTION_NAME_WIDTH = 210f
+    private const val COL_SECTION_MATERIALS_RIGHT = MARGIN + 310f
+    private const val COL_SECTION_LABOR_RIGHT = MARGIN + 415f
 
     const val STANDARD_PAYMENT_TERMS =
         "Proposal valid for 14 days. Work begins upon signed acceptance and initial deposit. Any scope additions or unforeseen site conditions will be documented in a written Change Order prior to execution."
@@ -183,8 +188,9 @@ object ProposalExporter {
      * Generates a strictly client-safe CSV export matching the active Proposal View Mode:
      * - `groupedView == true` ("Summary Total"): grouped category subtotals, payment schedule, and grand total
      *   (hides individual line items, unit prices, quantities, labor hours, hourly rates, and markups).
-     * - `groupedView == false` ("Itemized Scope"): item names, quantities, units, and approved change orders
-     *   (strictly hides internal labor hours, hourly labor rates, and markup/profit percentages).
+     * - `groupedView == false` ("Itemized Scope"): cost by section (labor is one lump per section), then item names,
+     *   store item numbers, quantities, units, material prices, and approved change orders
+     *   (strictly hides hourly labor rates and markup/profit percentages).
      */
     fun buildCsv(
         estimate: EstimateEntity,
@@ -244,51 +250,58 @@ object ProposalExporter {
                 }
             }
         } else {
-            sb.appendLine("Category,Item Name,Quantity,Unit,Materials (USD),Labor Hours,Labor (USD),Line Total (USD),Notes")
-            val rows = calculation.clientProposalRows.ifEmpty {
-                calculation.lines.map { ClientProposalRow.ItemizedRow(it) }
-            }
-            rows.forEach { row ->
-                when (row) {
-                    is ClientProposalRow.ItemizedRow -> {
-                        val line = row.line
-                        val i = line.item
-                        sb.appendLine(
-                            listOf(
-                                csvEscape(i.category),
-                                csvEscape(i.itemName),
-                                line.billedQty.toString(),
-                                csvEscape(i.unit),
-                                line.clientMaterialTotal.toPlainString(),
-                                EstimateCalculator.formatDecimal(i.laborHours),
-                                line.clientLaborTotal.toPlainString(),
-                                line.clientLineTotal.toPlainString(),
-                                csvEscape(if (i.needsVerification) ClientNotes.forClient(i.verificationNote, "Subject to site verification") else "")
-                            ).joinToString(",")
-                        )
-                    }
-                    is ClientProposalRow.GroupedRollupRow -> {
-                        val g = row.group
-                        sb.appendLine(
-                            listOf(
-                                csvEscape(g.category),
-                                csvEscape("${g.category} (Grouped Scope)"),
-                                "1",
-                                "package",
-                                g.clientGroupTotal.subtract(g.clientLaborTotal).toPlainString(),
-                                EstimateCalculator.formatDecimal(g.totalLaborHours),
-                                g.clientLaborTotal.toPlainString(),
-                                g.clientGroupTotal.toPlainString(),
-                                csvEscape("Grouped scope package")
-                            ).joinToString(",")
-                        )
-                    }
-                }
+            sb.appendLine("Cost by Section,Materials (USD),Labor Hours,Labor (USD),Section Total (USD)")
+            calculation.categoryGroups.forEach { g ->
+                sb.appendLine(
+                    listOf(
+                        csvEscape(g.category),
+                        g.clientMaterialTotal.toPlainString(),
+                        EstimateCalculator.formatDecimal(g.totalLaborHours),
+                        g.clientLaborTotal.toPlainString(),
+                        g.clientGroupTotal.toPlainString()
+                    ).joinToString(",")
+                )
             }
             sb.appendLine(
-                "Labor Total,,,,,${EstimateCalculator.formatDecimal(calculation.totalLaborHours)}," +
-                    "${calculation.clientLaborTotal.toPlainString()},,Included in project subtotal"
+                listOf(
+                    "Subtotal before tax",
+                    calculation.subtotalBeforeTax.subtract(calculation.clientLaborTotal).toPlainString(),
+                    EstimateCalculator.formatDecimal(calculation.totalLaborHours),
+                    calculation.clientLaborTotal.toPlainString(),
+                    calculation.subtotalBeforeTax.toPlainString()
+                ).joinToString(",")
             )
+            sb.appendLine()
+            sb.appendLine("Section,Item Name,Item #,Quantity,Unit,Materials (USD),Notes")
+            calculation.clientSections.forEach { section ->
+                section.visibleLines.forEach { line ->
+                    val i = line.item
+                    sb.appendLine(
+                        listOf(
+                            csvEscape(section.group.category),
+                            csvEscape(i.itemName),
+                            csvEscape(i.clientItemNumber.orEmpty()),
+                            line.billedQty.toString(),
+                            csvEscape(i.unit),
+                            line.clientMaterialTotal.toPlainString(),
+                            csvEscape(if (i.needsVerification) ClientNotes.forClient(i.verificationNote, "Subject to site verification") else "")
+                        ).joinToString(",")
+                    )
+                }
+                if (section.hiddenCount > 0) {
+                    sb.appendLine(
+                        listOf(
+                            csvEscape(section.group.category),
+                            csvEscape("${section.group.category} (Grouped Scope)"),
+                            "",
+                            "1",
+                            "package",
+                            section.hiddenMaterialTotal.toPlainString(),
+                            csvEscape("Grouped scope package")
+                        ).joinToString(",")
+                    )
+                }
+            }
         }
 
         val hasApprovedCos = changeOrdersSummary?.hasApprovedChangeOrders == true
@@ -607,6 +620,45 @@ object ProposalExporter {
         }
         y = summaryTop + summaryHeight + 18f
 
+        val showSummaryTotal = groupedView || (calculation.lines.isNotEmpty() && calculation.visibleLineCount == 0)
+
+        // Cost by section, up top with the summary (Summary Total mode lists the same totals in its own table below)
+        if (!showSummaryTotal && calculation.lines.isNotEmpty()) {
+            val right = PAGE_WIDTH - MARGIN - 8f
+            fun drawSectionCost(name: String, materials: BigDecimal, labor: BigDecimal, total: BigDecimal, money: Paint) {
+                ensureSpace(20f)
+                canvas.drawText(ellipsize(name, boldBodyPaint, SECTION_NAME_WIDTH), MARGIN + 8f, y + 11f, boldBodyPaint)
+                canvas.drawText(EstimateCalculator.formatCurrency(materials), COL_SECTION_MATERIALS_RIGHT, y + 11f, money)
+                canvas.drawText(EstimateCalculator.formatCurrency(labor), COL_SECTION_LABOR_RIGHT, y + 11f, money)
+                canvas.drawText(EstimateCalculator.formatCurrency(total), right, y + 11f, monoBoldPaint)
+                y += 16f
+                canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
+                y += 3f
+            }
+            ensureSpace(70f)
+            canvas.drawText("COST BY SECTION", MARGIN, y, sectionTitle)
+            y += 8f
+            canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 18f, slatePaint)
+            val th = Paint(whiteSub).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+            val thEnd = Paint(th).apply { textAlign = Paint.Align.RIGHT }
+            canvas.drawText("SECTION", MARGIN + 8f, y + 12.5f, th)
+            canvas.drawText("MATERIALS", COL_SECTION_MATERIALS_RIGHT, y + 12.5f, thEnd)
+            canvas.drawText("LABOR", COL_SECTION_LABOR_RIGHT, y + 12.5f, thEnd)
+            canvas.drawText("TOTAL", right, y + 12.5f, thEnd)
+            y += 21f
+            calculation.categoryGroups.forEach { g ->
+                drawSectionCost(g.category, g.clientMaterialTotal, g.clientLaborTotal, g.clientGroupTotal, monoPaint)
+            }
+            drawSectionCost(
+                "Subtotal before tax",
+                calculation.subtotalBeforeTax.subtract(calculation.clientLaborTotal),
+                calculation.clientLaborTotal,
+                calculation.subtotalBeforeTax,
+                monoBoldPaint
+            )
+            y += 18f
+        }
+
         // Detailed Scope of Work Narrative (if generated/authored)
         if (estimate.proposalScopeNarrative.isNotBlank()) {
             val scopeSectionHeaders = setOf(
@@ -660,7 +712,6 @@ object ProposalExporter {
         }
 
         // Scope Table — Strictly Client-Safe ("Summary Total" vs. "Itemized Scope")
-        val showSummaryTotal = groupedView || (calculation.lines.isNotEmpty() && calculation.visibleLineCount == 0)
         fun drawTableHeader() {
             canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 20f, slatePaint)
             val thPaint = Paint(whiteSub).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
@@ -670,10 +721,9 @@ object ProposalExporter {
                 canvas.drawText("SUBTOTAL", PAGE_WIDTH - MARGIN - 8f, y + 13.5f, thRight)
             } else {
                 canvas.drawText("SCOPE ITEM", MARGIN + 8f, y + 13.5f, thPaint)
+                canvas.drawText("ITEM #", COL_ITEM_NUMBER_LEFT, y + 13.5f, thPaint)
                 canvas.drawText("QTY", COL_QTY_RIGHT, y + 13.5f, thRight)
-                canvas.drawText("LABOR HRS", COL_LABOR_HRS_RIGHT, y + 13.5f, thRight)
-                canvas.drawText("LABOR", COL_LABOR_USD_RIGHT, y + 13.5f, thRight)
-                canvas.drawText("TOTAL", PAGE_WIDTH - MARGIN - 8f, y + 13.5f, thRight)
+                canvas.drawText("PRICE", PAGE_WIDTH - MARGIN - 8f, y + 13.5f, thRight)
             }
             y += 24f
         }
@@ -720,67 +770,64 @@ object ProposalExporter {
                 }
             }
         } else {
-            val rows = calculation.clientProposalRows.ifEmpty {
-                calculation.lines.map { ClientProposalRow.ItemizedRow(it) }
+            val right = PAGE_WIDTH - MARGIN - 8f
+            fun rule() {
+                canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
+                y += 4f
             }
-            rows.forEach { row ->
-                when (row) {
-                    is ClientProposalRow.ItemizedRow -> {
-                        val line = row.line
-                        val item = line.item
-                        val titleLines = wrapText(item.itemName, boldBodyPaint, ITEM_TITLE_WIDTH).take(2)
-                        val rowHeight = 14f + (titleLines.size * 11f)
-                        ensureSpace(rowHeight + 6f)
+            calculation.clientSections.forEach { section ->
+                val group = section.group
+                // Section header with its total; kept on the same page as the first item under it
+                ensureSpace(64f)
+                canvas.drawRect(MARGIN, y - 4f, PAGE_WIDTH - MARGIN, y + 16f, lightGrayBg)
+                canvas.drawText(ellipsize(group.category, sectionTitle, 360f), MARGIN + 8f, y + 10f, sectionTitle)
+                canvas.drawText(EstimateCalculator.formatCurrency(group.clientGroupTotal), right, y + 10f, monoBoldPaint)
+                y += 20f
 
-                        var textY = y + 10f
-                        titleLines.forEach { t ->
-                            canvas.drawText(t, MARGIN + 8f, textY, boldBodyPaint)
-                            textY += 11f
-                        }
-                        val subTag = "${item.category}${if (item.needsVerification) "  •  Subject to Site Verification" else ""}"
-                        canvas.drawText(subTag, MARGIN + 8f, textY, mutedPaint)
+                section.visibleLines.forEach { line ->
+                    val item = line.item
+                    val titleLines = wrapText(item.itemName, bodyPaint, ITEM_TITLE_WIDTH).take(2)
+                    val rowHeight = 5f + (titleLines.size + if (item.needsVerification) 1 else 0) * 11f
+                    ensureSpace(rowHeight + 6f)
 
-                        canvas.drawText("${line.billedQty} ${item.unit}", COL_QTY_RIGHT, y + 11f, monoPaint)
-                        canvas.drawText(EstimateCalculator.formatDecimal(item.laborHours), COL_LABOR_HRS_RIGHT, y + 11f, monoPaint)
-                        canvas.drawText(EstimateCalculator.formatCurrency(line.clientLaborTotal), COL_LABOR_USD_RIGHT, y + 11f, monoPaint)
-                        canvas.drawText(EstimateCalculator.formatCurrency(line.clientLineTotal), PAGE_WIDTH - MARGIN - 8f, y + 11f, monoBoldPaint)
-
-                        y += rowHeight
-                        canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
-                        y += 4f
+                    var textY = y + 9f
+                    titleLines.forEach { t ->
+                        canvas.drawText(t, MARGIN + 8f, textY, bodyPaint)
+                        textY += 11f
                     }
-                    is ClientProposalRow.GroupedRollupRow -> {
-                        val group = row.group
-                        val rowHeight = 24f
-                        ensureSpace(rowHeight + 6f)
-                        canvas.drawRect(MARGIN, y - 2f, PAGE_WIDTH - MARGIN, y + rowHeight - 2f, softCardBg)
-                        canvas.drawText("${group.category} (Grouped Scope)", MARGIN + 8f, y + 10f, boldBodyPaint)
-                        canvas.drawText("Complete category scope package", MARGIN + 8f, y + 20f, mutedPaint)
-
-                        canvas.drawText("1 package", COL_QTY_RIGHT, y + 11f, monoPaint)
-                        canvas.drawText(EstimateCalculator.formatDecimal(group.totalLaborHours), COL_LABOR_HRS_RIGHT, y + 11f, monoPaint)
-                        canvas.drawText(EstimateCalculator.formatCurrency(group.clientLaborTotal), COL_LABOR_USD_RIGHT, y + 11f, monoPaint)
-                        canvas.drawText(EstimateCalculator.formatCurrency(group.clientGroupTotal), PAGE_WIDTH - MARGIN - 8f, y + 11f, monoBoldPaint)
-
-                        y += rowHeight
-                        canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
-                        y += 4f
+                    if (item.needsVerification) {
+                        canvas.drawText("Subject to Site Verification", MARGIN + 8f, textY, mutedPaint)
                     }
+                    canvas.drawText(
+                        ellipsize(item.clientItemNumber ?: "—", bodyPaint, ITEM_NUMBER_WIDTH),
+                        COL_ITEM_NUMBER_LEFT, y + 9f, bodyPaint
+                    )
+                    canvas.drawText("${line.billedQty} ${item.unit}", COL_QTY_RIGHT, y + 9f, monoPaint)
+                    canvas.drawText(clientMaterialText(line), right, y + 9f, monoPaint)
+                    y += rowHeight
+                    rule()
                 }
+                if (section.hiddenCount > 0) {
+                    ensureSpace(22f)
+                    canvas.drawText("${group.category} (Grouped Scope)", MARGIN + 8f, y + 9f, bodyPaint)
+                    canvas.drawText("1 package", COL_QTY_RIGHT, y + 9f, monoPaint)
+                    canvas.drawText(EstimateCalculator.formatCurrency(section.hiddenMaterialTotal), right, y + 9f, monoPaint)
+                    y += 16f
+                    rule()
+                }
+                if (section.hasLabor) {
+                    ensureSpace(22f)
+                    canvas.drawText("Labor for this section", MARGIN + 8f, y + 9f, boldBodyPaint)
+                    canvas.drawText(
+                        "${EstimateCalculator.formatDecimal(group.totalLaborHours)} hrs",
+                        COL_QTY_RIGHT, y + 9f, monoPaint
+                    )
+                    canvas.drawText(EstimateCalculator.formatCurrency(group.clientLaborTotal), right, y + 9f, monoPaint)
+                    y += 16f
+                    rule()
+                }
+                y += 6f
             }
-            ensureSpace(22f)
-            canvas.drawText("Labor total (included above)", MARGIN + 8f, y + 11f, boldBodyPaint)
-            canvas.drawText(
-                "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs",
-                COL_LABOR_HRS_RIGHT, y + 11f, monoBoldPaint
-            )
-            canvas.drawText(
-                EstimateCalculator.formatCurrency(calculation.clientLaborTotal),
-                COL_LABOR_USD_RIGHT, y + 11f, monoBoldPaint
-            )
-            y += 18f
-            canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
-            y += 4f
         }
 
         // Approved Change Orders Section (only Approved COs; zero labor hours or internal rates)
@@ -981,6 +1028,18 @@ object ProposalExporter {
         return doc
     }
 
+    /** An item's materials price. A labor-only item points at the section's labor lump instead of showing $0.00. */
+    internal fun clientMaterialText(line: CalculatedLineItem): String =
+        if (line.clientMaterialTotal.signum() == 0 && line.item.laborHours > 0.0) "in labor"
+        else EstimateCalculator.formatCurrency(line.clientMaterialTotal)
+
+    private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        var trimmed = text
+        while (trimmed.isNotEmpty() && paint.measureText("$trimmed…") > maxWidth) trimmed = trimmed.dropLast(1)
+        return "$trimmed…"
+    }
+
     private fun drawPageFooter(
         canvas: Canvas,
         pageNum: Int,
@@ -996,16 +1055,7 @@ object ProposalExporter {
             settings.formattedLicenses
         ).filter { it.isNotBlank() }.joinToString("  •  ")
         val maxFooterWidth = CONTENT_WIDTH - 58f
-        val clippedFooter = if (mutedPaint.measureText(footerText) <= maxFooterWidth) {
-            footerText
-        } else {
-            var trimmed = footerText
-            while (trimmed.length > 8 && mutedPaint.measureText("$trimmed…") > maxFooterWidth) {
-                trimmed = trimmed.dropLast(1)
-            }
-            "$trimmed…"
-        }
-        canvas.drawText(clippedFooter, MARGIN, footerY, mutedPaint)
+        canvas.drawText(ellipsize(footerText, mutedPaint, maxFooterWidth), MARGIN, footerY, mutedPaint)
         val rightMuted = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
         canvas.drawText("Page $pageNum", PAGE_WIDTH - MARGIN, footerY, rightMuted)
     }

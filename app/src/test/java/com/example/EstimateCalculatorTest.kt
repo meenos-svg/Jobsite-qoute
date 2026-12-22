@@ -559,20 +559,16 @@ class EstimateCalculatorTest {
         assertEquals(1, calcWithHidden.visibleLineCount)
         assertEquals(2, calcWithHidden.hiddenLineCount)
 
-        // Client proposal rows contain 1 itemized row + 1 grouped rollup row for Fasteners
-        assertEquals(2, calcWithHidden.clientProposalRows.size)
-        val itemized = calcWithHidden.clientProposalRows[0] as com.example.domain.ClientProposalRow.ItemizedRow
-        val grouped = calcWithHidden.clientProposalRows[1] as com.example.domain.ClientProposalRow.GroupedRollupRow
-        assertEquals("Composite Deck Railing Kit", itemized.line.item.itemName)
-        assertEquals("Fasteners", grouped.group.category)
-        assertEquals(2, grouped.group.itemCount)
-        assertEquals(BigDecimal("115.00"), grouped.group.materialSubtotal)
-        assertEquals(BigDecimal("150.00"), grouped.group.laborSubtotal)
-        assertEquals(BigDecimal("265.00"), grouped.group.groupTotal)
-
-        // Sum of displayed client rows matches total direct material + labor cost
-        val displayedSum = itemized.line.lineTotal.add(grouped.group.groupTotal)
-        assertEquals(calcWithHidden.materialSubtotal.add(calcWithHidden.laborSubtotal), displayedSum)
+        // Two sections: the visible item, and Fasteners rolled up with its labor in one lump
+        assertEquals(2, calcWithHidden.clientSections.size)
+        val (railing, fasteners) = calcWithHidden.clientSections
+        assertEquals("Composite Deck Railing Kit", railing.visibleLines.single().item.itemName)
+        assertEquals("Fasteners", fasteners.group.category)
+        assertTrue(fasteners.visibleLines.isEmpty())
+        assertEquals(2, fasteners.hiddenCount)
+        assertEquals(BigDecimal("115.00"), fasteners.hiddenMaterialTotal)
+        assertEquals(BigDecimal("150.00"), fasteners.group.clientLaborTotal)
+        assertEquals(calcWithHidden.subtotalBeforeTax, railing.group.clientGroupTotal.add(fasteners.group.clientGroupTotal))
 
         // Client CSV omits hidden item names/SKUs while including the grouped rollup
         val est = EstimateEntity(id = 10, projectTitle = "Deck Rail Upgrade")
@@ -582,8 +578,8 @@ class EstimateCalculatorTest {
         assertFalse(csv.contains("Secret Bulk Structural Screws"))
         assertFalse(csv.contains("FST-SEC-1"))
         assertFalse(csv.contains("Hidden Joist Hangers"))
-        // Visible items linked to a Price Book Lowe's Item # must not expose the item number on client proposals
-        assertFalse(csv.contains("00816438"))
+        // Phillip's ask, 22 Dec: the client's copy shows the store item number of every item it lists
+        assertTrue(csv.contains("Composite Deck Railing Kit,00816438,"))
     }
 
     @Test

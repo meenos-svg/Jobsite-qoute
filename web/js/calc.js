@@ -154,6 +154,12 @@ const NON_TAXABLE = [
 ];
 export const isNonTaxable = (name) => NON_TAXABLE.some((r) => r.test(String(name || '').toLowerCase()));
 
+/** Store SKU / item number for the client's copy. Our own CUSTOM-XXXX codes mean nothing in a store, so they stay off. */
+export const clientItemNumber = (item) => {
+  const id = String(item?.matchedSkuCode || '').trim();
+  return /^custom-/i.test(id) ? '' : id;
+};
+
 /** Port of EstimateCalculator.calculate. Items use the Firestore line item fields. */
 export function calculateEstimate(items, settings) {
   const hourlyRate = round(mul(D(Math.max(0, settings.hourlyLaborRate)), D(settings.emergencyRateMultiplier)), 2);
@@ -221,18 +227,34 @@ export function calculateEstimate(items, settings) {
     }
   }
 
-  const visible = lines.filter((l) => !l.item.hiddenInClientProposal);
-  const hiddenGroups = {};
-  lines.filter((l) => l.item.hiddenInClientProposal).forEach((l) => {
+  // One section per category. Items carry materials only; labor is one lump per section, hidden items included
+  const byCategory = new Map();
+  lines.forEach((l) => {
     const cat = (l.item.category || '').trim() || 'General';
-    hiddenGroups[cat] = hiddenGroups[cat] || { category: cat, itemCount: 0, clientGroupTotal: 0n };
-    hiddenGroups[cat].itemCount += 1;
-    hiddenGroups[cat].clientGroupTotal += l.clientLineTotal;
+    if (!byCategory.has(cat)) byCategory.set(cat, []);
+    byCategory.get(cat).push(l);
+  });
+  const sum = (ls, f) => ls.reduce((a, l) => a + l[f], 0n);
+  const sections = [...byCategory].map(([category, ls]) => {
+    const hidden = ls.filter((l) => l.item.hiddenInClientProposal);
+    return {
+      category,
+      lines: ls,
+      visibleLines: ls.filter((l) => !l.item.hiddenInClientProposal),
+      hiddenCount: hidden.length,
+      hiddenMaterialTotal: sum(hidden, 'clientMaterialTotal'),
+      laborHours: ls.reduce((a, l) => a + safeNonNeg(l.item.laborHours), 0),
+      materialCost: sum(ls, 'lineMaterialCost'),
+      laborCost: sum(ls, 'lineLaborCost'),
+      clientMaterialTotal: sum(ls, 'clientMaterialTotal'),
+      clientLaborTotal: sum(ls, 'clientLaborTotal'),
+      clientTotal: sum(ls, 'clientLineTotal'),
+    };
   });
 
   return {
     lines,
-    clientRows: [...visible.map((l) => ({ type: 'item', line: l })), ...Object.values(hiddenGroups).map((g) => ({ type: 'group', group: g }))],
+    sections,
     totalLaborHours: totalHours,
     effectiveHourlyRate: hourlyRate,
     materialSubtotal: materialSub,

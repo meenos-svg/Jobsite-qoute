@@ -239,8 +239,8 @@ class ProposalViewModeTest {
 
         // Itemized Scope must show visible item names, billed quantities, units, grouped rollup, and approved CO details
         assertTrue(csv.contains("Itemized Scope"))
-        assertTrue(csv.contains("Cedar 2x6 Joist Beam,16,each"))
-        assertTrue(csv.contains("Exterior LED Sconce,4,fixture"))
+        assertTrue(csv.contains("Carpentry,Cedar 2x6 Joist Beam,,16,each"))
+        assertTrue(csv.contains("Exterior LED Sconce,,4,fixture"))
         assertTrue(csv.contains("Carpentry (Grouped Scope)"))
         assertFalse(csv.contains("Galvanized Joist Hangers"))
 
@@ -256,16 +256,18 @@ class ProposalViewModeTest {
         assertFalse(csv.contains("Optional Privacy Trellis"))
         assertFalse(csv.contains("Cedar Privacy Trellis"))
 
-        // Each itemized line shows client-facing materials $, labor hours, labor $ (marked up) and line total
-        assertTrue(csv.contains("Materials (USD),Labor Hours,Labor (USD),Line Total (USD)"))
+        // Items carry their materials price; labor is one lump per section, never next to an item
         val beam = calc.lines.first { it.item.id == 1L }
+        assertTrue(csv.contains("Section,Item Name,Item #,Quantity,Unit,Materials (USD),Notes"))
+        assertTrue(csv.contains("Cedar 2x6 Joist Beam,,16,each,${beam.clientMaterialTotal.toPlainString()},\n"))
+        val carpentry = calc.categoryGroups.first { it.category == "Carpentry" }
         assertTrue(
             csv.contains(
-                "Cedar 2x6 Joist Beam,16,each,${beam.clientMaterialTotal.toPlainString()},6.5," +
-                    "${beam.clientLaborTotal.toPlainString()},${beam.clientLineTotal.toPlainString()}"
+                "Carpentry,${carpentry.clientMaterialTotal.toPlainString()},8,${carpentry.clientLaborTotal.toPlainString()}," +
+                    "${carpentry.clientGroupTotal.toPlainString()}\n"
             )
         )
-        assertTrue(csv.contains("Labor Total,,,,,${EstimateCalculator.formatDecimal(calc.totalLaborHours)},${calc.clientLaborTotal.toPlainString()}"))
+        assertFalse(csv.contains(beam.clientLaborTotal.toPlainString()))
 
         // Internal unit material costs, hourly labor rates, and markup/profit percentages must stay hidden
         assertFalse(csv.contains("33.33"))
@@ -276,5 +278,24 @@ class ProposalViewModeTest {
         assertFalse(csv.contains("22.5%"))
         assertFalse(csv.contains("115.00"))
         assertFalse(csv.contains("172.50"))
+    }
+
+    @Test
+    fun sectionsAddUpToTheSubtotal_materialsPlusOneLaborLump() {
+        val calc = EstimateCalculator.calculate(multiCategoryItems, settingsWithMargins)
+        assertEquals(listOf("Carpentry", "Electrical"), calc.clientSections.map { it.group.category })
+        calc.clientSections.forEach { s ->
+            val parts = s.visibleLines.fold(s.hiddenMaterialTotal.add(s.group.clientLaborTotal)) { a, l -> a.add(l.clientMaterialTotal) }
+            assertEquals(s.group.clientGroupTotal, parts)
+        }
+        assertEquals(calc.subtotalBeforeTax, calc.clientSections.fold(BigDecimal.ZERO) { a, s -> a.add(s.group.clientGroupTotal) })
+    }
+
+    @Test
+    fun clientItemNumber_showsStoreNumbersAndSkipsOurOwnCodes() {
+        val item = multiCategoryItems.first()
+        assertEquals("00142891", item.copy(matchedSkuCode = " 00142891 ").clientItemNumber)
+        assertEquals(null, item.copy(matchedSkuCode = "CUSTOM-4F2A").clientItemNumber)
+        assertEquals(null, item.copy(matchedSkuCode = "").clientItemNumber)
     }
 }

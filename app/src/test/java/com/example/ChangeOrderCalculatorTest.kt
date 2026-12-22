@@ -342,9 +342,9 @@ class ChangeOrderCalculatorTest {
         assertTrue(csv.contains("REVISED CONTRACT TOTAL"))
         assertTrue(csv.contains(summary.revisedContractTotal.toPlainString()))
         assertFalse(csv.contains("Optional Step Lighting"))
-        // Client-facing proposals must never expose internal Lowe's Item #s
+        // Estimate items show their store item number; change orders list name and quantity only
+        assertTrue(csv.contains("00142891"))
         assertFalse(csv.contains("00482190"))
-        assertFalse(csv.contains("00142891"))
     }
 
     @Test

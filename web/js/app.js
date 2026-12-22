@@ -10,7 +10,7 @@ import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
-  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
+  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber,
 } from './calc.js';
 
 const app = initializeApp(firebaseConfig);
@@ -205,14 +205,18 @@ function renderJob(id) {
   const canEdit = admin && !closedOut;
   const canEditItems = canEdit && !sentLocked && !wonLocked && !e.archived;
 
-  const lineRows = calc.lines.map((l) => `<tr ${canEditItems ? `class="click" data-action="edit-item" data-id="${esc(l.item._id)}"` : ''}>
+  // Labor is lumped per section, not next to each item (the office's ask). Click a line to see or change its own hours.
+  const sectionRows = calc.sections.map((s) => `<tr class="section"><td colspan="${admin ? 4 : 3}">${esc(s.category)}</td>
+      ${admin ? `<td class="num">${formatMoney(s.clientTotal)}</td>` : ''}</tr>
+    ${s.lines.map((l) => `<tr ${canEditItems ? `class="click" data-action="edit-item" data-id="${esc(l.item._id)}"` : ''}>
       <td>${esc(l.item.itemName || 'Line item')}${l.item.hiddenInClientProposal ? '<span class="badge">hidden on proposal</span>' : ''}
         ${l.item.needsVerification ? `<div class="small" style="color:#b45309">Verify: ${esc(l.item.verificationNote || 'on site')}</div>` : ''}</td>
-      <td class="muted">${esc(l.item.category || 'General')}</td>
+      <td class="muted">${esc(l.item.matchedSkuCode || '')}</td>
       <td class="num">${l.billedQty} ${esc(l.item.unit || '')}</td>
-      <td class="num">${(Number(l.item.laborHours) || 0).toFixed(2)}</td>
-      ${admin ? `<td class="num">${formatMoney(l.lineMaterialCost)}</td><td class="num">${formatMoney(l.lineLaborCost)}</td><td class="num"><strong>${formatMoney(l.clientLineTotal)}</strong></td>` : ''}
-    </tr>`).join('');
+      ${admin ? `<td class="num">${formatMoney(l.lineMaterialCost)}</td><td></td>` : ''}
+    </tr>`).join('')}
+    ${s.laborHours > 0 ? `<tr><td colspan="2"><strong>${esc(s.category)} labor</strong></td><td class="num">${s.laborHours.toFixed(2)} hrs</td>
+      ${admin ? `<td class="num">${formatMoney(s.laborCost)}</td><td></td>` : ''}</tr>` : ''}`).join('');
 
   const coRows = co.all.map((c) => `<tr><td><strong>${esc(c.co.co_number)}</strong> ${esc(c.co.title || '')}
       <div class="muted small">${esc(c.co.reason_note || '')}</div>
@@ -250,8 +254,8 @@ function renderJob(id) {
           ${canEditItems ? '<button data-action="add-item">+ Add item</button>' : ''}</div>
           ${admin && !canEditItems && calc.lines.length ? `<div class="muted small" style="margin-bottom:6px">${closedOut ? 'Closed out — reopen to edit.' : sentLocked ? 'Sent quotes are locked — use “Unlock to edit” above.' : wonLocked ? 'Won jobs are locked. Put extra work on a change order, or use “Unlock to edit” above.' : e.archived ? 'Restore this estimate to edit it.' : ''}</div>` : ''}
           ${canEditItems && calc.lines.length ? '<div class="muted small" style="margin-bottom:6px">Click a line to edit it.</div>' : ''}
-          ${calc.lines.length ? `<table><thead><tr><th>Item</th><th>Category</th><th class="num">Qty</th><th class="num">Labor hrs</th>
-            ${admin ? '<th class="num">Material</th><th class="num">Labor</th><th class="num">Client price</th>' : ''}</tr></thead><tbody>${lineRows}</tbody></table>`
+          ${calc.lines.length ? `<table><thead><tr><th>Item</th><th>Item #</th><th class="num">Qty</th>
+            ${admin ? '<th class="num">Our cost</th><th class="num">Client price</th>' : ''}</tr></thead><tbody>${sectionRows}</tbody></table>`
             : '<div class="muted">No line items yet.</div>'}
         </div>
         ${co.all.length ? `<div class="card"><h2>Change orders</h2><table><thead><tr><th>Change order</th><th>Status</th><th class="num">Items</th>${admin ? '<th class="num">Total</th>' : ''}${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${coRows}</tbody></table></div>` : ''}
@@ -408,10 +412,14 @@ function renderProposal(id) {
   if (!e || !S.isAdmin) return '<div class="card center muted">Not available.</div>';
   const { calc, co } = estimateTotals(e);
   const total = co.approved.length ? co.revisedContractTotal : calc.grandTotal;
-  const rows = calc.clientRows.map((r) => (r.type === 'item'
-    ? `<tr><td>${esc(r.line.item.itemName)}<div class="muted small">${esc(r.line.item.category || '')}</div></td><td class="num">${r.line.billedQty} ${esc(r.line.item.unit || '')}</td><td class="num">${formatMoney(r.line.clientLineTotal)}</td></tr>`
-    : `<tr><td>${esc(r.group.category)} <span class="muted small">(${r.group.itemCount} items)</span></td><td></td><td class="num">${formatMoney(r.group.clientGroupTotal)}</td></tr>`)).join('');
-  const coRows = co.approved.map((c) => `<tr><td>${esc(c.co.co_number)} — ${esc(c.co.title || 'Change order')}</td><td></td><td class="num">${formatMoney(c.calc.grandTotal)}</td></tr>`).join('');
+  const sectionCosts = calc.sections.map((s) => `<tr><td>${esc(s.category)}</td><td class="num">${formatMoney(s.clientMaterialTotal)}</td>
+      <td class="num">${formatMoney(s.clientLaborTotal)}</td><td class="num"><strong>${formatMoney(s.clientTotal)}</strong></td></tr>`).join('');
+  const rows = calc.sections.map((s) => `<tr class="section"><td colspan="3">${esc(s.category)}</td><td class="num">${formatMoney(s.clientTotal)}</td></tr>
+    ${s.visibleLines.map((l) => `<tr><td>${esc(l.item.itemName)}</td><td>${esc(clientItemNumber(l.item) || '—')}</td><td class="num">${l.billedQty} ${esc(l.item.unit || '')}</td>
+      <td class="num">${l.clientMaterialTotal === 0n && l.item.laborHours > 0 ? 'in labor' : formatMoney(l.clientMaterialTotal)}</td></tr>`).join('')}
+    ${s.hiddenCount ? `<tr><td colspan="3">${esc(s.category)} <span class="muted small">(${s.hiddenCount} item${s.hiddenCount === 1 ? '' : 's'})</span></td><td class="num">${formatMoney(s.hiddenMaterialTotal)}</td></tr>` : ''}
+    ${s.laborHours > 0 ? `<tr><td colspan="2"><strong>Labor for this section</strong></td><td class="num">${s.laborHours.toFixed(2)} hrs</td><td class="num">${formatMoney(s.clientLaborTotal)}</td></tr>` : ''}`).join('');
+  const coRows = co.approved.map((c) => `<tr><td colspan="3">${esc(c.co.co_number)} — ${esc(c.co.title || 'Change order')}</td><td class="num">${formatMoney(c.calc.grandTotal)}</td></tr>`).join('');
   return `
     <div class="row no-print" style="margin-bottom:12px"><a class="back grow" href="#/job/${e.localId}">← Back to job</a>
       <button onclick="window.print()">Print / Save as PDF</button></div>
@@ -421,12 +429,15 @@ function renderProposal(id) {
         <div class="grow"><div class="muted small">PREPARED FOR</div><strong>${esc(e.clientName || 'Client')}</strong><div>${esc(e.jobAddress || '')}</div></div>
         <div class="grow"><div class="muted small">PROJECT</div><strong>${esc(e.projectTitle || 'Project')}</strong></div>
       </div>
+      ${calc.lines.length ? `<h3>Cost by section</h3>
+      <table><thead><tr><th>Section</th><th class="num">Materials</th><th class="num">Labor</th><th class="num">Total</th></tr></thead><tbody>${sectionCosts}
+        <tr><td colspan="3"><strong>Subtotal before tax</strong></td><td class="num"><strong>${formatMoney(calc.subtotalBeforeTax)}</strong></td></tr></tbody></table>` : ''}
       ${e.proposalScopeNarrative || e.scopeNotes ? `<h3>Scope of work</h3><div class="pre">${esc(e.proposalScopeNarrative || e.scopeNotes)}</div>` : ''}
       <h3>Pricing</h3>
-      <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Price</th></tr></thead><tbody>${rows}
-        <tr><td colspan="2">Sales tax</td><td class="num">${formatMoney(calc.taxAmount)}</td></tr>
-        ${coRows ? `<tr><td colspan="3"><strong>Approved change orders</strong></td></tr>${coRows}` : ''}
-        <tr><td colspan="2"><strong>Total</strong></td><td class="num"><strong>${formatMoney(total)}</strong></td></tr></tbody></table>
+      <table><thead><tr><th>Description</th><th>Item #</th><th class="num">Qty</th><th class="num">Price</th></tr></thead><tbody>${rows}
+        <tr><td colspan="3">Sales tax</td><td class="num">${formatMoney(calc.taxAmount)}</td></tr>
+        ${coRows ? `<tr><td colspan="4"><strong>Approved change orders</strong></td></tr>${coRows}` : ''}
+        <tr><td colspan="3"><strong>Total</strong></td><td class="num"><strong>${formatMoney(total)}</strong></td></tr></tbody></table>
       <h3>Payment schedule</h3>
       <table>${paymentSchedule(total).map((p) => `<tr><td><strong>${p.title} (${p.pct})</strong><div class="muted small">${p.detail}</div></td><td class="num">${formatMoney(p.amount)}</td></tr>`).join('')}</table>
       <p class="small muted">Proposal valid for ${EXPIRY_DAYS} days from date above. By signing below, the client approves the scope of work, total contract pricing, payment schedule, and any listed site verification items.</p>

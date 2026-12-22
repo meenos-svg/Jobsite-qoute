@@ -34,6 +34,7 @@ main button.ghost, main .btn.ghost { border-color: var(--line); background: #fff
 input[type=search], select { font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 input[type=search] { min-width: 260px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
+tr.section td { background: #f1f5f9; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em;
   padding: 8px 10px; border-bottom: 1px solid var(--line); }
 td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }

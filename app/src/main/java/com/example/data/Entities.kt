@@ -234,6 +234,10 @@ data class EstimateLineItemEntity(
     val matchedLowesItemNumber: String?
         get() = matchedSkuCode?.trim()?.takeIf { it.isNotBlank() }
 
+    /** Store SKU / item number for the client's copy. Our own CUSTOM-XXXX codes mean nothing in a store, so they stay off. */
+    val clientItemNumber: String?
+        get() = matchedLowesItemNumber?.takeUnless { PriceBookIdNormalizer.isCustomId(it) }
+
     fun confidenceLevel(): ConfidenceLevel = ConfidenceLevel.fromWire(confidence)
 }
 
