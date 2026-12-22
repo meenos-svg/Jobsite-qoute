@@ -16,11 +16,15 @@ data class BlueprintAnswers(
     /** front, left or right: where the stair openings go in the guard. */
     val stairSide: String = "front",
     /** true when the house is on the other pair of sides than the quote read (width and depth swap). */
-    val swapSides: Boolean = false
+    val swapSides: Boolean = false,
+    /** Posts under each beam typed here, by level index (the designer's number from his span chart). */
+    val beamPosts: Map<Int, Int> = emptyMap()
 ) {
-    /** The plan with the house on the side picked here. */
-    fun applyTo(plan: DeckPlan): DeckPlan = if (!swapSides) plan
-        else plan.copy(levels = plan.levels.map { it.copy(widthFt = it.depthFt, depthFt = it.widthFt) })
+    /** The plan with the house on the side picked here and the beam posts typed here. */
+    fun applyTo(plan: DeckPlan): DeckPlan = plan.copy(levels = plan.levels.mapIndexed { i, l ->
+        val turned = if (swapSides) l.copy(widthFt = l.depthFt, depthFt = l.widthFt) else l
+        beamPosts[i]?.let { turned.copy(beamPosts = it) } ?: turned
+    })
     /** The facts with these answers in. */
     fun apply(f: DeckFacts): DeckFacts = f.copy(structuralPost = structuralPost, railSectionsFt = railSectionsFt, balusterGapIn = balusterGapIn)
 
@@ -42,6 +46,14 @@ data class BlueprintAnswers(
     }
 
     companion object {
+        /** The levels whose beams carry posts (stacked levels share the tallest one's), as (index, level). */
+        fun postLevels(plan: DeckPlan): List<Pair<Int, DeckPlan.Level>> {
+            val stacked = plan.sharedPosts && plan.levels.size > 1 &&
+                plan.levels.all { it.widthFt == plan.levels[0].widthFt && it.depthFt == plan.levels[0].depthFt }
+            val all = plan.levels.withIndex().map { it.index to it.value }
+            return if (stacked) listOf(all.maxBy { it.second.heightFt }) else all
+        }
+
         fun from(f: DeckFacts) = BlueprintAnswers(f.structuralPost, f.railSectionsFt, f.balusterGapIn)
 
         /** "6, 8" or "6 and 8 ft" -> [6, 8]; null if no length 2-20 ft is in it. */

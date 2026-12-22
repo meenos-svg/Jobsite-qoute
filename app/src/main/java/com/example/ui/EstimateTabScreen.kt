@@ -1460,6 +1460,9 @@ fun EstimateTabScreen(
             widthFt = plan.levels.firstOrNull()?.widthFt ?: 0.0,
             depthFt = plan.levels.firstOrNull()?.depthFt ?: 0.0,
             attached = plan.levels.firstOrNull()?.attached ?: true,
+            beamLevels = com.example.domain.BlueprintAnswers.postLevels(plan).map { (i, l) ->
+                BeamAsk(i, "${l.name} beam" + if (l.attached) "" else " (each of 2)", l.beamPosts, com.example.domain.DeckTakeoff.guessPostsPerBeam(l))
+            },
             onClose = { blueprintAsk = null },
             onDraw = { answers, save ->
                 blueprintAsk = null

@@ -34,7 +34,12 @@ data class DeckPlan(
         /** Joist and beam lumber: nominal depth, 6 to 12 (2x8 = 8). */
         val joist: Int = 8,
         val beam: Int = 8,
-        val beamPlies: Int = 2
+        val beamPlies: Int = 2,
+        /**
+         * Posts under each beam, the designer's call from a span chart for the load (Phillip 22 Dec: "spacing is what
+         * the designer decides"). Null = not set yet: the takeoff only guesses and the check won't change beam posts.
+         */
+        val beamPosts: Int? = null
     ) {
         val areaSqFt: Double get() = widthFt * depthFt
     }
@@ -50,7 +55,7 @@ data class DeckPlan(
         append("${decking.label} decking, ${railing.label.lowercase()} railing. ")
         append(levels.joinToString("; ") { l ->
             "${l.name} ${n(l.widthFt)}x${n(l.depthFt)} ft at ${n(l.heightFt)} ft" + (if (l.attached) "" else " (freestanding)") +
-                ", 2x${l.joist} joists, ${l.beamPlies}-2x${l.beam} beam"
+                ", 2x${l.joist} joists, ${l.beamPlies}-2x${l.beam} beam" + (l.beamPosts?.let { " on $it posts" } ?: ", posts per beam not set")
         })
         if (flights.isNotEmpty()) append(". ${flights.size} stair flight${if (flights.size == 1) "" else "s"} (${flights.joinToString(" + ") { n(it.riseFt) + " ft" }} rise, ${n(flights.first().widthFt)} ft wide)")
         if (landings.isNotEmpty()) append(". Landing ${landings.joinToString { "${n(it.widthFt)}x${n(it.depthFt)} ft at ${n(it.heightFt)} ft" }}")
@@ -63,7 +68,7 @@ data class DeckPlan(
         appendLine("shared|$sharedPosts")
         appendLine("decking|${decking.word}")
         appendLine("railing|${railing.word}")
-        levels.forEach { appendLine("level|${it.name.replace("|", " ")}|${it.widthFt}|${it.depthFt}|${it.heightFt}|${it.attached}|${it.joist}|${it.beam}|${it.beamPlies}") }
+        levels.forEach { appendLine("level|${it.name.replace("|", " ")}|${it.widthFt}|${it.depthFt}|${it.heightFt}|${it.attached}|${it.joist}|${it.beam}|${it.beamPlies}|${it.beamPosts ?: ""}") }
         flights.forEach { appendLine("flight|${it.riseFt}|${it.widthFt}|${it.to.replace("|", " ")}") }
         landings.forEach { appendLine("landing|${it.widthFt}|${it.depthFt}|${it.heightFt}") }
     }
@@ -88,7 +93,7 @@ data class DeckPlan(
                     "decking" -> decking = DeckFacts.Decking.of(p.getOrNull(1))
                     "railing" -> railing = DeckFacts.Railing.of(p.getOrNull(1))
                     "level" -> if (d(2) != null && d(3) != null && d(4) != null) levels += Level(
-                        p[1], d(2)!!, d(3)!!, d(4)!!, p.getOrNull(5) != "false", i(6) ?: 8, i(7) ?: 8, i(8) ?: 2
+                        p[1], d(2)!!, d(3)!!, d(4)!!, p.getOrNull(5) != "false", i(6) ?: 8, i(7) ?: 8, i(8) ?: 2, i(9)?.takeIf { it in 2..20 }
                     )
                     "flight" -> d(1)?.let { flights += Flight(it, d(2) ?: 3.0, p.getOrNull(3).orEmpty()) }
                     "landing" -> if (d(1) != null && d(2) != null && d(3) != null) landings += Landing(d(1)!!, d(2)!!, d(3)!!)

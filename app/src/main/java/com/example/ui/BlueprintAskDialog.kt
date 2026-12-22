@@ -40,6 +40,8 @@ fun BlueprintAskDialog(
     widthFt: Double = 0.0,
     depthFt: Double = 0.0,
     attached: Boolean = true,
+    /** Levels whose beams carry posts: (index, name, posts per beam set in the plan or null, rough guess). */
+    beamLevels: List<BeamAsk> = emptyList(),
     onDraw: (BlueprintAnswers, Boolean) -> Unit,
     onClose: () -> Unit
 ) {
@@ -47,6 +49,8 @@ fun BlueprintAskDialog(
     var sections by remember { mutableStateOf(a.railSectionsFt.joinToString(", ")) }
     var gap by remember { mutableStateOf(DeckBlueprintText.n(a.balusterGapIn)) }
     var save by remember { mutableStateOf(true) }
+    var posts by remember { mutableStateOf(beamLevels.associate { it.index to (it.set?.toString() ?: "") }) }
+    val postsOk = beamLevels.all { b -> posts[b.index]?.toIntOrNull()?.let { it in 2..20 } == true }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Before Verax draws it") },
@@ -60,6 +64,14 @@ fun BlueprintAskDialog(
                         FilterChip(a.swapSides, { a = a.copy(swapSides = true) }, { Text("${n(depthFt)} ft side") })
                     }
                     Text("That side has the ledger and sits at the top of the drawing.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (beamLevels.isNotEmpty()) {
+                    Text("Posts under each beam", style = MaterialTheme.typography.titleSmall)
+                    Text("Your call from the span chart for the load. Not a rule: it's asked every job.", style = MaterialTheme.typography.bodySmall)
+                    for (b in beamLevels) OutlinedTextField(posts[b.index].orEmpty(), { t ->
+                        posts = posts + (b.index to t)
+                        a = a.copy(beamPosts = posts.mapNotNull { (k, v) -> v.toIntOrNull()?.takeIf { it in 2..20 }?.let { k to it } }.toMap())
+                    }, label = { Text(b.name) }, placeholder = { Text("rough guess ${b.guess}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 Text("Structural posts (hold up the beams; rail posts are separate)", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -89,10 +101,13 @@ fun BlueprintAskDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onDraw(a, save) }) { Text("Draw it") } },
+        confirmButton = { TextButton(onClick = { onDraw(a, save) }, enabled = postsOk) { Text("Draw it") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
     )
 }
+
+/** One beam the blueprint asks about. */
+data class BeamAsk(val index: Int, val name: String, val set: Int?, val guess: Int)
 
 internal object DeckBlueprintText {
     fun n(v: Double): String = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()

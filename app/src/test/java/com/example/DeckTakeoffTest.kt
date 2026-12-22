@@ -100,7 +100,8 @@ class DeckTakeoffTest {
     @Test
     fun checkFindsWhatTheQuoteMissed() {
         val lines = quote()
-        val plan = DeckPlanReader.read(lines)
+        // the designer's posts per beam (his span chart): 3
+        val plan = DeckPlanReader.read(lines)!!.let { p -> p.copy(levels = p.levels.map { it.copy(beamPosts = 3) }) }
         val book = listOf(
             PriceBookItemEntity("1", "Simpson 4x4 Post Base 10-pack", "Hardware", "each", 105.58, 0.0),
             PriceBookItemEntity("2", "4-in x 4-in x 10-ft Ground-Contact PT Lumber", "Framing", "board", 19.98, 0.0)
@@ -158,7 +159,7 @@ class DeckTakeoffTest {
     fun applyTwiceChangesNothingTheSecondTime() {
         for (withPlan in listOf(true, false)) {
             var lines = quote()
-            val plan = DeckPlanReader.read(lines)
+            val plan = DeckPlanReader.read(lines)!!.let { p -> p.copy(levels = p.levels.map { it.copy(beamPosts = 3) }) }
             val first = DeckChecker.check(lines, "", "", emptyList(), DeckFacts.DEFAULT, plan)
             assertTrue(first.hasFixes)
             lines = applyFixes(lines, first)
@@ -166,6 +167,25 @@ class DeckTakeoffTest {
             val again = DeckChecker.check(lines, "", "", emptyList(), DeckFacts.DEFAULT, if (withPlan) plan else DeckPlanReader.read(lines))
             assertEquals("saved plan=$withPlan", emptyList<String>(), leftOver(again))
         }
+    }
+
+    @Test
+    fun beamPostsAreHisCall() {
+        val lines = quote()
+        val plan = DeckPlanReader.read(lines)!!
+        assertNull(plan.levels[0].beamPosts)
+        // not set: the takeoff only guesses, says so, and the check leaves beam posts and footings alone
+        val t = DeckTakeoff.compute(plan)
+        assertTrue(t.posts.first().guessed)
+        assertTrue(t.warnings.any { it.contains("posts per beam isn't set") })
+        val r = DeckChecker.check(lines, "", "", emptyList(), DeckFacts.DEFAULT, plan)
+        assertFalse(r.updates.any { it.itemName.startsWith("6-in x 6-in x 16-ft") })
+        assertFalse(r.updates.any { it.itemName.startsWith("Excavation") })
+        // set (Phillip's tall deck: a third post in the middle stops the sway): it counts, kept with the plan
+        val set = plan.copy(levels = plan.levels.map { it.copy(beamPosts = 3) })
+        assertEquals(3, DeckTakeoff.compute(set).posts.first().count)
+        assertEquals(3, DeckPlan.parse(set.encode())!!.levels[0].beamPosts)
+        assertEquals(3.0, DeckChecker.check(lines, "", "", emptyList(), DeckFacts.DEFAULT, set).updates.single { it.itemName.startsWith("6-in x 6-in x 16-ft") }.newQty, 0.0)
     }
 
     @Test
