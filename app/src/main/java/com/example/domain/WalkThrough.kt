@@ -26,7 +26,9 @@ data class WalkSheet(
         /** What's in the boxes, by [F] name. */
         val boxes: Map<String, String> = emptyMap(),
         val extras: List<Extra> = emptyList(),
-        val notes: String = ""
+        val notes: String = "",
+        /** Stays the same when the room is renamed; pictures are filed under it. */
+        val id: String = ""
     ) {
         operator fun get(f: F): String = boxes[f.name].orEmpty().trim()
         fun on(f: F): Boolean = this[f] == YES
@@ -67,8 +69,11 @@ data class WalkSheet(
         var n = 2
         while (name.lowercase(Locale.US) in taken) name = "$base ${n++}"
         val extras = if (base.contains("bath", ignoreCase = true)) listOf("Tub or shower", "Toilet", "Vanity", "Exhaust fan").map { Extra(it) } else emptyList()
-        return copy(rooms = rooms + Room(name, extras = extras))
+        return copy(rooms = rooms + Room(name, extras = extras, id = newId()))
     }
+
+    /** Gives an id to rooms saved before rooms had one. */
+    fun withIds(): WalkSheet = if (rooms.none { it.id.isBlank() }) this else copy(rooms = rooms.map { if (it.id.isBlank()) it.copy(id = newId()) else it })
 
     val isBlank: Boolean get() = rooms.all { it.isBlank } && extras.all { it.value.isBlank() } && job.isEmpty()
 
@@ -77,6 +82,7 @@ data class WalkSheet(
         extras.forEach { appendLine("jobbox\t${esc(it.label)}\t${esc(it.value)}") }
         rooms.forEach { r ->
             appendLine("room\t${esc(r.name)}")
+            if (r.id.isNotBlank()) appendLine("id\t${esc(r.id)}")
             r.tasks.forEach { appendLine("task\t${it.name}") }
             r.boxes.forEach { (k, v) -> appendLine("box\t$k\t${esc(v)}") }
             r.extras.forEach { appendLine("extra\t${esc(it.label)}\t${esc(it.value)}") }
@@ -88,6 +94,7 @@ data class WalkSheet(
         const val YES = "yes"
         val ROOM_KINDS = listOf("Room", "Bedroom", "Bathroom", "Kitchen", "Living room", "Dining room", "Hall", "Closet", "Laundry", "Basement", "Garage", "Outside")
 
+        private fun newId() = java.util.UUID.randomUUID().toString()
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\t", " ").replace("\r", "").replace("\n", "\\n")
         private fun unesc(s: String) = Regex("""\\(.)""").replace(s) { if (it.groupValues[1] == "n") "\n" else it.groupValues[1] }
 
@@ -103,6 +110,7 @@ data class WalkSheet(
                     "job" -> sheet = sheet.copy(job = sheet.job + (a to b))
                     "jobbox" -> sheet = sheet.copy(extras = sheet.extras + Extra(a, b))
                     "room" -> sheet = sheet.copy(rooms = sheet.rooms + Room(a))
+                    "id" -> last { it.copy(id = a) }
                     "task" -> Task.entries.firstOrNull { it.name == a }?.let { t -> last { it.copy(tasks = it.tasks + t) } }
                     "box" -> last { it.copy(boxes = it.boxes + (a to b)) }
                     "extra" -> last { it.copy(extras = it.extras + Extra(a, b)) }

@@ -5,6 +5,7 @@ import com.example.data.PriceBookItemEntity
 import com.example.domain.DeckCheckResult
 import com.example.domain.RoomPlan
 import com.example.domain.RoomTakeoff
+import com.example.domain.RoomPhotos
 import com.example.domain.WalkBuilder
 import com.example.domain.WalkNotes
 import com.example.domain.WalkNumbers
@@ -272,5 +273,21 @@ class WalkThroughTest {
             assertTrue(proper, hear(proper).second.isNotEmpty())
             assertEquals("$proper / $broken", hear(proper), hear(broken))
         }
+    }
+
+    @Test
+    fun roomPicturesKeepTheirNoteWhenTheRoomIsRenamed() {
+        assertEquals("Kitchen: rot under the window", RoomPhotos.caption("Kitchen", " rot under the window "))
+        assertEquals("Kitchen", RoomPhotos.caption("Kitchen", ""))
+        assertEquals("rot", RoomPhotos.note("Kitchen: rot", "Kitchen"))
+        assertEquals("", RoomPhotos.note("Kitchen", "Kitchen"))
+        assertEquals("Bedroom 2: rot", RoomPhotos.note("Bedroom 2: rot", "Bedroom"))
+        assertEquals("rot", RoomPhotos.note("rot", null))
+        val tags = mapOf(4L to RoomPhotos.Tag("a", "Hall, up"), 9L to RoomPhotos.Tag("b", ""))
+        assertEquals(tags, RoomPhotos.parse(RoomPhotos.encode(tags)))
+        assertTrue(RoomPhotos.parse("").isEmpty())
+        val old = WalkSheet.parse("room\tHall\nroom\tDen").withIds()
+        assertEquals(2, old.rooms.map { it.id }.filter { it.isNotBlank() }.toSet().size)
+        assertEquals(old, WalkSheet.parse(old.encode()).withIds())
     }
 }
