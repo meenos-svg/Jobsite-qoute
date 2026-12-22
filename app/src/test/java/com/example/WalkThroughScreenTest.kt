@@ -126,12 +126,12 @@ class WalkThroughScreenTest {
         rule.onNodeWithTag("walk_task_OPENINGS").performScrollTo().performClick()
         rule.onNodeWithTag("walk_add_door").performScrollTo().performClick()
         rule.onNodeWithText("Interior door").performScrollTo().performClick()
-        rule.onNodeWithText("6-8 tall").performScrollTo().performClick()
+        rule.onNodeWithText("80 in tall").performScrollTo().performClick()
         rule.onNodeWithTag("walk_swing_left").performScrollTo().performClick()
         rule.onNodeWithTag("walk_door_again_0").performScrollTo().performClick()
         assertEquals(List(2) { WalkSheet.Door("interior", "", "80", "left") }, saved.rooms[0].doors)
         // a 78 in door there now: yes is stock and more framing, no is custom
-        rule.onAllNodesWithTag("walk_box_Height now")[0].performScrollTo().performTextInput("78")
+        rule.onAllNodesWithTag("walk_box_Height now (in)")[0].performScrollTo().performTextInput("78")
         assertTrue(saved.rooms[0].doors[0].grows)
         rule.onNodeWithTag("walk_expand_no").performScrollTo().performClick()
         assertTrue(saved.rooms[0].doors[0].let { it.custom && it.height == "78" && !it.grows })
@@ -140,7 +140,17 @@ class WalkThroughScreenTest {
         rule.onNodeWithTag("walk_expand_yes").performScrollTo().performClick()
         assertTrue(saved.rooms[0].doors[0].let { it.height == "80" && it.grows })
         rule.onNodeWithTag("walk_wall_brick").performScrollTo().performClick()
-        rule.onNodeWithTag("walk_box_Lintel size").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("walk_box_Lintel: what it is, size and length").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("New outlet (3)").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun theSizeThereNowMovesOutOfTheNewDoor() {
+        var saved = WalkSheet(listOf(WalkSheet.Room("Living room", setOf(WalkSheet.Task.OPENINGS), doors = listOf(WalkSheet.Door("exterior", "32", "78")))))
+        rule.setContent { WalkThroughContent("", saved, { saved = it }, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {}) }
+        rule.onNodeWithTag("walk_that_is_now").performScrollTo().performClick()
+        assertEquals("78" to "", saved.rooms[0].doors[0].let { it.nowHeight to it.height })
+        rule.onNodeWithTag("walk_expand_yes").performScrollTo().performClick()
+        assertTrue(saved.rooms[0].doors[0].let { it.height == "80" && it.grows })
     }
 }
