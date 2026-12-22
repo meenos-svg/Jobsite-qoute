@@ -3775,79 +3775,128 @@ class JobSiteViewModel(
             _pendingScopeModification.value = null
             return
         }
+        viewModelScope.launch { commitScopeModification(current, pending) }
+    }
+
+    /** Writes [pending] to the quote's lines. The caller has checked permission and locks. */
+    private suspend fun commitScopeModification(current: EstimateEntity, pending: PendingScopeModification) {
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
+        val existingLines = repository.getLineItemsSnapshot(current.id)
+        val existingById = existingLines.associateBy { it.id }
 
-        viewModelScope.launch {
-            val existingLines = repository.getLineItemsSnapshot(current.id)
-            val existingById = existingLines.associateBy { it.id }
-
-            // 1. Apply surgical quantity / labor updates ONLY to matched existing lines
-            var updatedCount = 0
-            pending.updates.forEach { upd ->
-                val target = existingById[upd.lineItemId] ?: return@forEach
-                val swapped = upd.newItemName?.takeIf { it.isNotBlank() && it != target.itemName }
-                repository.updateLineItem(
-                    target.copy(
-                        qty = upd.newQty.coerceAtLeast(0.01),
-                        laborHours = upd.newLaborHours.coerceAtLeast(0.0),
-                        itemName = swapped ?: target.itemName,
-                        unitMaterialCost = upd.newUnitMaterialCost?.coerceAtLeast(0.0) ?: target.unitMaterialCost,
-                        // A swapped product no longer matches the old Price Book item
-                        matchedSkuCode = if (swapped != null) null else target.matchedSkuCode,
-                        // keep what the line was for ("landing posts") so the next check still knows it
-                        verificationNote = if (swapped != null && upd.reason.isNotBlank())
-                            listOf(target.verificationNote, upd.reason).filter { it.isNotBlank() }.joinToString(" ") else target.verificationNote,
-                        needsVerification = target.needsVerification || swapped != null
-                    )
+        // 1. Apply surgical quantity / labor updates ONLY to matched existing lines
+        var updatedCount = 0
+        pending.updates.forEach { upd ->
+            val target = existingById[upd.lineItemId] ?: return@forEach
+            val swapped = upd.newItemName?.takeIf { it.isNotBlank() && it != target.itemName }
+            repository.updateLineItem(
+                target.copy(
+                    qty = upd.newQty.coerceAtLeast(0.01),
+                    laborHours = upd.newLaborHours.coerceAtLeast(0.0),
+                    itemName = swapped ?: target.itemName,
+                    unitMaterialCost = upd.newUnitMaterialCost?.coerceAtLeast(0.0) ?: target.unitMaterialCost,
+                    // A swapped product no longer matches the old Price Book item
+                    matchedSkuCode = if (swapped != null) null else target.matchedSkuCode,
+                    // keep what the line was for ("landing posts") so the next check still knows it
+                    verificationNote = if (swapped != null && upd.reason.isNotBlank())
+                        listOf(target.verificationNote, upd.reason).filter { it.isNotBlank() }.joinToString(" ") else target.verificationNote,
+                    needsVerification = target.needsVerification || swapped != null
                 )
-                updatedCount++
-            }
-
-            // 2. Append brand-new items at the end without touching existing line order
-            var nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
-            val newEntities = pending.additions.map { add ->
-                EstimateLineItemEntity(
-                    estimateId = current.id,
-                    category = add.category,
-                    itemName = add.itemName,
-                    qty = add.qty.coerceAtLeast(0.01),
-                    unit = add.unit.ifBlank { "each" },
-                    wastePct = add.wastePct.coerceIn(0.0, 100.0),
-                    unitMaterialCost = add.unitMaterialCost.coerceAtLeast(0.0),
-                    laborHours = add.laborHours.coerceAtLeast(0.0),
-                    confidence = add.confidence.wireValue,
-                    needsVerification = add.needsVerification,
-                    verificationNote = add.verificationNote,
-                    matchedSkuCode = add.matchedSkuCode,
-                    sortOrder = nextOrder++
-                )
-            }
-            if (newEntities.isNotEmpty()) {
-                repository.addLineItems(newEntities)
-            }
-
-            repository.touchEstimateAttribution(current.id, actorName, actorUid)
-            _pendingScopeModification.value = null
-            _scopeModifyAiState.value = AiTaskState.Idle
-
-            // Name what changed, so a check's Apply isn't a mystery
-            fun names(all: List<String>) = all.map { it.substringBefore(" (").take(40) }.let { n ->
-                if (n.size <= 3) n.joinToString(", ") else n.take(3).joinToString(", ") + " and ${n.size - 3} more"
-            }
-            val summaryParts = buildList {
-                if (newEntities.isNotEmpty()) add("Added ${newEntities.size}: ${names(newEntities.map { it.itemName })}")
-                if (updatedCount > 0) add("Changed $updatedCount: ${names(pending.updates.filter { existingById.containsKey(it.lineItemId) }.map { it.newItemName ?: it.itemName })}")
-            }
-            _snackbarEvents.tryEmit(
-                if (summaryParts.isNotEmpty()) {
-                    summaryParts.joinToString(" • ")
-                } else {
-                    "No changes applied."
-                }
             )
-            // Catch what the AI tends to skip (caps, guard posts, tall 4x4s, short rails)
-            if (pending.instruction != "Deck check") runDeckCheck(estimateId = current.id, auto = true)
+            updatedCount++
+        }
+
+        // 2. Append brand-new items at the end without touching existing line order
+        var nextOrder = (existingLines.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val newEntities = pending.additions.map { add ->
+            EstimateLineItemEntity(
+                estimateId = current.id,
+                category = add.category,
+                itemName = add.itemName,
+                qty = add.qty.coerceAtLeast(0.01),
+                unit = add.unit.ifBlank { "each" },
+                wastePct = add.wastePct.coerceIn(0.0, 100.0),
+                unitMaterialCost = add.unitMaterialCost.coerceAtLeast(0.0),
+                laborHours = add.laborHours.coerceAtLeast(0.0),
+                confidence = add.confidence.wireValue,
+                needsVerification = add.needsVerification,
+                verificationNote = add.verificationNote,
+                matchedSkuCode = add.matchedSkuCode,
+                sortOrder = nextOrder++
+            )
+        }
+        if (newEntities.isNotEmpty()) {
+            repository.addLineItems(newEntities)
+        }
+
+        repository.touchEstimateAttribution(current.id, actorName, actorUid)
+        _pendingScopeModification.value = null
+        _scopeModifyAiState.value = AiTaskState.Idle
+
+        // Name what changed, so a check's Apply isn't a mystery
+        fun names(all: List<String>) = all.map { it.substringBefore(" (").take(40) }.let { n ->
+            if (n.size <= 3) n.joinToString(", ") else n.take(3).joinToString(", ") + " and ${n.size - 3} more"
+        }
+        val summaryParts = buildList {
+            if (newEntities.isNotEmpty()) add("Added ${newEntities.size}: ${names(newEntities.map { it.itemName })}")
+            if (updatedCount > 0) add("Changed $updatedCount: ${names(pending.updates.filter { existingById.containsKey(it.lineItemId) }.map { it.newItemName ?: it.itemName })}")
+        }
+        _snackbarEvents.tryEmit(
+            if (summaryParts.isNotEmpty()) {
+                summaryParts.joinToString(" • ")
+            } else {
+                "No changes applied."
+            }
+        )
+        // Catch what the AI tends to skip (caps, guard posts, tall 4x4s, short rails)
+        if (pending.instruction != "Deck check" && pending.instruction != com.example.domain.WalkResult.INSTRUCTION) runDeckCheck(estimateId = current.id, auto = true)
+    }
+
+    // ---- Walk-through ----
+
+    fun walkSheet(estimateId: Long): com.example.domain.WalkSheet = com.example.data.DeckPlanStore.loadWalk(estimateId)
+
+    fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) = com.example.data.DeckPlanStore.saveWalk(estimateId, sheet)
+
+    /** The scope and counts from the walk-through, against what's already on the quote. Changes nothing. */
+    suspend fun reviewWalk(estimateId: Long, sheet: com.example.domain.WalkSheet): com.example.domain.WalkResult {
+        val lines = repository.getLineItemsSnapshot(estimateId)
+        val book = repository.getPriceBookSnapshot()
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.domain.WalkBuilder.build(sheet, lines, book) }
+    }
+
+    /**
+     * Puts the walk-through on the quote: its lines, its part of the scope notes, and the client's scope of work when
+     * there is none yet (or the last one came from the walk-through). A scope written by hand or by AI is left alone.
+     */
+    fun addWalkToQuote(estimateId: Long, sheet: com.example.domain.WalkSheet, onNotes: (String) -> Unit) {
+        if (!requireAdminPermission("add the walk-through to the quote")) return
+        if (isQuoteLocked(estimateId)) return
+        viewModelScope.launch {
+            val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == estimateId } ?: return@launch
+            val result = reviewWalk(estimateId, sheet)
+            val store = com.example.data.DeckPlanStore
+            // The quote checks work from the same plans
+            result.framePlan?.let { store.saveFrame(estimateId, it) }
+            result.roomPlan?.let { store.saveRooms(estimateId, it) }
+            result.doorPlan?.let { store.saveDoor(estimateId, it) }
+            result.floorPlan?.let { store.saveFloor(estimateId, it) }
+            if (result.hasLines) commitScopeModification(estimate, result.toPending(estimateId))
+            val now = repository.getAllEstimatesSnapshot().firstOrNull { it.id == estimateId } ?: return@launch
+            val written = com.example.domain.ScopeFreshness.strip(now.proposalScopeNarrative).trim()
+            val ours = written.isBlank() || written == store.loadWalkScope(estimateId).trim()
+            val notes = com.example.domain.WalkNotes.put(now.scopeNotes, sheet, result)
+            repository.updateEstimate(now.copy(
+                scopeNotes = notes,
+                proposalScopeNarrative = if (ours) com.example.domain.ScopeFreshness.stamp(result.scope, repository.getLineItemsSnapshot(estimateId)) else now.proposalScopeNarrative,
+                lastUpdatedByName = resolveCurrentUserDisplayLabel(), lastUpdatedByUid = resolveCurrentActorUid()
+            ))
+            if (ours) store.saveWalkScope(estimateId, result.scope)
+            onNotes(notes)
+            _snackbarEvents.tryEmit(
+                if (ours) "Walk-through is on the quote, scope of work written." else "Walk-through is on the quote. The scope of work you already had was left alone."
+            )
         }
     }
 

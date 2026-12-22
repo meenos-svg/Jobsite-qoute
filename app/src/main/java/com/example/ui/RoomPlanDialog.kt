@@ -45,11 +45,11 @@ fun RoomPlanDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("What the job covers", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(plan.drywallWalls, { plan = plan.copy(drywallWalls = !plan.drywallWalls) }, label = { Text("Drywall walls") })
-                    FilterChip(plan.drywallCeilings, { plan = plan.copy(drywallCeilings = !plan.drywallCeilings) }, label = { Text("Drywall ceilings") })
-                    FilterChip(plan.paintWalls, { plan = plan.copy(paintWalls = !plan.paintWalls) }, label = { Text("Paint walls") })
-                    FilterChip(plan.paintCeilings, { plan = plan.copy(paintCeilings = !plan.paintCeilings) }, label = { Text("Paint ceilings") })
-                    FilterChip(plan.paintTrim, { plan = plan.copy(paintTrim = !plan.paintTrim) }, label = { Text("Paint trim") })
+                    FilterChip(plan.drywallWalls, { plan = plan.copy(drywallWalls = !plan.drywallWalls, rooms = plan.rooms.map { it.copy(drywallWalls = null) }) }, label = { Text("Drywall walls") })
+                    FilterChip(plan.drywallCeilings, { plan = plan.copy(drywallCeilings = !plan.drywallCeilings, rooms = plan.rooms.map { it.copy(drywallCeiling = null) }) }, label = { Text("Drywall ceilings") })
+                    FilterChip(plan.paintWalls, { plan = plan.copy(paintWalls = !plan.paintWalls, rooms = plan.rooms.map { it.copy(paintWalls = null) }) }, label = { Text("Paint walls") })
+                    FilterChip(plan.paintCeilings, { plan = plan.copy(paintCeilings = !plan.paintCeilings, rooms = plan.rooms.map { it.copy(paintCeiling = null) }) }, label = { Text("Paint ceilings") })
+                    FilterChip(plan.paintTrim, { plan = plan.copy(paintTrim = !plan.paintTrim, rooms = plan.rooms.map { it.copy(paintTrim = null) }) }, label = { Text("Paint trim") })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IntBox("Coats", plan.coats) { plan = plan.copy(coats = it.coerceIn(1, 4)) }

@@ -28,15 +28,31 @@ data class RoomPlan(
         val heightFt: Double = 8.0,
         val ceiling: Boolean = true,
         val doors: Int = 1,
-        val windows: Int = 1
+        val windows: Int = 1,
+        /** This room's own work, when rooms differ (from the walk-through). Null = what the whole plan says. */
+        val drywallWalls: Boolean? = null,
+        val drywallCeiling: Boolean? = null,
+        val paintWalls: Boolean? = null,
+        val paintCeiling: Boolean? = null,
+        val paintTrim: Boolean? = null,
+        /** Board that isn't whole walls: patches, or both sides of a new wall. A room with only this needs no size. */
+        val patchSqFt: Double = 0.0
     ) {
+        internal val hasSize: Boolean get() = lengthFt > 0 && widthFt > 0 && heightFt > 0
+
         val perimeterFt: Double get() = 2 * (lengthFt + widthFt)
         val wallSqFt: Double get() = (perimeterFt * heightFt - doors * RoomTakeoff.Rules.DOOR_SQFT - windows * RoomTakeoff.Rules.WINDOW_SQFT).coerceAtLeast(0.0)
         val ceilingSqFt: Double get() = if (ceiling) lengthFt * widthFt else 0.0
     }
 
-    val isUsable: Boolean get() = rooms.isNotEmpty() && rooms.all { it.lengthFt > 0 && it.widthFt > 0 && it.heightFt > 0 }
-    val hasDrywall: Boolean get() = drywallWalls || drywallCeilings
+    val isUsable: Boolean get() = rooms.isNotEmpty() && rooms.all { it.hasSize || it.patchSqFt > 0 }
+    val hasDrywall: Boolean get() = drywallWalls || drywallCeilings || rooms.any { it.patchSqFt > 0 }
+
+    fun drywallWalls(r: Room) = r.drywallWalls ?: drywallWalls
+    fun drywallCeiling(r: Room) = r.drywallCeiling ?: drywallCeilings
+    fun paintWalls(r: Room) = r.paintWalls ?: paintWalls
+    fun paintCeiling(r: Room) = r.paintCeiling ?: paintCeilings
+    fun paintTrim(r: Room) = r.paintTrim ?: paintTrim
     val hasPaint: Boolean get() = paintWalls || paintCeilings || paintTrim
 
     fun summary(): String {
@@ -45,13 +61,17 @@ data class RoomPlan(
             if (drywallWalls || drywallCeilings) add("drywall " + listOfNotNull("walls".takeIf { drywallWalls }, "ceilings".takeIf { drywallCeilings }).joinToString(" and "))
             if (hasPaint) add("paint " + listOfNotNull("walls".takeIf { paintWalls }, "ceilings".takeIf { paintCeilings }, "trim".takeIf { paintTrim }).joinToString(", ") + " ($coats coats)")
         }.joinToString("; ")
-        return rooms.joinToString("; ") { "${it.name} ${n(it.lengthFt)}x${n(it.widthFt)} ft, ${n(it.heightFt)} ft walls" + if (it.ceiling) "" else ", no ceiling" } +
+        return rooms.joinToString("; ") {
+            it.name + (if (it.hasSize) " ${n(it.lengthFt)}x${n(it.widthFt)} ft, ${n(it.heightFt)} ft walls" + (if (it.ceiling) "" else ", no ceiling") else "") +
+                (if (it.patchSqFt > 0) ", ${n(it.patchSqFt)} sq ft of patches and new-wall board" else "")
+        } +
             ". " + what.replaceFirstChar { it.uppercase() } + "."
     }
 
     fun encode(): String = buildString {
         appendLine("do|$drywallWalls|$drywallCeilings|$paintWalls|$paintCeilings|$paintTrim|$coats")
-        rooms.forEach { appendLine("room|${it.name.replace("|", " ")}|${it.lengthFt}|${it.widthFt}|${it.heightFt}|${it.ceiling}|${it.doors}|${it.windows}") }
+        rooms.forEach { appendLine("room|${it.name.replace("|", " ")}|${it.lengthFt}|${it.widthFt}|${it.heightFt}|${it.ceiling}|${it.doors}|${it.windows}" +
+            listOf(it.drywallWalls, it.drywallCeiling, it.paintWalls, it.paintCeiling, it.paintTrim).joinToString("") { b -> "|" + (b ?: "") } + "|${it.patchSqFt}") }
     }
 
     companion object {
@@ -68,7 +88,9 @@ data class RoomPlan(
                         val l = p.getOrNull(2)?.toDoubleOrNull()
                         val w = p.getOrNull(3)?.toDoubleOrNull()
                         if (l != null && w != null) rooms += Room(p[1], l, w, p.getOrNull(4)?.toDoubleOrNull() ?: 8.0, p.getOrNull(5) != "false",
-                            p.getOrNull(6)?.toIntOrNull() ?: 1, p.getOrNull(7)?.toIntOrNull() ?: 1)
+                            p.getOrNull(6)?.toIntOrNull() ?: 1, p.getOrNull(7)?.toIntOrNull() ?: 1,
+                            p.getOrNull(8)?.toBooleanStrictOrNull(), p.getOrNull(9)?.toBooleanStrictOrNull(), p.getOrNull(10)?.toBooleanStrictOrNull(),
+                            p.getOrNull(11)?.toBooleanStrictOrNull(), p.getOrNull(12)?.toBooleanStrictOrNull(), p.getOrNull(13)?.toDoubleOrNull() ?: 0.0)
                     }
                 }
             }
@@ -152,7 +174,13 @@ object RoomTakeoff {
         val wallPaintGal: Int,
         val ceilingPaintGal: Int,
         val trimLf: Double,
-        val trimPaintGal: Int
+        val trimPaintGal: Int,
+        /** The parts of the walls and ceilings that get board, and that get paint (rooms can differ). */
+        val boardWallSqFt: Double = wallSqFt,
+        val boardCeilingSqFt: Double = ceilingSqFt,
+        val patchSqFt: Double = 0.0,
+        val paintWallSqFt: Double = wallSqFt,
+        val paintCeilingSqFt: Double = ceilingSqFt
     ) {
         val boardSqFt: Double get() = wallSheets * sheetArea(wallSheetSize) + ceilingSheets * 48.0
     }
@@ -160,35 +188,43 @@ object RoomTakeoff {
     fun sheetArea(size: String): Double = when (size) { "4x12" -> 48.0; "4x10" -> 40.0; "4x9" -> 36.0; else -> 32.0 }
 
     fun compute(plan: RoomPlan): Takeoff {
-        val walls = plan.rooms.sumOf { it.wallSqFt }
-        val ceilings = plan.rooms.sumOf { it.ceilingSqFt }
-        val maxH = plan.rooms.maxOf { it.heightFt }
+        val sized = plan.rooms.filter { it.hasSize }
+        val walls = sized.sumOf { it.wallSqFt }
+        val ceilings = sized.sumOf { it.ceilingSqFt }
+        val maxH = (sized.filter { plan.drywallWalls(it) }.ifEmpty { sized }).maxOfOrNull { it.heightFt } ?: 8.0
         val sheetSize = when {
             maxH <= 8.0 -> "4x8"
             maxH <= 9.0 -> "4x9"
             maxH <= 10.0 -> "4x10"
             else -> "4x12"
         }
-        val dwWalls = if (plan.drywallWalls) walls else 0.0
-        val dwCeil = if (plan.drywallCeilings) ceilings else 0.0
-        val wallSheets = ceil(dwWalls * Rules.DRYWALL_WASTE / sheetArea(sheetSize) - 1e-9).toInt()
+        val dwWalls = sized.filter { plan.drywallWalls(it) }.sumOf { it.wallSqFt }
+        val dwCeil = sized.filter { plan.drywallCeiling(it) }.sumOf { it.ceilingSqFt }
+        val patches = plan.rooms.sumOf { it.patchSqFt }
+        val wallSheets = ceil((dwWalls + patches) * Rules.DRYWALL_WASTE / sheetArea(sheetSize) - 1e-9).toInt()
         val ceilSheets = ceil(dwCeil * Rules.DRYWALL_WASTE / 48.0 - 1e-9).toInt()
-        val board = dwWalls + dwCeil
+        val board = dwWalls + dwCeil + patches
         fun up(x: Double) = ceil(x - 1e-9).toInt()
-        val paintedWalls = if (plan.paintWalls) walls else 0.0
-        val paintedCeil = if (plan.paintCeilings) ceilings else 0.0
-        val trimLf = if (plan.paintTrim) plan.rooms.sumOf { it.perimeterFt + it.doors * Rules.CASING_LF_PER_DOOR + it.windows * Rules.CASING_LF_PER_WINDOW } else 0.0
+        val paintedWalls = sized.filter { plan.paintWalls(it) }.sumOf { it.wallSqFt }
+        val paintedCeil = sized.filter { plan.paintCeiling(it) }.sumOf { it.ceilingSqFt }
+        // new drywall gets a coat of primer wherever it's painted
+        val primed = plan.rooms.sumOf { r ->
+            (if (r.hasSize && plan.drywallWalls(r) && plan.paintWalls(r)) r.wallSqFt else 0.0) +
+                (if (r.hasSize && plan.drywallCeiling(r) && plan.paintCeiling(r)) r.ceilingSqFt else 0.0) +
+                (if (plan.paintWalls(r)) r.patchSqFt else 0.0)
+        }
+        val trimLf = sized.filter { plan.paintTrim(it) }.sumOf { it.perimeterFt + it.doors * Rules.CASING_LF_PER_DOOR + it.windows * Rules.CASING_LF_PER_WINDOW }
         return Takeoff(
             wallSqFt = walls, ceilingSqFt = ceilings, wallSheets = wallSheets, wallSheetSize = sheetSize, ceilingSheets = ceilSheets,
             screwBoxes = if (board > 0) up(board * Rules.SCREWS_PER_SQFT / Rules.SCREWS_PER_BOX) else 0,
             mudBuckets = if (board > 0) up(board / Rules.SQFT_PER_MUD_BUCKET) else 0,
             tapeRolls = if (board > 0) up(board / Rules.SQFT_PER_TAPE_ROLL) else 0,
-            // new drywall gets a coat of primer wherever it's painted
-            primerGal = if (plan.hasPaint && board > 0) up(((if (plan.paintWalls) dwWalls else 0.0) + (if (plan.paintCeilings) dwCeil else 0.0)) / Rules.PRIMER_SQFT_PER_GAL) else 0,
+            primerGal = up(primed / Rules.PRIMER_SQFT_PER_GAL),
             wallPaintGal = up(paintedWalls * plan.coats / Rules.PAINT_SQFT_PER_GAL),
             ceilingPaintGal = up(paintedCeil * plan.coats / Rules.PAINT_SQFT_PER_GAL),
             trimLf = trimLf,
-            trimPaintGal = up(trimLf * plan.coats / Rules.TRIM_LF_PER_GAL)
+            trimPaintGal = up(trimLf * plan.coats / Rules.TRIM_LF_PER_GAL),
+            boardWallSqFt = dwWalls, boardCeilingSqFt = dwCeil, patchSqFt = patches, paintWallSqFt = paintedWalls, paintCeilingSqFt = paintedCeil
         )
     }
 }
@@ -243,7 +279,8 @@ object RoomChecker {
             }
             val needSqFt = t.boardSqFt
             ensure(isSheet, needSqFt, "1/2-in x 4-ft x ${t.wallSheetSize.removePrefix("4x")}-ft Drywall Panel", "Drywall", "sheet", 15.0, 0.4,
-                "Walls ${n(t.wallSqFt)} sq ft (doors and windows taken out) + ceilings ${n(t.ceilingSqFt)} sq ft, 10% waste: " +
+                "Walls ${n(t.boardWallSqFt)} sq ft (doors and windows taken out) + ceilings ${n(t.boardCeilingSqFt)} sq ft" +
+                    (if (t.patchSqFt > 0) " + patches and new walls ${n(t.patchSqFt)} sq ft" else "") + ", 10% waste: " +
                     "${t.wallSheets} ${t.wallSheetSize} wall sheets + ${t.ceilingSheets} 4x12 ceiling sheets.",
                 perUnit = sheetArea, addQty = needSqFt / RoomTakeoff.sheetArea(t.wallSheetSize))
             ensure({ l -> lc(l).contains("drywall screw") || (lc(l).contains("screw") && lc(l).contains("drywall")) }, t.screwBoxes,
@@ -271,9 +308,9 @@ object RoomChecker {
                 if (t.primerGal > 0) ensure(isPrimer, t.primerGal, "Drywall Primer (1-gal)", "Painting", "gallon", 18.0, 0.0,
                     "New drywall gets one coat of primer: ~300 sq ft a gallon.", perUnit = ::gallons)
                 if (t.wallPaintGal > 0) ensure(isWall, t.wallPaintGal, "Interior Wall Paint Eggshell (1-gal)", "Painting", "gallon", 35.0, 0.0,
-                    "${n(t.wallSqFt)} sq ft of wall x ${plan.coats} coats at ~350 sq ft a gallon.", perUnit = ::gallons)
+                    "${n(t.paintWallSqFt)} sq ft of wall x ${plan.coats} coats at ~350 sq ft a gallon.", perUnit = ::gallons)
                 if (t.ceilingPaintGal > 0) ensure(isCeiling, t.ceilingPaintGal, "Interior Ceiling Paint Flat White (1-gal)", "Painting", "gallon", 28.0, 0.0,
-                    "${n(t.ceilingSqFt)} sq ft of ceiling x ${plan.coats} coats.", perUnit = ::gallons)
+                    "${n(t.paintCeilingSqFt)} sq ft of ceiling x ${plan.coats} coats.", perUnit = ::gallons)
                 if (t.trimPaintGal > 0) ensure(isTrim, t.trimPaintGal, "Interior Trim Paint Semi-Gloss (1-gal)", "Painting", "gallon", 38.0, 0.0,
                     "${n(t.trimLf)} ft of base and casing x ${plan.coats} coats.", perUnit = ::gallons)
             }

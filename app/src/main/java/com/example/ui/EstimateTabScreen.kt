@@ -259,13 +259,23 @@ fun EstimateTabScreen(
     val canChangeStatus = isAdmin && !isClosedOut
     val canEditDetails = isAdmin && !isSentLocked
     var showProjectDetails by rememberSaveable { mutableStateOf(false) }
+    var showWalkThrough by rememberSaveable { mutableStateOf(false) }
+    var walkAfterDetailsFor by rememberSaveable { mutableStateOf<Long?>(null) }
     var showWeatherDetails by rememberSaveable { mutableStateOf(false) }
     val pendingDetailsEstimateId by viewModel.pendingProjectDetailsEstimateId.collectAsState()
     LaunchedEffect(pendingDetailsEstimateId, activeEstimate?.id) {
         val pending = pendingDetailsEstimateId
         if (pending != null && pending == activeEstimate?.id) {
             showProjectDetails = true
+            walkAfterDetailsFor = pending
             viewModel.consumePendingProjectDetails()
+        }
+    }
+    // A new estimate goes from the client's name straight to the walk-through
+    LaunchedEffect(showProjectDetails, walkAfterDetailsFor) {
+        if (!showProjectDetails && walkAfterDetailsFor != null) {
+            if (walkAfterDetailsFor == activeEstimate?.id && canEditDetails) showWalkThrough = true
+            walkAfterDetailsFor = null
         }
     }
     val isEditingSentEstimate = isLockedStatus && !isSentLocked
@@ -619,6 +629,18 @@ fun EstimateTabScreen(
                                 }
 
                                 if (isAdmin && !isSentLocked) {
+                                    Button(
+                                        onClick = { showWalkThrough = true },
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("quote_walk_through_button")
+                                    ) {
+                                        Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Walk-through • room by room checklist", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                     Button(
                                         onClick = { showAiEstimateSheet = true },
                                         enabled = state.scopeAiState !is AiTaskState.Loading,
@@ -1893,7 +1915,7 @@ fun EstimateTabScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        Button(onClick = { showProjectDetails = false }) { Text("Done") }
+                        Button(onClick = { showProjectDetails = false }) { Text(if (walkAfterDetailsFor != null) "Next: walk-through" else "Done") }
                     }
                 }
             }
@@ -1915,6 +1937,25 @@ fun EstimateTabScreen(
                 }
             }
         }
+    }
+
+    if (showWalkThrough && activeEstimate != null) {
+        // Held for as long as the window is open, so typing can't land on another quote
+        val walkId = remember { activeEstimate.id }
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        WalkThroughDialog(
+            title = listOf(activeEstimate.clientName, activeEstimate.jobAddress).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { activeEstimate.projectTitle },
+            start = remember { viewModel.walkSheet(walkId) },
+            onChange = { viewModel.saveWalkSheet(walkId, it) },
+            review = { viewModel.reviewWalk(walkId, it) },
+            onAdd = { sheet ->
+                showWalkThrough = false
+                viewModel.addWalkToQuote(walkId, sheet) { notes -> if (activeEstimate.id == walkId) scopeNotes = notes }
+            },
+            onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)); viewModel.notifyMessage("Scope copied.") },
+            onNotify = { viewModel.notifyMessage(it) },
+            onClose = { showWalkThrough = false }
+        )
     }
 
     if (showAiEstimateSheet && activeEstimate != null) {
