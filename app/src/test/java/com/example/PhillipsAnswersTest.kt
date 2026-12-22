@@ -21,7 +21,7 @@ import com.example.domain.OldPrices
 import com.example.domain.PnlStatusFilter
 import com.example.domain.PnlTimeframeFilter
 import com.example.domain.ProfitLossCalculator
-import com.example.domain.WalkBuilder
+import com.example.domain.WalkEstimate
 import android.os.Looper
 import com.example.data.GeminiAiService
 import com.example.data.PriceLookupRequest
@@ -189,7 +189,7 @@ class PhillipsAnswersTest {
         assertNull(flag("Crew", unit = "hours"))
         // An item number or the walk-through's own note says it has something to buy, whatever the name says
         assertTrue(flag("Paint, 5 gal", sku = "00012345")!!.canLookUp)
-        assertTrue(flag("Replace smoke detector", note = "${WalkBuilder.FROM} ${WalkBuilder.NO_PRICE}")!!.canLookUp)
+        assertTrue(flag("Replace smoke detector", note = "${WalkEstimate.FROM} ${WalkEstimate.NO_PRICE}")!!.canLookUp)
     }
 
     @Test
