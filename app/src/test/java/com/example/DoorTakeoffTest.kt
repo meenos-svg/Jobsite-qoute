@@ -56,7 +56,7 @@ class DoorTakeoffTest {
     @Test
     fun checkFindsTheGaps() {
         val lines = quote()
-        val r = DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), DoorPlanReader.read(lines, "enlarge rough openings"))
+        val r = DoorChecker.check(lines, "100 Example Rd SW", "", emptyList(), DoorPlanReader.read(lines, "enlarge rough openings"))
         assertEquals(54.0, r.updates.single { it.itemName.contains("Framing Stud") }.newQty, 0.0)
         assertEquals(2.0, r.additions.single { it.itemName.contains("2x8") || it.itemName.contains("x 8-in") }.qty, 0.0)
         assertEquals(2.0, r.additions.single { it.itemName.contains("sill pan") }.qty, 0.0)
@@ -80,8 +80,8 @@ class DoorTakeoffTest {
     fun applyTwiceChangesNothingTheSecondTime() {
         var lines = quote()
         val plan = DoorPlanReader.read(lines, "enlarge rough openings")
-        lines = ApplyFixes.apply(lines, DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), plan))
-        assertEquals(emptyList<String>(), ApplyFixes.leftOver(DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), plan)))
-        assertEquals(emptyList<String>(), ApplyFixes.leftOver(DoorChecker.check(lines, "16309 Clarysville Rd SW", "", emptyList(), DoorPlanReader.read(lines, "enlarge rough openings"))))
+        lines = ApplyFixes.apply(lines, DoorChecker.check(lines, "100 Example Rd SW", "", emptyList(), plan))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(DoorChecker.check(lines, "100 Example Rd SW", "", emptyList(), plan)))
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(DoorChecker.check(lines, "100 Example Rd SW", "", emptyList(), DoorPlanReader.read(lines, "enlarge rough openings"))))
     }
 }

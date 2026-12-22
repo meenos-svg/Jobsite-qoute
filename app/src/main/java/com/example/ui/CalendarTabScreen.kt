@@ -346,7 +346,7 @@ fun CalendarTabScreen(
                 )
                 is CalendarItem.QuoteExpires -> AgendaCard(
                     icon = { Icon(Icons.Default.EventBusy, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    title = "Quote expires: ${jobName(item.estimate)}",
+                    title = "Quote ${if (item.estimate.isArchived) "expired" else "expires"}: ${jobName(item.estimate)}",
                     subtitle = item.estimate.clientName.ifBlank { "Follow up with the client" },
                     detail = null,
                     actions = { TextButton(onClick = { onOpenEstimate(item.estimate.id) }) { Text("Open") } }

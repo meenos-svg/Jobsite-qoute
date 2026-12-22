@@ -394,10 +394,12 @@ fun LaborVsEstimateCard(
                 )
                 return@Column
             }
-            val totalEst = rows.sumOf { it.estimatedHours }
-            val totalAct = rows.sumOf { it.actualHours }
+            // Jobs with no estimated hours (billed by the hour) have nothing to run over
+            val estimatedRows = rows.filter { it.estimatedHours > 0.0 }
+            val totalEst = estimatedRows.sumOf { it.estimatedHours }
+            val totalAct = estimatedRows.sumOf { it.actualHours }
             val totalVar = totalAct - totalEst
-            Text(
+            if (estimatedRows.isNotEmpty()) Text(
                 text = "${formatHours(totalAct)} hrs clocked vs ${formatHours(totalEst)} estimated • " +
                     (if (totalVar > 0) "${formatHours(totalVar)} over" else "${formatHours(-totalVar)} under") +
                     " (≈ ${String.format(Locale.US, "$%,.0f", kotlin.math.abs(totalVar) * hourlyRate)} at your rate)",

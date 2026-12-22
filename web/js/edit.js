@@ -76,18 +76,27 @@ export function makeWriter(db, ctx) {
       scopeNotes: scopeNotes.slice(0, 10000),
     }),
 
-    setStatus: (est, status) => touchEstimate(est, { status }),
+    /** A job marked Completed without going through Won counts as won that day. */
+    setStatus: (est, status) => touchEstimate(est, {
+      status, ...(status === 'completed' && !(est.approvedAtMs > 0) ? { approvedAtMs: Date.now() } : {}),
+    }),
+
+    /** A quote that went stale comes back as a draft, because it has to be sent again. */
+    restoreStaleQuote: (est) => touchEstimate(est, { status: 'draft', archived: false, archivedAtMs: null }),
+
+    async setLinePrice(est, item, unitMaterialCost) {
+      await updateDoc(doc(db, ...companyPath(), 'estimates', est._id, 'lineItems', item._id), { unitMaterialCost, ...actor() });
+      item.unitMaterialCost = unitMaterialCost;
+    },
 
     setArchived: (est, archived) => touchEstimate(est, { archived, archivedAtMs: archived ? Date.now() : null }),
 
-    /** Close out / reopen lives in the admin-only billing doc (keeps the T&M flag as it is). */
-    async setClosedOut(est, closedOut, current = {}) {
+    /** Close out and a quote's saved rates live in the admin-only billing doc (keeps the T&M flag as it is). */
+    async setBilling(est, { closedOut, lockedRates }, current = {}) {
       const ref = doc(db, ...companyPath(), 'billing', `job_${est.localId}`);
       const now = Date.now();
       const snap = await getDoc(ref);
-      if (snap.exists()) {
-        await updateDoc(ref, { closedOut, clientUpdatedAtMs: now, ...actor() });
-      } else {
+      if (!snap.exists()) {
         await setDoc(ref, {
           companyId: ctx.companyId,
           estimateLocalId: est.localId,
@@ -99,7 +108,9 @@ export function makeWriter(db, ctx) {
           ...actor(),
         });
       }
-      return { ...current, estimateLocalId: est.localId, closedOut };
+      // The published rules only take lockedRates on an update, so a new doc is made without it first
+      await updateDoc(ref, { closedOut, lockedRates, clientUpdatedAtMs: now, ...actor() });
+      return { ...current, estimateLocalId: est.localId, closedOut, lockedRates };
     },
 
     /** Add or update a line item, then bump the estimate so every phone refreshes its items. */
@@ -146,9 +157,9 @@ export function makeWriter(db, ctx) {
     },
 
     /** Approve a change order or set it back to pending (admins). */
-    async setChangeOrderStatus(co, approved) {
+    async setChangeOrderStatus(co, approved, items = co.items || []) {
       const now = Date.now();
-      const patch = { status: approved ? 'approved' : 'pending_approval', approved_at_ms: approved ? now : null, clientUpdatedAtMs: now };
+      const patch = { status: approved ? 'approved' : 'pending_approval', approved_at_ms: approved ? now : null, items, clientUpdatedAtMs: now };
       await updateDoc(doc(db, ...companyPath(), 'changeOrders', co._id), { ...patch, ...actor() });
       return patch;
     },

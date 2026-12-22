@@ -159,12 +159,13 @@ object FloorChecker {
                 !Regex("""\b(underlayment|pad|thinset|mortar|grout|backer|transition|reducer|threshold|base|quarter|shoe|trim|removal|tear|labor|install|adhesive|spacer)\b""").containsMatchIn(lc(l))
         }
         val what = "${n(t.sqFt)} sq ft + ${((plan.type.waste - 1) * 100).toInt()}% waste = ${n(t.withWaste)} sq ft"
+        // Placeholder price: $50 for a 20 sq ft box, the same $2.50 a sq ft for tile and carpet, which are sold by the sq ft
         ensure(isFloor, t.withWaste, when (plan.type) {
             FloorPlan.Type.LVP -> "Luxury Vinyl Plank Flooring (20 sq ft box)"
             FloorPlan.Type.HARDWOOD -> "Hardwood Flooring (20 sq ft box)"
             FloorPlan.Type.TILE -> "Porcelain Floor Tile (sq ft)"
             FloorPlan.Type.CARPET -> "Carpet (sq ft)"
-        }, if (plan.type == FloorPlan.Type.LVP || plan.type == FloorPlan.Type.HARDWOOD) "box" else "sq ft", if (plan.type == FloorPlan.Type.TILE) 2.5 else 50.0, 0.0,
+        }, if (plan.type == FloorPlan.Type.LVP || plan.type == FloorPlan.Type.HARDWOOD) "box" else "sq ft", if (t.boxes > 0) 50.0 else 2.5, 0.0,
             "$what.", perUnit = ::coverage, addQty = if (t.boxes > 0) t.boxes.toDouble() else ceil(t.withWaste))
         if (t.underlaymentRolls > 0) ensure({ l -> lc(l).contains("underlayment") }, t.underlaymentRolls, "Flooring Underlayment (100 sq ft roll)", "roll", 35.0, 0.3,
             "Underlayment under ${n(t.sqFt)} sq ft (skip it if the planks have a pad attached).")

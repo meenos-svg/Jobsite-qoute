@@ -746,7 +746,8 @@ internal fun AdminPrivateOverheadCard(
     }
 
     val currentOverhead = (overheadText.toDoubleOrNull() ?: savedMonthlyOverhead).coerceAtLeast(0.0)
-    val activeNetProfit = summary.displayNetProfit
+    // Overhead is a monthly bill, so it is measured against this month's profit whatever timeframe is picked above
+    val activeNetProfit = summary.currentMonthNetProfit()
     val netAfterOverhead = activeNetProfit - BigDecimal.valueOf(currentOverhead)
     val netColor = if (netAfterOverhead < BigDecimal.ZERO) {
         MaterialTheme.colorScheme.error
@@ -924,9 +925,9 @@ internal fun AdminPrivateOverheadCard(
                     ) {
                         Text(
                             text = if (summary.costBasis == PnlCostBasis.ACTUALS) {
-                                "ACTUAL NET AFTER OH"
+                                "ACTUAL NET, THIS MONTH"
                             } else {
-                                "NET AFTER OVERHEAD"
+                                "NET AFTER OH, THIS MONTH"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1027,7 +1028,7 @@ internal fun AdminPrivateOverheadCard(
                         }
                     }
 
-                    val basisLabel = if (summary.costBasis == PnlCostBasis.ACTUALS) "Actual Net Profit" else "Quoted Net Profit"
+                    val basisLabel = if (summary.costBasis == PnlCostBasis.ACTUALS) "Actual Net Profit this month" else "Quoted Net Profit this month"
                     val statusCopy = when {
                         !breakEven.isConfigured ->
                             "Enter your Monthly Overhead ($) above to track how much $basisLabel is needed to break even."

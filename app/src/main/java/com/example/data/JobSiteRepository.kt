@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.room.withTransaction
+import com.example.domain.PriceBookMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,9 @@ class JobSiteRepository(
     private val database: JobSiteDatabase,
     private val settingsStore: SettingsStore
 ) {
+    /** Line edits the cloud hasn't confirmed; cloud sync keeps these over its own older copy. */
+    val unsentLines = UnsentLines(context)
+
     private val estimateDao = database.estimateDao()
     private val priceBookDao = database.priceBookDao()
     private val clientDao = database.clientDao()
@@ -160,6 +164,7 @@ class JobSiteRepository(
         priceBookDao.deleteAllPriceBookItems()
         templateDao.deleteAllTemplates()
         settingsStore.clearActiveEstimateId()
+        unsentLines.clearAll()
     }
 
     suspend fun getAllLineItemsSnapshot(): List<EstimateLineItemEntity> =
@@ -230,7 +235,8 @@ class JobSiteRepository(
                 approvedAtMs = preservedApprovedAt,
                 // Billing mode syncs separately (admin-only); never reset it from an estimate update
                 isTimeAndMaterials = existing.isTimeAndMaterials,
-                isClosedOut = existing.isClosedOut
+                isClosedOut = existing.isClosedOut,
+                lockedRates = existing.lockedRates
             )
         } else {
             entity
@@ -443,6 +449,7 @@ class JobSiteRepository(
                 approvedAtMs = null,
                 scheduledDateMs = null,
                 isClosedOut = false,
+                lockedRates = "",
                 isTimeAndMaterials = false,
                 lastUpdatedByName = createdByName.trim(),
                 lastUpdatedByUid = createdByUid.trim(),
@@ -451,9 +458,9 @@ class JobSiteRepository(
             )
         )
         if (sourceLines.isNotEmpty()) {
-            estimateDao.insertLineItems(
-                sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
-            )
+            val copies = sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
+            estimateDao.insertLineItems(copies)
+            unsentLines.markChanged(copies.map { it.id })
         }
         settingsStore.setActiveEstimateId(newId)
         return newId
@@ -474,6 +481,8 @@ class JobSiteRepository(
         updatedByUid: String = ""
     ) {
         val now = System.currentTimeMillis()
+        lockRatesFor(estimateId, status, now)
+        if (status.isApprovedOrWon) estimateDao.markWonAt(estimateId, now)
         if (updatedByName.isNotBlank() || updatedByUid.isNotBlank()) {
             estimateDao.setEstimateStatusWithActor(
                 estimateId = estimateId,
@@ -489,6 +498,33 @@ class JobSiteRepository(
                 updatedAt = now
             )
         }
+    }
+
+    /**
+     * Saves the rates a quote carries into [newStatus]. Sending stamps the day (the 14 days count from it); a quote won
+     * later keeps the rates it was sent at, and one won straight from a draft keeps the rates of that day.
+     */
+    private suspend fun lockRatesFor(estimateId: Long, newStatus: EstimateStatus, now: Long) {
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        if (est.isClosedOut || est.isTimeAndMaterials) return
+        // Marking an already sent quote Sent again doesn't restart its 14 days
+        if (newStatus == est.estimateStatus() && est.lockedRates.isNotBlank()) return
+        val rates = est.ratesFor(settingsStore.getCurrentSettingsSnapshot())
+        val sentAt = QuoteRates.sentAtMs(est.lockedRates)
+        when {
+            newStatus == EstimateStatus.PROPOSAL_SENT ->
+                estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, now, est.hasOwnRates, now))
+            newStatus.isApprovedOrWon && (est.lockedRates.isBlank() || est.estimateStatus() == EstimateStatus.DRAFT) ->
+                estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, sentAt, est.hasOwnRates, now))
+        }
+    }
+
+    /** Gives one quote its own rates ([own] null = back to the company's), so the company's and other quotes don't move. */
+    suspend fun setQuoteOwnRates(estimateId: Long, own: GlobalSettings?) {
+        val now = System.currentTimeMillis()
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        val rates = own ?: settingsStore.getCurrentSettingsSnapshot()
+        estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, QuoteRates.sentAtMs(est.lockedRates), own != null, now))
     }
 
     suspend fun updateEstimateScopeStatus(
@@ -564,6 +600,7 @@ class JobSiteRepository(
         updatedByUid: String
     ): EstimateEntity? {
         val now = System.currentTimeMillis()
+        lockRatesFor(estimateId, EstimateStatus.WON_IN_PROGRESS, now)
         estimateDao.lockApprovedScopeAndStartJob(
             estimateId = estimateId,
             status = EstimateStatus.WON_IN_PROGRESS.wireValue,
@@ -587,19 +624,35 @@ class JobSiteRepository(
         )
     }
 
-    suspend fun unarchiveEstimate(estimateId: Long) {
+    /**
+     * Brings a quote back from the archive. A stale one (sent more than 14 days ago) comes back as a draft with today's
+     * Price Book prices and rates, because it has to be sent again; returns true for those.
+     */
+    suspend fun unarchiveEstimate(estimateId: Long): Boolean {
         val now = System.currentTimeMillis()
+        // Quotes an older version moved to Expired have no send day saved, so they count as stale
+        val stale = estimateDao.getEstimateById(estimateId)?.let {
+            !it.isClosedOut && it.isArchived && it.estimateStatus() == EstimateStatus.PROPOSAL_SENT &&
+                (it.isStaleQuote(now) || QuoteRates.sentAtMs(it.lockedRates) == null)
+        } == true
         estimateDao.setEstimateArchived(
             estimateId = estimateId,
             archived = false,
             archivedAt = null,
             updatedAt = now
         )
+        if (stale) {
+            updateEstimateStatus(estimateId, EstimateStatus.DRAFT)
+            applyPriceBookUpdates(estimateId, getPriceBookSnapshot())
+        }
+        return stale
     }
 
     suspend fun archiveExpiredPendingEstimates(nowMs: Long = System.currentTimeMillis()): Int {
-        val cutoffMs = nowMs - EstimateEntity.PENDING_EXPIRY_MS
-        return estimateDao.archiveExpiredPendingEstimates(cutoffMs = cutoffMs, nowMs = nowMs)
+        saveMissingQuoteRates()
+        val expired = estimateDao.getAllEstimatesSnapshot().filter { it.isExpiredPending(nowMs) }
+        expired.forEach { estimateDao.archiveExpiredQuote(it.id, it.expiresAtMs, nowMs) }
+        return expired.size
     }
 
     suspend fun getAllEstimatesSnapshot(): List<EstimateEntity> =
@@ -610,10 +663,8 @@ class JobSiteRepository(
         val memos = estimateDao.getVoiceMemosForEstimate(estimateId)
         val galleryPhotos = projectPhotoDao.getPhotosForEstimate(estimateId)
         estimateDao.deleteEstimateById(estimateId)
-        // Clean up cached photo files not referenced elsewhere
-        existing?.photoPaths()?.forEach { path ->
-            runCatching { File(path).takeIf { it.exists() }?.delete() }
-        }
+        // Clean up cached photo files. A duplicated quote shares its photos with the original, so keep any still in use.
+        existing?.photoPaths()?.forEach { path -> deleteCachedPhotoFileIfUnused(path) }
         memos.forEach { memo ->
             deleteVoiceMemoFile(memo.filePath)
         }
@@ -622,29 +673,78 @@ class JobSiteRepository(
         }
     }
 
-    suspend fun addLineItem(item: EstimateLineItemEntity): Long =
-        estimateDao.insertLineItem(item.copy(id = UniqueIds.orNew(item.id)))
+    suspend fun addLineItem(item: EstimateLineItemEntity): Long {
+        val line = item.copy(id = UniqueIds.orNew(item.id))
+        return estimateDao.insertLineItem(line).also { unsentLines.markChanged(listOf(line.id)) }
+    }
 
-    suspend fun addLineItems(items: List<EstimateLineItemEntity>) =
-        estimateDao.insertLineItems(items.map { it.copy(id = UniqueIds.orNew(it.id)) })
+    suspend fun addLineItems(items: List<EstimateLineItemEntity>) {
+        val lines = items.map { it.copy(id = UniqueIds.orNew(it.id)) }
+        estimateDao.insertLineItems(lines)
+        unsentLines.markChanged(lines.map { it.id })
+    }
 
-    suspend fun updateLineItem(item: EstimateLineItemEntity) = estimateDao.updateLineItem(item)
+    suspend fun updateLineItem(item: EstimateLineItemEntity) {
+        estimateDao.updateLineItem(item)
+        unsentLines.markChanged(listOf(item.id))
+    }
+
+    /** Carries new Price Book costs onto every draft. */
+    suspend fun applyPriceBookUpdatesToDrafts(updatedBookItems: List<PriceBookItemEntity>) {
+        if (updatedBookItems.isEmpty()) return
+        estimateDao.getAllEstimatesSnapshot().filter { it.takesPriceBookUpdates }
+            .forEach { applyPriceBookUpdates(it.id, updatedBookItems) }
+    }
+
+    /**
+     * Carries new Price Book costs onto a draft's linked or unpriced lines. Sent, won and closed-out quotes are locked,
+     * so they keep the prices they have.
+     */
+    suspend fun applyPriceBookUpdates(estimateId: Long, updatedBookItems: List<PriceBookItemEntity>) {
+        val estimate = estimateDao.getEstimateById(estimateId) ?: return
+        if (!estimate.takesPriceBookUpdates) return
+        for (line in getLineItemsSnapshot(estimateId)) {
+            val match = PriceBookMatcher.findBestMatch(
+                itemName = line.itemName,
+                category = line.category,
+                skuHint = line.matchedSkuCode,
+                priceBook = updatedBookItems
+            )
+            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || line.matchedSkuCode == match.lowes_item_number)) {
+                updateLineItem(line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number))
+            }
+        }
+    }
 
     suspend fun getEstimateIdForLineItem(itemId: Long): Long? = estimateDao.getEstimateIdForLineItem(itemId)
 
-    suspend fun deleteLineItem(itemId: Long) = estimateDao.deleteLineItemById(itemId)
+    suspend fun deleteLineItem(itemId: Long) {
+        val estimateId = estimateDao.getEstimateIdForLineItem(itemId)
+        estimateDao.deleteLineItemById(itemId)
+        if (estimateId != null) unsentLines.markDeleted(estimateId, listOf(itemId))
+    }
 
-    suspend fun setLineItemHiddenInProposal(itemId: Long, hidden: Boolean) =
+    suspend fun setLineItemHiddenInProposal(itemId: Long, hidden: Boolean) {
         estimateDao.setLineItemHiddenInProposal(itemId, hidden)
+        unsentLines.markChanged(listOf(itemId))
+    }
 
-    suspend fun setAllLineItemsHiddenInProposal(estimateId: Long, hidden: Boolean) =
+    suspend fun setAllLineItemsHiddenInProposal(estimateId: Long, hidden: Boolean) {
         estimateDao.setAllLineItemsHiddenInProposal(estimateId, hidden)
+        unsentLines.markChanged(estimateDao.getLineItemsForEstimate(estimateId).map { it.id })
+    }
 
+    /** Swaps all of a quote's lines in one step, so the app closing halfway can't leave the quote empty. */
     suspend fun replaceEstimateLineItems(estimateId: Long, newItems: List<EstimateLineItemEntity>) {
-        estimateDao.deleteAllLineItemsForEstimate(estimateId)
-        if (newItems.isNotEmpty()) {
-            estimateDao.insertLineItems(newItems.map { it.copy(id = UniqueIds.orNew(it.id)) })
+        val lines = newItems.map { it.copy(id = UniqueIds.orNew(it.id)) }
+        val oldIds = database.withTransaction {
+            val old = estimateDao.getLineItemsForEstimate(estimateId).map { it.id }
+            estimateDao.deleteAllLineItemsForEstimate(estimateId)
+            if (lines.isNotEmpty()) estimateDao.insertLineItems(lines)
+            old
         }
+        unsentLines.markDeleted(estimateId, oldIds)
+        unsentLines.markChanged(lines.map { it.id })
     }
 
     // --- Estimate Templates ---
@@ -990,7 +1090,26 @@ class JobSiteRepository(
         return imported
     }
 
-    suspend fun updateSettings(settings: GlobalSettings) = settingsStore.updateSettings(settings)
+    suspend fun updateSettings(settings: GlobalSettings) {
+        keepLockedQuoteRates(settings)
+        settingsStore.updateSettings(settings)
+    }
+
+    /** Call before saving [incoming]: locked quotes from before rates were saved with them keep the rates they show now. */
+    suspend fun keepLockedQuoteRates(incoming: GlobalSettings) {
+        if (QuoteRates.encode(settingsStore.getCurrentSettingsSnapshot()) != QuoteRates.encode(incoming)) saveMissingQuoteRates()
+    }
+
+    private suspend fun saveMissingQuoteRates() {
+        val current = settingsStore.getCurrentSettingsSnapshot()
+        // Still on the starting rates = the company's may not have come down to this phone yet
+        if (QuoteRates.encode(current) == QuoteRates.encode(GlobalSettings())) return
+        estimateDao.getAllEstimatesSnapshot().filter { it.isQuoteLocked && it.lockedRates.isBlank() }.forEach {
+            // Saved at 0, so a copy another phone saved on purpose always wins over this one
+            val sentAt = it.updatedAt.takeIf { _ -> it.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
+            estimateDao.setLockedRates(it.id, QuoteRates.lock(current, sentAt, own = false, nowMs = 0L))
+        }
+    }
 
     /**
      * Copies selected Photo Picker URIs into app-internal storage downscaled to <=1024px on the
@@ -1100,6 +1219,10 @@ class JobSiteRepository(
     /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
     // --- Once-a-day background price refresh marker (per device) ---
     private val autoRefreshPrefs by lazy { context.getSharedPreferences("jobsite_auto_refresh", Context.MODE_PRIVATE) }
+    fun closedStaleQuoteBanners(): Set<String> = autoRefreshPrefs.getStringSet("closed_stale_banners", emptySet()).orEmpty().toSet()
+    fun closeStaleQuoteBanner(key: String) {
+        autoRefreshPrefs.edit().putStringSet("closed_stale_banners", closedStaleQuoteBanners() + key).apply()
+    }
     fun lastAutoPriceRefreshDay(): String = autoRefreshPrefs.getString("last_day", "").orEmpty()
     fun markAutoPriceRefreshDay(day: String) { autoRefreshPrefs.edit().putString("last_day", day).apply() }
 
@@ -1145,8 +1268,21 @@ class JobSiteRepository(
     suspend fun setEstimateTimeAndMaterials(estimateId: Long, value: Boolean) =
         invoiceDao.setTimeAndMaterials(estimateId, value)
 
-    suspend fun setEstimateClosedOut(estimateId: Long, value: Boolean) =
-        invoiceDao.setClosedOut(estimateId, value)
+    /**
+     * Closing out saves the rates the quote has right now with it. Reopened, a draft goes back to the company's current
+     * rates; a sent or won quote keeps the ones it was sent at.
+     */
+    suspend fun setEstimateClosedOut(estimateId: Long, value: Boolean) {
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        val now = System.currentTimeMillis()
+        val rates = QuoteRates.lock(
+            est.ratesFor(settingsStore.getCurrentSettingsSnapshot()), QuoteRates.sentAtMs(est.lockedRates), est.hasOwnRates, now
+        )
+        invoiceDao.setClosedOut(estimateId, value, rates)
+    }
+
+    suspend fun applyCloseOutFromCloud(estimateId: Long, closedOut: Boolean, lockedRates: String) =
+        invoiceDao.setClosedOut(estimateId, closedOut, lockedRates)
 
     suspend fun getEstimate(estimateId: Long): EstimateEntity? = estimateDao.getEstimateById(estimateId)
 
@@ -1185,6 +1321,11 @@ class JobSiteRepository(
             bitmap.recycle()
             out.toByteArray()
         }.getOrNull()
+    }
+
+    /** Deletes a quote's photo file unless another quote (a duplicate shares the same files) still shows it. */
+    suspend fun deleteCachedPhotoFileIfUnused(path: String) {
+        if (estimateDao.getAllEstimatesSnapshot().none { path in it.photoPaths() }) deleteCachedPhotoFile(path)
     }
 
     fun deleteCachedPhotoFile(path: String) {

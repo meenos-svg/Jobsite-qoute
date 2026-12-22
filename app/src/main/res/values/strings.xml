@@ -62,7 +62,7 @@
 
     <!-- Tab 4: Profit & Loss Analytics -->
     <string name="pnl_title">Profit &amp; Loss Analytics</string>
-    <string name="pnl_subtitle">Live totals across all saved estimates (excl. pass-through tax)</string>
+    <string name="pnl_subtitle">Live totals for the jobs picked below (excl. pass-through tax)</string>
     <string name="pnl_kpi_revenue">Total Revenue</string>
     <string name="pnl_kpi_costs">Total Costs</string>
     <string name="pnl_kpi_net_profit">Net Profit</string>

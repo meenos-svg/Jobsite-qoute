@@ -1,10 +1,12 @@
 package com.example.domain
 
+import com.example.data.ChangeOrderEntity
 import com.example.data.ClientEntity
 import com.example.data.EstimateEntity
 import com.example.data.EstimateLineItemEntity
 import com.example.data.EstimateStatus
 import com.example.data.GlobalSettings
+import com.example.data.InvoiceEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -45,7 +47,8 @@ data class ClientsOverviewSummary(
  * Links estimates to saved clients by explicit `clientId` first, falling back to
  * case-insensitive `clientName` matching for estimates created before a client profile existed.
  *
- * Lifetime Value (LTV) sums `grandTotal` across Accepted + Finished (won) estimates.
+ * Lifetime Value (LTV) sums `grandTotal` across Accepted + Finished (won) estimates. A job's total includes its
+ * approved change orders; a Time & Materials job counts what was invoiced.
  * Total Quoted Value sums `grandTotal` across all associated estimates including Pending quotes.
  */
 object ClientMetricsCalculator {
@@ -54,12 +57,16 @@ object ClientMetricsCalculator {
         clients: List<ClientEntity>,
         estimates: List<EstimateEntity>,
         allLineItems: List<EstimateLineItemEntity>,
-        settings: GlobalSettings
+        settings: GlobalSettings,
+        allChangeOrders: List<ChangeOrderEntity> = emptyList(),
+        allInvoices: List<InvoiceEntity> = emptyList()
     ): ClientsOverviewSummary {
         val linesByEstimate = allLineItems.groupBy { it.estimateId }
+        val changeOrdersByEstimate = allChangeOrders.groupBy { it.estimateId }
+        val invoicesByEstimate = allInvoices.groupBy { it.estimateId }
         val calcByEstimateId = estimates.associate { est ->
             val items = linesByEstimate[est.id].orEmpty()
-            est.id to Pair(items.size, EstimateCalculator.calculate(items, settings))
+            est.id to Pair(items.size, EstimateCalculator.calculate(items, est.ratesFor(settings)))
         }
 
         val clientIds = clients.map { it.id }.toSet()
@@ -78,13 +85,20 @@ object ClientMetricsCalculator {
             if (resolvedClientId != null) {
                 val (itemCount, calc) = calcByEstimateId[est.id]
                     ?: (0 to EstimateCalculator.calculate(emptyList(), settings))
+                val changeOrders = ChangeOrderCalculator.summarizeJob(
+                    calc, changeOrdersByEstimate[est.id].orEmpty(), est.ratesFor(settings)
+                )
+                // A Time & Materials job is worth what was invoiced on it, not the quoted price
+                val invoices = invoicesByEstimate[est.id].orEmpty().takeIf { est.isTimeAndMaterials }
+                fun invoiced(amount: (InvoiceEntity) -> Double) =
+                    invoices?.fold(BigDecimal.ZERO) { acc, i -> acc.add(BigDecimal.valueOf(amount(i))) }
                 jobsByClientId.getOrPut(resolvedClientId) { mutableListOf() }.add(
                     ClientJobHistoryItem(
                         estimate = est,
                         status = est.estimateStatus(),
                         itemCount = itemCount,
-                        preTaxTotal = calc.subtotalBeforeTax.setScale(2, RoundingMode.HALF_UP),
-                        grandTotal = calc.grandTotal.setScale(2, RoundingMode.HALF_UP)
+                        preTaxTotal = (invoiced { it.subtotal } ?: changeOrders.revisedPreTaxTotal).setScale(2, RoundingMode.HALF_UP),
+                        grandTotal = (invoiced { it.total } ?: changeOrders.revisedContractTotal).setScale(2, RoundingMode.HALF_UP)
                     )
                 )
             } else if (est.clientName.isNotBlank()) {

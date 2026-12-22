@@ -39,7 +39,11 @@ object ClockReminders {
         )
     }
 
+    /** Running clocks with a reminder set, so [rearm] can put the alarms back: entry id -> "start time|job title". */
+    private fun saved(context: Context) = context.getSharedPreferences(CHANNEL_ID, Context.MODE_PRIVATE)
+
     fun schedule(context: Context, entryId: Long, jobTitle: String, startedAtMs: Long) {
+        saved(context).edit().putString(entryId.toString(), "$startedAtMs|$jobTitle").apply()
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         runCatching {
             // Inexact is fine (no special permission needed); a few minutes' drift doesn't matter here.
@@ -51,11 +55,23 @@ object ClockReminders {
         }
     }
 
+    /** After a restart or an app update alarms are gone; a reminder that came due meanwhile shows right away. */
+    fun rearm(context: Context) {
+        saved(context).all.forEach { (id, value) ->
+            val (startedAt, jobTitle) = (value as? String)?.split("|", limit = 2)?.takeIf { it.size == 2 } ?: return@forEach
+            schedule(context, id.toLongOrNull() ?: return@forEach, jobTitle, startedAt.toLongOrNull() ?: return@forEach)
+        }
+    }
+
     fun cancel(context: Context, entryId: Long) {
+        saved(context).edit().remove(entryId.toString()).apply()
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         runCatching { alarm.cancel(pendingIntent(context, entryId, "")) }
         NotificationManagerCompat.from(context).cancel((entryId % Int.MAX_VALUE).toInt())
     }
+
+    internal fun reminderShown(context: Context, entryId: Long) =
+        saved(context).edit().remove(entryId.toString()).apply()
 
     internal fun showReminder(context: Context, entryId: Long, jobTitle: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -96,6 +112,7 @@ class ClockReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val entryId = intent.getLongExtra(ClockReminders.EXTRA_ENTRY_ID, 0L)
         if (entryId == 0L) return
+        ClockReminders.reminderShown(context, entryId)
         ClockReminders.showReminder(context, entryId, intent.getStringExtra(ClockReminders.EXTRA_JOB_TITLE).orEmpty())
     }
 }

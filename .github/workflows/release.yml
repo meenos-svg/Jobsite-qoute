@@ -48,7 +48,11 @@ jobs:
         with:
           path: debug.keystore
           key: android-debug-keystore-v1
-          fail-on-cache-miss: true
+
+      - name: Check signing key
+        env:
+          APP_SIGNING_KEY: ${{ secrets.APP_SIGNING_KEY }}
+        run: .github/signing-key.sh
 
       - name: Prepare Firebase config
         env:

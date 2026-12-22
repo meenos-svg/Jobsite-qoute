@@ -25,7 +25,7 @@ sealed class CalendarItem {
         override val sortMs: Long get() = event.startMs
     }
 
-    /** A sent quote's last valid day. */
+    /** A sent quote's last valid day, coming up or already past. */
     data class QuoteExpires(val estimate: EstimateEntity, val expiresAtMs: Long) : CalendarItem() {
         override val sortMs: Long get() = expiresAtMs
     }
@@ -115,8 +115,9 @@ object CalendarPlanner {
         val jobs = estimates.filter { it.scheduledDateMs != null && !it.isArchived }
             .map { e -> CalendarItem.JobStart(e, jobStartFor(e, reminders[e.id], startHour)!!, reminders[e.id]) }
         val meetings = events.filter { !it.isJobReminder }.map { CalendarItem.Meeting(it) }
-        val expiring = estimates.filter { !it.isArchived && it.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
-            .map { CalendarItem.QuoteExpires(it, it.updatedAt + EstimateEntity.PENDING_EXPIRY_DAYS * DAY_MS) }
+        // A quote stays on the day it went stale after it moves to the Expired folder (archivedAt is that moment)
+        val expiring = estimates.filter { it.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
+            .map { CalendarItem.QuoteExpires(it, it.archivedAt?.takeIf { _ -> it.isArchived } ?: it.expiresAtMs) }
         return (jobs + meetings + expiring).sortedBy { it.sortMs }
     }
 

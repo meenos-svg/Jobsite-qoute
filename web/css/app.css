@@ -88,3 +88,24 @@ td button.ghost { padding: 4px 10px; font-size: 13px; }
   border-radius: 10px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: 92vw; }
 .toast-err { background: var(--red); }
 @media print { .toast, .dlg { display: none !important; } }
+
+/* Calendar */
+.cal-head, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-head { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.cal-day { background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 96px; padding: 6px; }
+.cal-num { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+.cal-dow { display: none; }
+.cal-other { opacity: .5; }
+.cal-today { border: 2px solid var(--amber); }
+.cal-item { display: block; font-size: 12px; line-height: 1.35; padding: 3px 6px; border-radius: 5px; margin-bottom: 3px; overflow-wrap: anywhere; text-decoration: none; color: #fff; }
+.cal-job { background: var(--slate); }
+.cal-meeting { background: var(--green); }
+.cal-stale { background: var(--red); }
+.cal-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-left: 8px; }
+@media (max-width: 700px) {
+  .cal-head { display: none; }
+  .cal-grid { grid-template-columns: 1fr; }
+  .cal-day { min-height: 0; }
+  .cal-day:not(:has(.cal-item)):not(.cal-today), .cal-other { display: none; }
+  .cal-dow { display: inline; }
+}

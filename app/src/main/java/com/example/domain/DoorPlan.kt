@@ -100,6 +100,12 @@ object DoorPlanReader {
 /** Plain math for a door job. Rules of thumb are listed in [Rules] and shown in the check's reasons. */
 object DoorTakeoff {
     object Rules {
+        /** A header sits on a jack stud each side, so it is 3 in longer than the opening. */
+        fun headerIn(roughIn: Int): Int = roughIn + 3
+
+        /** Boards for one 2-ply header: both plies from one 8-ft board when they fit, else a board per ply. */
+        fun headerBoards(roughIn: Int): Int = if (2 * headerIn(roughIn) <= 96) 1 else 2
+
         /** 2x4 studs per widened opening: a new king and jack each side, plus cripples (the old king moves out). */
         const val STUDS_PER_WIDEN = 6
         /** Casing sticks (7 ft) per side of an opening: two legs plus half a stick for the head. */
@@ -119,7 +125,7 @@ object DoorTakeoff {
     data class Takeoff(
         val widened: Int,
         val studs: Int,
-        /** Bearing headers: depth (2x nominal) to number of 2-ply headers. */
+        /** Bearing headers: depth (2x nominal) to number of 8-ft boards for the 2-ply headers. */
         val headers: Map<Int, Int>,
         val shimPacks: Int,
         val foamKits: Int,
@@ -148,7 +154,8 @@ object DoorTakeoff {
                 widened += o.count
                 if (o.bearing) {
                     val d = Rules.headerDepth(rough)
-                    headers[d] = (headers[d] ?: 0) + o.count
+                    headers[d] = (headers[d] ?: 0) + o.count * Rules.headerBoards(rough)
+                    if (Rules.headerIn(rough) > 96) warnings += "${o.kind.label} ${o.widthIn} in wide: its header is longer than 8 ft. Change that header line to a longer board."
                 }
                 if (o.kind.exterior) exteriorPatches += o.count
             }
@@ -232,9 +239,9 @@ object DoorChecker {
                 "${t.widened} widened openings x ${DoorTakeoff.Rules.STUDS_PER_WIDEN} studs (new king and jack each side, cripples).")
             t.headers.forEach { (d, count) ->
                 ensure({ l -> lc(l).contains("header") && DeckChecker.lumberDepth(l.itemName) == d || (DeckChecker.lumberDepth(l.itemName) == d && lcAll(l).contains("header")) },
-                    count, "2-in x $d-in x 8-ft #2 Header Lumber (2-ply header + 1/2-in plywood spacer, 2 headers per board)", "Framing", "board", 1.6 * 8, 1.0,
-                    "$count widened openings in a bearing wall need a 2-ply 2x$d header (rough rule; check your header table). " +
-                        "One 8-ft board makes both plies for one header.")
+                    count, "2-in x $d-in x 8-ft #2 Header Lumber (2-ply header + 1/2-in plywood spacer)", "Framing", "board", 1.6 * 8, 1.0,
+                    "Widened openings in a bearing wall need a 2-ply 2x$d header (rough rule; check your header table). " +
+                        "$count boards of 8 ft: one makes both plies for a header up to 4 ft long, wider openings take one per ply.")
             }
             ensure(has("drywall", "patch"), t.patches, "Drywall patch, tape, and joint compound around re-framed rough openings", "Drywall", "each", 16.0, 2.0,
                 "${t.patches} widened openings to patch.")

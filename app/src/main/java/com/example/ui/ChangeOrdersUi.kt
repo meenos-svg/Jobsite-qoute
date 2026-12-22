@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,10 +87,12 @@ import com.example.data.ChangeOrderItem
 import com.example.data.ChangeOrderStatus
 import com.example.data.ConstructionCategories
 import com.example.data.GlobalSettings
+import com.example.data.LaborEntryEntity
 import com.example.data.PriceBookItemEntity
 import com.example.data.ProjectPhotoEntity
 import com.example.domain.ChangeOrderCalculation
 import com.example.domain.ChangeOrderCalculator
+import com.example.domain.ChangeOrderClock
 import com.example.domain.EstimateCalculator
 import com.example.domain.JobChangeOrdersSummary
 import com.example.domain.JobPhotoCompressor
@@ -116,6 +119,9 @@ import java.math.BigDecimal
  *   change orders into the Revised Contract Total, Material Shopping List, and P&L, and confirms
  *   deletions via `DeleteConfirmationDialog`.
  */
+/** Everyone's punches, so a change order can show the hours clocked onto it. */
+val LocalLaborEntries = compositionLocalOf<List<LaborEntryEntity>> { emptyList() }
+
 @Composable
 fun ChangeOrdersCard(
     estimateId: Long,
@@ -154,6 +160,11 @@ fun ChangeOrdersCard(
     val approvedBg = if (darkTheme) ProfitGreenDarkContainer else ProfitGreenContainer
     val approvedFg = if (darkTheme) ProfitGreenOnDarkContainer else ProfitGreenOnContainer
     val approvedAccent = if (darkTheme) ProfitGreenBright else ProfitGreen
+
+    val labor = LocalLaborEntries.current
+    fun clockedHours(co: ChangeOrderEntity) = ChangeOrderClock.hours(co, labor, System.currentTimeMillis())
+    fun itemsWithClockedLabor(co: ChangeOrderEntity) =
+        if (co.isPendingApproval) ChangeOrderClock.withClockedLabor(co.parsedItems(), clockedHours(co)) else co.parsedItems()
 
     val photosById = remember(jobPhotos) { jobPhotos.associateBy { it.stablePhotoKey() } }
 
@@ -410,6 +421,7 @@ fun ChangeOrdersCard(
 
                         ChangeOrderRowCard(
                             coCalc = coCalc,
+                            clockedHours = clockedHours(coCalc.changeOrder),
                             attachedPhotos = attachedPhotos,
                             isAdmin = isAdmin,
                             allowAdminEdit = isAdmin && allowCreateAndEdit,
@@ -487,7 +499,7 @@ fun ChangeOrdersCard(
                 initialTitle = target.title,
                 initialReasonNote = target.reasonNote,
                 initialStatus = target.statusEnum(),
-                initialItems = target.parsedItems(),
+                initialItems = itemsWithClockedLabor(target),
                 initialPhotoIds = target.photoIds(),
                 isEditing = true,
                 submittedBy = target.createdBy,
@@ -508,7 +520,7 @@ fun ChangeOrdersCard(
                 coNumber = target.coNumber,
                 initialTitle = target.title,
                 initialReasonNote = target.reasonNote,
-                initialItems = target.parsedItems(),
+                initialItems = itemsWithClockedLabor(target),
                 initialPhotoIds = target.photoIds(),
                 isEditing = true,
                 jobPhotos = jobPhotos,
@@ -575,6 +587,7 @@ private fun ContractSummaryLine(
 @Composable
 private fun ChangeOrderRowCard(
     coCalc: ChangeOrderCalculation,
+    clockedHours: Double,
     attachedPhotos: List<ProjectPhotoEntity>,
     isAdmin: Boolean,
     allowAdminEdit: Boolean,
@@ -680,6 +693,14 @@ private fun ChangeOrderRowCard(
                         }
                     }
                 }
+            }
+
+            if (clockedHours > 0.0) {
+                Text(
+                    text = "${EstimateCalculator.formatDecimal(clockedHours)} hrs clocked on this change order",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.testTag("change_order_clocked_${co.id}")
+                )
             }
 
             if (co.reasonNote.isNotBlank()) {

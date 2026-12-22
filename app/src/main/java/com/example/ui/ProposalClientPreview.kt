@@ -68,6 +68,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.EstimateEntity
 import com.example.data.GlobalSettings
+import com.example.domain.ClientNotes
 import com.example.domain.ClientProposalRow
 import com.example.domain.EstimateCalculation
 import com.example.domain.EstimateCalculator
@@ -913,7 +914,7 @@ fun ClientProposalDocumentCard(
                                     "${item.itemName} (${item.category})"
                                 }
                                 Text(
-                                    text = "• $label: ${item.verificationNote.ifBlank { "Requires on-site field confirmation prior to ordering." }}",
+                                    text = "• $label: ${ClientNotes.forClient(item.verificationNote, "Requires on-site field confirmation prior to ordering.")}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )

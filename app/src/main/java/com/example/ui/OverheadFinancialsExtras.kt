@@ -562,7 +562,7 @@ private fun OverheadBreakEvenComparisonView(
         label = "oh_net_bar"
     )
 
-    val grossLabel = if (costBasis == PnlCostBasis.ACTUALS) "Actual Gross Profit" else "Quoted Gross Profit"
+    val grossLabel = if (costBasis == PnlCostBasis.ACTUALS) "Actual Gross Profit This Month" else "Quoted Gross Profit This Month"
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -114,7 +114,8 @@ fun ProposalTabScreen(
         com.example.domain.ScopeFreshness.isStale(estimate.proposalScopeNarrative, calc.lines.map { it.item })
     var pendingExport by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun guarded(action: () -> Unit): () -> Unit = {
-        if (scopeStale) pendingExport = action else action()
+        val send = { if (estimate == null) action() else viewModel.checkPricesThenSend(estimate.id, action) }
+        if (scopeStale) pendingExport = send else send()
     }
     val proposalContact = remember(estimate, state.clientsSummary) {
         com.example.domain.ProposalContact.from(estimate, state.clientsSummary.profiles.map { it.client })
@@ -278,7 +279,7 @@ fun ProposalTabScreen(
                             context = context,
                             estimate = estimate,
                             calculation = calc,
-                            settings = settings,
+                            settings = state.quoteSettings,
                             groupedView = state.proposalGroupedView,
                             changeOrdersSummary = state.changeOrdersSummary,
                             contact = proposalContact
@@ -291,7 +292,7 @@ fun ProposalTabScreen(
                             context = context,
                             estimate = estimate,
                             calculation = calc,
-                            settings = settings,
+                            settings = state.quoteSettings,
                             groupedView = state.proposalGroupedView,
                             changeOrdersSummary = state.changeOrdersSummary,
                             contact = proposalContact
@@ -321,7 +322,7 @@ fun ProposalTabScreen(
             ClientProposalDocumentCard(
                 estimate = estimate,
                 calculation = calc,
-                settings = settings,
+                settings = state.quoteSettings,
                 changeOrdersSummary = state.changeOrdersSummary,
                 summaryTotalMode = state.proposalGroupedView,
                 todayFormatted = todayFormatted,
@@ -339,7 +340,7 @@ fun ProposalTabScreen(
                     ChangeOrdersCard(
                         estimateId = est.id,
                         summary = state.changeOrdersSummary,
-                        settings = settings,
+                        settings = state.quoteSettings,
                         priceBook = state.priceBook,
                         isAdmin = isAdmin,
                         allowCreateAndEdit = est.estimateStatus().isActiveJob,
@@ -1017,7 +1018,7 @@ fun ProposalTabScreen(
         ClientPresentationPreviewDialog(
             estimate = estimate,
             calculation = calc,
-            settings = settings,
+            settings = state.quoteSettings,
             changeOrdersSummary = state.changeOrdersSummary,
             summaryTotalMode = state.proposalGroupedView,
             todayFormatted = todayFormatted,
@@ -1029,7 +1030,7 @@ fun ProposalTabScreen(
                     context = context,
                     estimate = estimate,
                     calculation = calc,
-                    settings = settings,
+                    settings = state.quoteSettings,
                     groupedView = state.proposalGroupedView,
                     changeOrdersSummary = state.changeOrdersSummary,
                     contact = proposalContact
@@ -1040,7 +1041,7 @@ fun ProposalTabScreen(
                     context = context,
                     estimate = estimate,
                     calculation = calc,
-                    settings = settings,
+                    settings = state.quoteSettings,
                     groupedView = state.proposalGroupedView,
                     changeOrdersSummary = state.changeOrdersSummary,
                     contact = proposalContact

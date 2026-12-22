@@ -42,7 +42,7 @@ class DeckCheckerTest {
         )
     }
 
-    private val address = "16309 Clarysville Rd SW, Frostburg, MD 21532"
+    private val address = "100 Example Rd SW, Testville, MD 21500"
     private val scope = "Build complete wood guardrail systems using pressure-treated rail posts. Install beam-to-post connectors."
 
     @Test

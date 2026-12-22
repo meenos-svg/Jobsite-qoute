@@ -101,12 +101,20 @@ interface EstimateDao {
         updatedAt: Long
     )
 
-    @Query(
-        // Expired sent quotes keep their status and move to the Expired folder (archived + still 'sent')
-        "UPDATE estimates SET isArchived = 1, archivedAt = :nowMs, status = 'proposal_sent', updatedAt = :nowMs " +
-            "WHERE isArchived = 0 AND LOWER(status) IN ('pending', 'proposal_sent') AND updatedAt <= :cutoffMs"
-    )
-    suspend fun archiveExpiredPendingEstimates(cutoffMs: Long, nowMs: Long): Int
+    /**
+     * An expired sent quote keeps its status and moves to the Expired folder (archived + still 'sent'). [expiredAtMs] is
+     * the moment it ran out, not when the app noticed: the calendar shows it on that day.
+     */
+    @Query("UPDATE estimates SET isArchived = 1, archivedAt = :expiredAtMs, status = 'proposal_sent', updatedAt = :nowMs WHERE id = :estimateId")
+    suspend fun archiveExpiredQuote(estimateId: Long, expiredAtMs: Long, nowMs: Long)
+
+    /** Doesn't touch updatedAt: the rates sync with the billing flags, so it never looks like a scope edit. */
+    @Query("UPDATE estimates SET lockedRates = :rates WHERE id = :estimateId")
+    suspend fun setLockedRates(estimateId: Long, rates: String)
+
+    /** The first time a job counts as won (a job marked Completed without going through Won gets its date here). */
+    @Query("UPDATE estimates SET approvedAtMs = COALESCE(approvedAtMs, :nowMs) WHERE id = :estimateId")
+    suspend fun markWonAt(estimateId: Long, nowMs: Long)
 
     @Query("UPDATE estimates SET clientId = :clientId, clientName = :clientName, jobAddress = CASE WHEN jobAddress = '' THEN :fallbackAddress ELSE jobAddress END, updatedAt = :updatedAt WHERE id = :estimateId")
     suspend fun linkEstimateToClient(
@@ -430,8 +438,8 @@ interface InvoiceDao {
     @Query("UPDATE estimates SET isTimeAndMaterials = :value WHERE id = :estimateId")
     suspend fun setTimeAndMaterials(estimateId: Long, value: Boolean)
 
-    @Query("UPDATE estimates SET isClosedOut = :value WHERE id = :estimateId")
-    suspend fun setClosedOut(estimateId: Long, value: Boolean)
+    @Query("UPDATE estimates SET isClosedOut = :value, lockedRates = :lockedRates WHERE id = :estimateId")
+    suspend fun setClosedOut(estimateId: Long, value: Boolean, lockedRates: String)
 }
 
 @Dao
@@ -481,7 +489,7 @@ interface ChangeOrderDao {
         InvoiceEntity::class,
         CalendarEventEntity::class
     ],
-    version = 25,
+    version = 26,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -815,6 +823,12 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE estimates ADD COLUMN lockedRates TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val MIGRATION_24_25 = object : Migration(24, 25) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE labor_entries ADD COLUMN breakMinutes INTEGER NOT NULL DEFAULT 0")
@@ -967,7 +981,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_21_22,
                         MIGRATION_22_23,
                         MIGRATION_23_24,
-                        MIGRATION_24_25
+                        MIGRATION_24_25,
+                        MIGRATION_25_26
                     )
                     .build()
                     .also { INSTANCE = it }

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +67,7 @@ import androidx.core.content.FileProvider
 import com.example.data.LaborEntryEntity
 import com.example.data.ProjectPhotoCategory
 import com.example.domain.CalendarPlanner
+import com.example.domain.ChangeOrderClock
 import java.io.File
 import java.util.UUID
 import com.example.ui.theme.MonoNumberLarge
@@ -166,15 +168,28 @@ fun TimeClockDialog(
     onEditPunch: (LaborEntryEntity) -> Unit,
     onAddPunch: (() -> Unit)?,
     onOpenJob: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Filed change orders on this job, as clock tasks. */
+    changeOrderTasks: List<String> = emptyList(),
+    /** Files a change order form and clocks into it; null when the job can't have one. */
+    onFileChangeOrder: ((title: String, reason: String) -> Unit)? = null
 ) {
+    var filingChangeOrder by rememberSaveable { mutableStateOf(false) }
     val runningHere = myRunning?.takeIf { r -> jobEntries.any { it.id == r.id } }
     val now = rememberNow(jobEntries.any { it.isRunning } || myRunning != null)
-    var selectedTask by rememberSaveable { mutableStateOf(myRunning?.let { laborTaskOf(it) } ?: "") }
+    var selectedTask by rememberSaveable(jobTitle) { mutableStateOf(myRunning?.let { laborTaskOf(it) } ?: "") }
     var manualHours by rememberSaveable { mutableStateOf("") }
     var manualDetail by rememberSaveable { mutableStateOf("") }
     var showManual by rememberSaveable { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("EEE MMM d · h:mm a", Locale.US) }
+
+    if (filingChangeOrder && onFileChangeOrder != null) {
+        FileChangeOrderDialog(
+            onFile = { title, reason -> filingChangeOrder = false; onFileChangeOrder(title, reason) },
+            onDismiss = { filingChangeOrder = false }
+        )
+        return
+    }
 
     // Hours on this job by task (everyone's time)
     val byTask = jobEntries
@@ -250,15 +265,26 @@ fun TimeClockDialog(
                     style = MaterialTheme.typography.labelLarge
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    taskOptions.forEach { task ->
+                    (changeOrderTasks + taskOptions).forEach { task ->
                         FilterChip(
                             selected = selectedTask.equals(task, ignoreCase = true),
                             onClick = {
-                                selectedTask = if (selectedTask.equals(task, ignoreCase = true)) "" else task
-                                runningHere?.let { onSetTask(it, selectedTask) }
+                                val before = selectedTask
+                                selectedTask = if (before.equals(task, ignoreCase = true)) "" else task
+                                runningHere?.let {
+                                    // Going on or off a change order starts a new punch, so each one keeps its own hours
+                                    val changesOrder = ChangeOrderClock.coNumberOf(before) != ChangeOrderClock.coNumberOf(selectedTask)
+                                    if (changesOrder) onClockIn(selectedTask) else onSetTask(it, selectedTask)
+                                }
                             },
                             label = { Text(task) }
                         )
+                    }
+                }
+
+                if (onFileChangeOrder != null) {
+                    TextButton(onClick = { filingChangeOrder = true }, modifier = Modifier.testTag("clock_new_change_order")) {
+                        Text("Extra work? File a change order first")
                     }
                 }
 
@@ -467,6 +493,38 @@ private fun PickRow(title: String, subtitle: String, onClick: () -> Unit) {
 
 // ---------------- Clock-out wrap-up: what was done, what was used, photos ----------------
 
+/** The short change order form that has to be filed before anyone clocks into extra work. */
+@Composable
+private fun FileChangeOrderDialog(onFile: (title: String, reason: String) -> Unit, onDismiss: () -> Unit) {
+    var title by rememberSaveable { mutableStateOf("") }
+    var reason by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change order form") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title, onValueChange = { title = it.take(120) }, label = { Text("What's the extra work?") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth().testTag("clock_co_title")
+                )
+                OutlinedTextField(
+                    value = reason, onValueChange = { reason = it.take(1000) }, label = { Text("Why, or who asked for it?") },
+                    minLines = 2, modifier = Modifier.fillMaxWidth().testTag("clock_co_reason")
+                )
+                Text(
+                    "It goes in as pending. Your hours fill in the labor, and you can add photos and items on the job.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(enabled = title.isNotBlank() && reason.isNotBlank(), onClick = { onFile(title, reason) }) { Text("File it and clock in") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 /**
  * Shown when someone clocks out: asks what they did, what they used, and for photos. Saving stops
  * the clock, keeps the notes on the time entry, and adds the photos to the job's gallery.
@@ -486,9 +544,7 @@ fun ClockOutWrapUpDialog(
     var pendingShot by remember { mutableStateOf<Pair<Uri, File>?>(null) }
     var askSkip by remember { mutableStateOf(false) }
     val now = rememberNow(true)
-    var breakMin by remember {
-        mutableStateOf(LaborEntryEntity.suggestedBreakMinutes((System.currentTimeMillis() - entry.startedAt) / 3_600_000.0))
-    }
+    var breakMin by remember { mutableStateOf(entry.breakMinutes) }
     var editStart by remember { mutableStateOf(false) }
 
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -563,7 +619,7 @@ fun ClockOutWrapUpDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 val shiftHours = (now - entry.startedAt).coerceAtLeast(0L) / 3_600_000.0
-                BreakChips(breakMin) { breakMin = it }
+                LunchCheckbox(breakMin) { breakMin = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Paid time: ${formatHours((shiftHours - breakMin / 60.0).coerceAtLeast(0.0))} hrs",
@@ -651,13 +707,17 @@ fun ClockOutWrapUpDialog(
 
 // ---------------- Edit / add a punch ----------------
 
-private val BREAK_CHOICES = listOf(0 to "None", 15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "1 hr")
+private val BREAK_CHOICES = listOf(15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "1 hr")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BreakChips(selected: Int, onSelect: (Int) -> Unit) {
-    Text("Lunch / break (unpaid)", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun LunchCheckbox(selected: Int, onSelect: (Int) -> Unit) {
+    val toggle = { onSelect(if (selected > 0) 0 else LaborEntryEntity.LUNCH_MINUTES) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { toggle() }) {
+        Checkbox(checked = selected > 0, onCheckedChange = { toggle() }, modifier = Modifier.testTag("took_lunch"))
+        Text("Took lunch (unpaid)", style = MaterialTheme.typography.labelLarge)
+    }
+    if (selected > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         BREAK_CHOICES.forEach { (min, label) ->
             FilterChip(selected = selected == min, onClick = { onSelect(min) }, label = { Text(label) })
         }
@@ -684,7 +744,7 @@ fun PunchEditDialog(
     var endDate by remember { mutableStateOf(utcDateOf(initialEnd)) }
     var endMin by remember { mutableStateOf(minutesOfDay(initialEnd)) }
     var breakMin by remember {
-        mutableStateOf(entry?.breakMinutes ?: LaborEntryEntity.suggestedBreakMinutes((initialEnd - initialStart) / 3_600_000.0))
+        mutableStateOf(entry?.breakMinutes ?: 0)
     }
     var note by remember { mutableStateOf(entry?.note ?: "") }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -718,13 +778,7 @@ fun PunchEditDialog(
                 } else {
                     DateTimeButtons(endDate, endMin, { endDate = it }, { endMin = it })
                 }
-                BreakChips(breakMin) { breakMin = it }
-                Text(
-                    "Lunch comes out automatically (${LaborEntryEntity.AUTO_LUNCH_MINUTES} min) on shifts of " +
-                        "${LaborEntryEntity.AUTO_LUNCH_AFTER_HOURS.toInt()}+ hours. Change it here if you took more, less or none.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                LunchCheckbox(breakMin) { breakMin = it }
                 OutlinedTextField(
                     value = note, onValueChange = { note = it.take(500) },
                     label = { Text("Task / what you did") }, minLines = 2, modifier = Modifier.fillMaxWidth()

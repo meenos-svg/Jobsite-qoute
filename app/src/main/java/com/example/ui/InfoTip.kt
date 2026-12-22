@@ -84,7 +84,7 @@ object HelpTopics {
     )
     val ChangeOrders = HelpTopic(
         "change_orders", "Change orders",
-        "Extra work added after the client approved the quote. Each change order is priced and approved separately, and approved ones update the revised contract total."
+        "Extra work added after the client approved the quote. File the form first, then clock into it from the time clock: those hours fill in its labor. Each change order is priced and approved separately, and approved ones update the revised contract total."
     )
     val JobChecklist = HelpTopic(
         "job_checklist", "Milestones & inspections",
@@ -106,7 +106,7 @@ object HelpTopics {
     )
     val RatesMarkupsTax = HelpTopic(
         "rates_markups_tax", "Rates, markups & tax",
-        "Your hourly labor rate, the markup added to materials and labor, and sales tax. Changing these updates every total on this estimate."
+        "Your hourly labor rate, the markup added to materials and labor, and sales tax. Turn on Just this quote for an emergency job or a different rate; off, they're your company rates and move every draft. A quote keeps its rates once it's sent."
     )
     val EmergencyMultiplier = HelpTopic(
         "emergency_multiplier", "Emergency rate",
@@ -158,8 +158,8 @@ object HelpTopics {
     )
 
     val SentLocked = HelpTopic(
-        "sent_locked", "Locked after sending",
-        "Once a quote is marked Sent, its line items and rates are locked so they match the client's copy. Start a new estimate for the next job, or tap Unlock to edit if you need to revise this one and re-send it."
+        "sent_locked", "Locked quote",
+        "Once a quote is marked Sent, Won or Completed, its line items, prices and rates are locked. A sent quote is good for 14 days from the day you sent it. Only an admin can tap Unlock to edit."
     )
 
     val MaterialListPdf = HelpTopic(
@@ -178,7 +178,7 @@ object HelpTopics {
 
     val LaborTime = HelpTopic(
         "labor_time", "Time on this job",
-        "Tap the floating clock bubble (any screen) or Start here when you begin work. Tap Change to clock into any job — or pick a client: if they have no job yet, a new Time & Materials job is created for them. Pick what the hours are for (Framing, Plumbing, Travel…). When you clock out you're asked what you got done, what you used, and for photos — that goes to the office for invoices and the daily report. Forgot? Use Add hours. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Starting a clock on another job stops this one."
+        "Tap the floating clock bubble (any screen) or Start here when you begin work. Tap Change to clock into any job — or pick a client: if they have no job yet, a new Time & Materials job is created for them. Pick what the hours are for (Framing, Plumbing, Travel…). Extra work needs a change order form filed first, then you clock into it. Lunch only comes out if you tick Took lunch. When you clock out you're asked what you got done, what you used, and for photos — that goes to the office for invoices and the daily report. Forgot? Use Add hours. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Starting a clock on another job stops this one."
     )
     val LaborVsEstimate = HelpTopic(
         "labor_vs_estimate", "Labor: estimated vs actual",
@@ -261,7 +261,7 @@ object HelpTopics {
     // --- P&L ---
     val ProfitLoss = HelpTopic(
         "profit_loss", "Profit & loss",
-        "Revenue, costs and profit across your saved estimates. Sales tax is left out because it passes through to the state. Only admins can see this."
+        "Revenue, costs and profit on the jobs you've won. Tap All Estimates or Pending to see the rest. Sales tax is left out because it passes through to the state. Only admins can see this."
     )
     val MarginHealth = HelpTopic(
         "margin_health", "Profit margins",

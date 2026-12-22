@@ -92,7 +92,12 @@ fun RatesMarkupsTaxAccordionCard(
     settings: GlobalSettings,
     calculation: EstimateCalculation,
     onUpdateSettings: (GlobalSettings) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** True = changes here only touch the open quote; null = no quote to keep rates on, so no switch. */
+    justThisQuote: Boolean? = null,
+    /** False on sent and won quotes: they keep the rates they went out with. */
+    canSwitchBack: Boolean = true,
+    onJustThisQuoteChange: (Boolean) -> Unit = {}
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -210,6 +215,33 @@ fun RatesMarkupsTaxAccordionCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    if (justThisQuote != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Just this quote", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (justThisQuote) {
+                                        "Changes here only touch this quote."
+                                    } else {
+                                        "Off: changes here move your company rates and every other draft."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = justThisQuote,
+                                onCheckedChange = onJustThisQuoteChange,
+                                enabled = canSwitchBack,
+                                modifier = Modifier.testTag("just_this_quote_switch")
+                            )
+                        }
+                    }
 
                     // 1. Hourly Labor Rate ($/hr) with - / + buttons
                     Row(

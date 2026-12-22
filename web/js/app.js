@@ -9,8 +9,8 @@ import {
 import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
-  calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, folderFor, FOLDERS,
-  estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
+  calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
+  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
 } from './calc.js';
 
 const app = initializeApp(firebaseConfig);
@@ -22,12 +22,12 @@ const writer = makeWriter(db, {
   uid: () => S.user?.uid || '',
   displayName: () => S.user?.displayName || S.user?.email || 'Office',
 });
-// Sent quotes are locked like in the app; this unlocks one for editing during this visit
+// Sent and won quotes are locked like in the app; an admin can unlock one for editing during this visit
 const unlockedSent = new Set();
 
 const S = {
   user: null, profile: null, companyId: '', company: null, settings: settingsFromCompany({}), isAdmin: false,
-  members: [], clients: [], estimates: [], lineItems: {}, receipts: [], changeOrders: [], labor: [], invoices: [],
+  members: [], clients: [], estimates: [], lineItems: {}, receipts: [], changeOrders: [], labor: [], invoices: [], events: [],
   billing: {}, crewCostPerHour: 0, loaded: false, loadError: '', warnings: [],
 };
 
@@ -36,6 +36,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 const tsMs = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : 0);
 const updatedMs = (e) => e.clientUpdatedAtMs || tsMs(e.updatedAt) || tsMs(e.createdAt);
+const expiresMs = (e) => expiresAtMs(S.billing[e.localId], updatedMs(e));
 const createdMs = (e) => tsMs(e.createdAt) || e.clientUpdatedAtMs || 0;
 const byEst = (list) => list.reduce((m, x) => { (m[x.estimateLocalId] = m[x.estimateLocalId] || []).push(x); return m; }, {});
 const title = (e) => e.projectTitle || e.jobAddress || `Estimate #${e.localId}`;
@@ -88,7 +89,7 @@ async function loadAll() {
     S.company = compSnap.exists() ? compSnap.data() : {};
     S.settings = settingsFromCompany(S.company);
 
-    const [members, clients, estimates, receipts, changeOrders, labor, invoices, billing] = await Promise.all([
+    const [members, clients, estimates, receipts, changeOrders, labor, invoices, billing, events] = await Promise.all([
       safeList(['companies', cid, 'members'], 'Team'),
       safeList(['companies', cid, 'clients'], 'Clients'),
       safeList(['companies', cid, 'estimates'], 'Estimates'),
@@ -97,11 +98,12 @@ async function loadAll() {
       safeList(['companies', cid, 'laborEntries'], 'Labor hours'),
       S.isAdmin ? safeList(['companies', cid, 'invoices'], 'Invoices', true) : [],
       S.isAdmin ? safeList(['companies', cid, 'billing'], 'Billing', true) : [],
+      safeList(['companies', cid, 'calendarEvents'], 'Calendar'),
     ]);
     S.members = members;
     S.clients = clients.filter((c) => c.localId >= 1);
     S.estimates = estimates.filter((e) => e.localId >= 1);
-    S.receipts = receipts; S.changeOrders = changeOrders; S.labor = labor; S.invoices = invoices;
+    S.receipts = receipts; S.changeOrders = changeOrders; S.labor = labor; S.invoices = invoices; S.events = events;
     S.billing = {}; S.crewCostPerHour = 0;
     billing.forEach((b) => {
       if (b._id === 'settings') S.crewCostPerHour = Number(b.crewCostPerHour) || 0;
@@ -130,12 +132,15 @@ function jobBundle(e) {
     invoices: (byEst(S.invoices)[e.localId] || []),
     labor: (byEst(S.labor)[e.localId] || []),
     isTimeAndMaterials: !!S.billing[e.localId]?.timeAndMaterials,
+    closedOut: !!S.billing[e.localId]?.closedOut,
+    rates: ratesFor(S.billing[e.localId], S.settings, e.status),
   };
 }
 
 function estimateTotals(e) {
-  const calc = calculateEstimate(S.lineItems[e.localId] || [], S.settings);
-  const co = summarizeChangeOrders(calc, byEst(S.changeOrders)[e.localId] || [], S.settings);
+  const rates = ratesFor(S.billing[e.localId], S.settings, e.status);
+  const calc = calculateEstimate(S.lineItems[e.localId] || [], rates);
+  const co = summarizeChangeOrders(calc, byEst(S.changeOrders)[e.localId] || [], rates);
   return { calc, co };
 }
 
@@ -152,7 +157,7 @@ function renderJobs(params) {
 
   const rows = list.map((e) => {
     const { co } = estimateTotals(e);
-    const days = daysUntilExpiry(e, updatedMs(e));
+    const days = daysUntilExpiry(e, expiresMs(e));
     return `<tr class="click" data-href="#/job/${e.localId}">
       <td><strong>${esc(title(e))}</strong>${flagBadges(e)}<div class="muted small">${esc(e.clientName || '')}${e.jobAddress ? ' · ' + esc(e.jobAddress) : ''}</div></td>
       <td>${statusBadge(e)}${days != null ? `<div class="muted small">${days} day${days === 1 ? '' : 's'} left</div>` : ''}</td>
@@ -167,7 +172,7 @@ function renderJobs(params) {
       <input type="search" id="jobSearch" placeholder="Search title, client or address" value="${esc(params.get('q') || '')}">
     </div>
     <div class="tabs">${FOLDERS.map((f) => `<span class="tab ${f === folder ? 'active' : ''}" data-folder="${f}">${f}<span class="count">${counts[f]}</span></span>`).join('')}</div>
-    ${folder === 'Expired' ? `<div class="notice small">Sent quotes move here after ${EXPIRY_DAYS} days without an answer. Restore one in the phone app to re-send it.</div>` : ''}
+    ${folder === 'Expired' ? `<div class="notice small">Sent quotes move here after ${EXPIRY_DAYS} days without an answer. Restore one to put it back in Drafts with today's prices, then send it again.</div>` : ''}
     <div class="card" style="padding:4px 8px">
       ${list.length ? `<table><thead><tr><th>Job</th><th>Status</th>${S.isAdmin ? '<th class="num">Total</th>' : ''}<th class="num">Updated</th></tr></thead><tbody>${rows}</tbody></table>`
         : `<div class="center muted">Nothing in ${folder}${q ? ' matching your search' : ''}.</div>`}
@@ -179,7 +184,7 @@ function renderJob(id) {
   if (!e) return `<a class="back" href="#/jobs">← Jobs</a><div class="card center muted">That estimate wasn't found. It may have been deleted.</div>`;
   const job = jobBundle(e);
   const { calc, co } = estimateTotals(e);
-  const days = daysUntilExpiry(e, updatedMs(e));
+  const days = daysUntilExpiry(e, expiresMs(e));
   const hoursByWorker = {};
   const hoursByTask = {};
   job.labor.forEach((l) => {
@@ -195,7 +200,7 @@ function renderJob(id) {
   const closedOut = !!S.billing[e.localId]?.closedOut;
   const st = estimateStatus(e.status);
   const sentLocked = st === 'PROPOSAL_SENT' && !unlockedSent.has(e.localId);
-  const wonLocked = st === 'WON_IN_PROGRESS' || st === 'COMPLETED';
+  const wonLocked = (st === 'WON_IN_PROGRESS' || st === 'COMPLETED') && !unlockedSent.has(e.localId) && !job.isTimeAndMaterials;
   const canEdit = admin && !closedOut;
   const canEditItems = canEdit && !sentLocked && !wonLocked && !e.archived;
 
@@ -209,7 +214,8 @@ function renderJob(id) {
     </tr>`).join('');
 
   const coRows = co.all.map((c) => `<tr><td><strong>${esc(c.co.co_number)}</strong> ${esc(c.co.title || '')}
-      <div class="muted small">${esc(c.co.reason_note || '')}</div></td>
+      <div class="muted small">${esc(c.co.reason_note || '')}</div>
+      ${changeOrderHours(c.co, job.labor) > 0 ? `<div class="small"><strong>${changeOrderHours(c.co, job.labor).toFixed(2)} h clocked on it</strong></div>` : ''}</td>
       <td>${c.approved ? '<span class="badge b-won">Approved</span>' : '<span class="badge b-sent">Pending</span>'}</td>
       <td class="num">${(c.co.items || []).length} item(s)</td>
       ${admin ? `<td class="num">${formatMoney(c.calc.grandTotal)}</td>` : ''}
@@ -233,7 +239,7 @@ function renderJob(id) {
       <h1 class="grow" style="margin:0;font-size:24px">${esc(title(e))} ${statusBadge(e)}${flagBadges(e)}</h1>
       ${admin ? `<a class="btn" href="#/job/${e.localId}/proposal">Print proposal</a>` : ''}
     </div>
-    ${admin ? jobActionsHtml(e, { closedOut, st, sentLocked, canEdit }) : ''}
+    ${admin ? jobActionsHtml(e, { closedOut, st, locked: sentLocked || wonLocked, canEdit }) : ''}
     <div class="muted" style="margin-bottom:16px">${esc(e.clientName || 'No client')}${e.jobAddress ? ' · ' + esc(e.jobAddress) : ''}
       · Updated ${fmtDate(updatedMs(e))}${e.updatedByName ? ' by ' + esc(e.updatedByName) : ''}${days != null ? ` · <strong>${days} day${days === 1 ? '' : 's'} until it expires</strong>` : ''}</div>
     <div class="grid2">
@@ -241,7 +247,7 @@ function renderJob(id) {
         ${e.scopeNotes ? `<div class="card"><h2>Scope notes</h2><div class="pre">${esc(e.scopeNotes)}</div></div>` : ''}
         <div class="card"><div class="row" style="margin-bottom:6px"><h2 class="grow" style="margin:0">Line items (${calc.lines.length})</h2>
           ${canEditItems ? '<button data-action="add-item">+ Add item</button>' : ''}</div>
-          ${admin && !canEditItems && calc.lines.length ? `<div class="muted small" style="margin-bottom:6px">${closedOut ? 'Closed out — reopen to edit.' : sentLocked ? 'Sent quotes are locked — use “Unlock to edit” above.' : wonLocked ? 'Won / completed jobs change through change orders.' : e.archived ? 'Restore this estimate to edit it.' : ''}</div>` : ''}
+          ${admin && !canEditItems && calc.lines.length ? `<div class="muted small" style="margin-bottom:6px">${closedOut ? 'Closed out — reopen to edit.' : sentLocked ? 'Sent quotes are locked — use “Unlock to edit” above.' : wonLocked ? 'Won jobs are locked. Put extra work on a change order, or use “Unlock to edit” above.' : e.archived ? 'Restore this estimate to edit it.' : ''}</div>` : ''}
           ${canEditItems && calc.lines.length ? '<div class="muted small" style="margin-bottom:6px">Click a line to edit it.</div>' : ''}
           ${calc.lines.length ? `<table><thead><tr><th>Item</th><th>Category</th><th class="num">Qty</th><th class="num">Labor hrs</th>
             ${admin ? '<th class="num">Material</th><th class="num">Labor</th><th class="num">Client price</th>' : ''}</tr></thead><tbody>${lineRows}</tbody></table>`
@@ -270,7 +276,7 @@ function renderJob(id) {
         <div class="card"><h2>Hours on site</h2>
           ${totalHours ? `<table>${Object.entries(hoursByWorker).map(([n, h]) => `<tr><td>${esc(n)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}
             <tr><td><strong>Total</strong></td><td class="num"><strong>${totalHours.toFixed(2)} h</strong></td></tr></table>
-            <div class="muted small">Estimated: ${calc.totalLaborHours.toFixed(2)} h</div>
+            <div class="muted small">Estimated: ${(calc.totalLaborHours + co.approvedLaborHoursDelta).toFixed(2)} h</div>
             ${job.labor.some((l) => String(l.note || '').includes(' — ')) ? `<h2 style="margin-top:14px">Work log</h2>
               ${[...job.labor].filter((l) => String(l.note || '').includes(' — ')).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0)).slice(0, 15)
                 .map((l) => `<div class="small" style="margin-bottom:8px"><strong>${fmtDate(l.startedAtMs)} · ${esc(l.workerName || 'Crew')} · ${laborHours(l).toFixed(2)} h</strong>
@@ -286,7 +292,7 @@ function renderJob(id) {
     </div>`;
 }
 
-function jobActionsHtml(e, { closedOut, st, sentLocked, canEdit }) {
+function jobActionsHtml(e, { closedOut, st, locked, canEdit }) {
   const statusSel = st === 'WON_IN_PROGRESS'
     ? '<span class="muted small">Won / In Progress (change it from the phone app)</span>'
     : `<label class="small muted">Status <select data-action="status" ${canEdit ? '' : 'disabled'}>
@@ -294,10 +300,10 @@ function jobActionsHtml(e, { closedOut, st, sentLocked, canEdit }) {
         <option value="__won" disabled>Won / In Progress — mark from the phone app</option></select></label>`;
   return `<div class="card row small" style="padding:10px 14px">
     ${statusSel}
-    ${canEdit ? '<button class="ghost" data-action="edit-details">Edit details</button>' : ''}
-    ${st === 'PROPOSAL_SENT' && canEdit && !e.archived ? (sentLocked
-      ? '<button class="ghost" data-action="unlock-sent">Unlock to edit</button>'
-      : '<button class="ghost" data-action="lock-sent">Lock again</button><span class="neg">Editing a sent quote — re-send it when done.</span>') : ''}
+    ${canEdit && !locked ? '<button class="ghost" data-action="edit-details">Edit details</button>' : ''}
+    ${canEdit && !e.archived && locked ? '<button class="ghost" data-action="unlock-sent">Unlock to edit</button>' : ''}
+    ${canEdit && !e.archived && unlockedSent.has(e.localId) ? `<button class="ghost" data-action="lock-sent">Lock again</button><span class="neg">${
+      st === 'PROPOSAL_SENT' ? 'Editing a sent quote — re-send it when done.' : 'Editing a quote the client already agreed to.'}</span>` : ''}
     <span class="grow"></span>
     ${e.archived
       ? `<button class="ghost" data-action="archive" data-value="0" ${canEdit ? '' : 'disabled'}>${folderFor(e) === 'Expired' ? 'Restore (re-send)' : 'Restore'}</button>`
@@ -321,7 +327,9 @@ function clientJobs(c) {
 function wonRevenue(jobs) {
   return jobs
     .filter((e) => ['WON_IN_PROGRESS', 'COMPLETED'].includes(estimateStatus(e.status)))
-    .reduce((a, e) => a + estimateTotals(e).co.revisedContractTotal, 0n);
+    .reduce((a, e) => a + (S.billing[e.localId]?.timeAndMaterials
+      ? (byEst(S.invoices)[e.localId] || []).reduce((t, i) => t + D(i.total || 0), 0n)
+      : estimateTotals(e).co.revisedContractTotal), 0n);
 }
 
 function renderClients(params) {
@@ -474,7 +482,7 @@ function barChart(monthly) {
 
 function renderPnl(params) {
   if (!S.isAdmin) return '<div class="card center muted">The P&amp;L is for admins only.</div>';
-  const statusFilter = params.get('status') || 'ALL';
+  const statusFilter = params.get('status') || 'APPROVED_WON';
   const timeframe = params.get('time') || 'ALL_TIME';
   const pnl = calculatePnl(S.estimates.map(jobBundle), S.settings, { statusFilter, timeframe, crewCostPerHour: S.crewCostPerHour });
   const sel = (name, opts, val) => `<select data-filter="${name}">${opts.map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -501,11 +509,64 @@ function renderPnl(params) {
       <div class="kpis" style="margin:0"><div class="kpi"><div class="label">Invoiced</div><div class="value">${formatMoney(pnl.totalInvoiced)}</div></div>
       <div class="kpi"><div class="label">Collected</div><div class="value">${formatMoney(pnl.totalCollected)}</div></div>
       <div class="kpi"><div class="label">Owed</div><div class="value ${pnl.totalOutstanding > 0n ? 'neg' : ''}">${formatMoney(pnl.totalOutstanding)}</div></div></div>
-      ${pnl.missingCrewCost ? '<div class="small neg" style="margin-top:8px">Set your crew cost per hour on a job\'s Invoice tab in the phone app — until then T&amp;M labor counts as $0.</div>' : ''}</div>` : ''}
+      ${pnl.missingCrewCost ? '<div class="small neg" style="margin-top:8px">Set your crew cost per hour on a job\'s Invoice tab in the phone app — until then clocked hours don\'t count as a cost.</div>' : ''}</div>` : ''}
     <div class="card"><h2>By month</h2>${barChart(pnl.monthly)}</div>
     <div class="card" style="padding:4px 8px"><table><thead><tr><th>Job</th><th>Status</th><th class="num">Revenue</th><th class="num">Cost</th><th class="num">Profit</th><th class="num">Margin</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6" class="center muted">No jobs match these filters.</td></tr>'}</tbody></table>
-      <div class="small muted" style="padding:8px 10px">Costs use logged receipts where a job has them. T&amp;M jobs count invoiced amounts, receipts and clocked hours × crew cost.</div></div>`;
+      <div class="small muted" style="padding:8px 10px">Open jobs start at the quoted cost, and receipts and clocked hours come out of it. Finished jobs count what was really spent. T&amp;M jobs count invoiced amounts plus approved change orders, less receipts and clocked hours × crew cost. A job counts in the month it was won.</div></div>`;
+}
+
+// ---------------- calendar ----------------
+function renderCalendar(params) {
+  const now = new Date();
+  const [y, m] = /^\d{4}-\d{1,2}$/.test(params.get('month') || '') ? params.get('month').split('-').map(Number) : [now.getFullYear(), now.getMonth() + 1];
+  const first = new Date(y, m - 1, 1);
+  const monthKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}`;
+  const items = calendarItems(S.estimates, S.events, expiresMs);
+  const time = (ms) => (ms ? `${new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} ` : '');
+  const itemHtml = (i) => {
+    if (i.kind === 'meeting') {
+      const where = i.event.location ? ` · ${i.event.location}` : '';
+      return `<div class="cal-item cal-meeting" title="${esc((i.event.title || '') + where)}">${time(i.timeMs)}${esc(i.event.title || 'Meeting')}</div>`;
+    }
+    return `<a class="cal-item cal-${i.kind}" href="#/job/${i.est.localId}" title="${esc(title(i.est))}">${i.kind === 'stale' ? 'Quote stale: ' : time(i.timeMs)}${esc(title(i.est))}</a>`;
+  };
+  const cells = [];
+  const start = new Date(y, m - 1, 1 - first.getDay());
+  const last = new Date(y, m, 0);
+  for (let d = start; d <= last || d.getDay() !== 0; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    const key = dayKey(d.getTime());
+    cells.push(`<div class="cal-day ${d.getMonth() === m - 1 ? '' : 'cal-other'} ${key === dayKey(now.getTime()) ? 'cal-today' : ''}">
+      <div class="cal-num"><span class="cal-dow">${d.toLocaleDateString('en-US', { weekday: 'short' })} </span>${d.getDate()}</div>${(items[key] || []).map(itemHtml).join('')}</div>`);
+  }
+  return `
+    ${warningsHtml()}
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="grow" style="margin:0;font-size:22px">${first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h1>
+      <a class="btn" href="#/calendar?month=${monthKey(new Date(y, m - 2, 1))}" aria-label="Previous month">‹</a>
+      <a class="btn" href="#/calendar">Today</a>
+      <a class="btn" href="#/calendar?month=${monthKey(new Date(y, m, 1))}" aria-label="Next month">›</a>
+    </div>
+    <div class="cal-head">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<div>${d}</div>`).join('')}</div>
+    <div class="cal-grid">${cells.join('')}</div>
+    <div class="small muted" style="margin-top:10px"><span class="cal-key cal-job"></span> Job starts <span class="cal-key cal-meeting"></span> Meetings
+      <span class="cal-key cal-stale"></span> Sent quote goes stale. Add or move things in the phone app.</div>`;
+}
+
+// ---------------- stale quote banner ----------------
+const CLOSED_BANNERS = 'closedStaleQuotes';
+const closedBanners = () => { try { return JSON.parse(localStorage.getItem(CLOSED_BANNERS)) || []; } catch { return []; } };
+const bannerKey = (e) => `${e.localId}:${sentAtMs(S.billing[e.localId]) || e.archivedAtMs || 0}`;
+function staleBannerHtml() {
+  if (!S.isAdmin) return '';
+  const closed = closedBanners();
+  const stale = S.estimates.filter((e) => folderFor(e) === 'Expired' && !closed.includes(bannerKey(e)))
+    .sort((a, b) => (b.archivedAtMs || 0) - (a.archivedAtMs || 0));
+  if (!stale.length) return '';
+  const e = stale[0];
+  return `<div class="error row no-print" style="margin-bottom:12px"><span class="grow"><strong>Quote went stale: <a href="#/job/${e.localId}">${esc(title(e))}</a></strong><br>
+    <span class="small">${EXPIRY_DAYS} days are up. It needs today's prices and has to be sent again.${stale.length > 1 ? ` ${stale.length - 1} more after this one.` : ''}</span></span>
+    <button class="ghost" id="closeStaleBanner" data-key="${esc(bannerKey(e))}" aria-label="Close">✕</button></div>`;
 }
 
 function warningsHtml() {
@@ -572,17 +633,18 @@ function render() {
   const [path, query = ''] = (location.hash.replace(/^#/, '') || '/jobs').split('?');
   const params = new URLSearchParams(query);
   const parts = path.split('/').filter(Boolean);
-  const section = parts[0] === 'pnl' ? 'pnl' : (parts[0] === 'clients' || parts[0] === 'client') ? 'clients' : 'jobs';
+  const section = parts[0] === 'pnl' ? 'pnl' : parts[0] === 'calendar' ? 'calendar' : (parts[0] === 'clients' || parts[0] === 'client') ? 'clients' : 'jobs';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === section));
   let html;
   if (parts[0] === 'pnl') html = renderPnl(params);
+  else if (parts[0] === 'calendar') html = renderCalendar(params);
   else if (parts[0] === 'job' && parts[2] === 'proposal') html = renderProposal(parts[1]);
   else if (parts[0] === 'job' && parts[2] === 'invoice') html = renderInvoice(parts[1], parts[3]);
   else if (parts[0] === 'job') html = renderJob(parts[1]);
   else if (parts[0] === 'clients') html = renderClients(params);
   else if (parts[0] === 'client') html = renderClient(parts[1]);
   else html = renderJobs(params);
-  $app.innerHTML = html;
+  $app.innerHTML = (['proposal', 'invoice'].includes(parts[2]) ? '' : staleBannerHtml()) + html;
   bind();
 }
 
@@ -609,6 +671,10 @@ function bind() {
   }));
   $app.querySelectorAll('[data-folder]').forEach((el) => el.addEventListener('click', () => setQuery({ folder: el.dataset.folder })));
   $app.querySelectorAll('[data-filter]').forEach((el) => el.addEventListener('change', () => setQuery({ [el.dataset.filter]: el.value })));
+  document.getElementById('closeStaleBanner')?.addEventListener('click', (ev) => {
+    localStorage.setItem(CLOSED_BANNERS, JSON.stringify([...closedBanners(), ev.currentTarget.dataset.key].slice(-500)));
+    render();
+  });
   const search = document.getElementById('jobSearch') || document.getElementById('clientSearch');
   if (search) {
     let t;
@@ -664,6 +730,47 @@ function currentEstimate() {
 
 function patchEstimate(e, patch) { Object.assign(e, patch); render(); }
 
+const priceBook = () => safeList(['companies', S.companyId, 'price_book'], 'Price Book');
+
+async function saveBilling(e, changes) {
+  const current = S.billing[e.localId] || {};
+  S.billing[e.localId] = await writer.setBilling(
+    e, { closedOut: !!current.closedOut, lockedRates: current.lockedRates || '', ...changes }, current);
+}
+
+/** Same as the app: sending saves the rates and the day (the 14 days count from it); won and completed keep them. */
+async function changeStatus(e, status) {
+  const to = estimateStatus(status);
+  const from = estimateStatus(e.status);
+  const billing = S.billing[e.localId];
+  if (to === 'PROPOSAL_SENT') {
+    const old = oldPriceLines(S.lineItems[e.localId] || [], await priceBook());
+    if (old.length && !confirm(`${old.length} price${old.length === 1 ? ' is' : 's are'} over ${EXPIRY_DAYS} days old or missing:\n\n${
+      old.slice(0, 5).map((l) => `• ${l.itemName}`).join('\n')}${old.length > 5 ? `\n…and ${old.length - 5} more` : ''}\n\nRefresh them in the phone app first, or press OK to send anyway.`)) return false;
+  }
+  const rates = ratesFor(billing, S.settings, e.status);
+  if (!billing?.timeAndMaterials) {
+    if (to === 'PROPOSAL_SENT') await saveBilling(e, { lockedRates: lockRates(rates, Date.now(), hasOwnRates(billing), Date.now()) });
+    else if (to === 'COMPLETED' && (from === 'DRAFT' || !billing?.lockedRates)) {
+      await saveBilling(e, { lockedRates: lockRates(rates, sentAtMs(billing), hasOwnRates(billing), Date.now()) });
+    }
+  }
+  const patch = await writer.setStatus(e, status);
+  unlockedSent.delete(e.localId);
+  patchEstimate(e, patch);
+  return true;
+}
+
+/** Back in Drafts with today's Price Book prices (and today's rates, which drafts always follow). */
+async function restoreStaleQuote(e) {
+  const prices = Object.fromEntries((await priceBook()).filter((p) => p.unit_price > 0).map((p) => [p.lowes_item_number, p.unit_price]));
+  for (const line of S.lineItems[e.localId] || []) {
+    const price = prices[line.matchedSkuCode];
+    if (price && price !== line.unitMaterialCost) await writer.setLinePrice(e, line, price);
+  }
+  patchEstimate(e, await writer.restoreStaleQuote(e));
+}
+
 async function guarded(fn, okMsg) {
   try { await fn(); if (okMsg) toast(okMsg); } catch (err) { toast(friendlyError(err), true); }
 }
@@ -684,13 +791,21 @@ const actions = {
   archive: (e, el) => {
     const archived = el.dataset.value === '1';
     if (archived && !confirm('Archive this estimate? You can restore it any time.')) return;
-    guarded(async () => patchEstimate(e, await writer.setArchived(e, archived)),
-      archived ? 'Archived.' : 'Restored. A restored sent quote gets a fresh 14 days.');
+    const sentAt = sentAtMs(S.billing[e.localId]);
+    if (!archived && folderFor(e) === 'Expired' && (!sentAt || expiresMs(e) <= Date.now())) {
+      guarded(() => restoreStaleQuote(e), 'Back in Drafts with today\'s prices. Check it and send it again.');
+      return;
+    }
+    guarded(async () => patchEstimate(e, await writer.setArchived(e, archived)), archived ? 'Archived.' : 'Restored.');
   },
   closeout: (e, el) => {
     const closed = el.dataset.value === '1';
     if (closed && !confirm('Close out this estimate? It will be locked on every device until an admin reopens it.')) return;
-    guarded(async () => { S.billing[e.localId] = await writer.setClosedOut(e, closed, S.billing[e.localId]); render(); },
+    guarded(async () => {
+      const b = S.billing[e.localId];
+      await saveBilling(e, { closedOut: closed, lockedRates: lockRates(ratesFor(b, S.settings, e.status), sentAtMs(b), hasOwnRates(b), Date.now()) });
+      render();
+    },
       closed ? 'Closed out and locked.' : 'Reopened for editing.');
   },
   'add-item': (e) => itemForm(e, null),
@@ -701,7 +816,13 @@ const actions = {
   'co-status': (e, el) => {
     const co = S.changeOrders.find((x) => x._id === el.dataset.id);
     const approve = el.dataset.approve === '1';
-    if (co) guarded(async () => { Object.assign(co, await writer.setChangeOrderStatus(co, approve)); render(); },
+    if (co) guarded(async () => {
+      const items = co.items || [];
+      if (approve && !items.length) throw new Error('Add priced items in the phone app before approving this one.');
+      // Approving locks in the hours clocked onto it so far
+      Object.assign(co, await writer.setChangeOrderStatus(co, approve, approve ? withClockedLabor(items, changeOrderHours(co, S.labor)) : items));
+      render();
+    },
       approve ? `${co.co_number} approved — job total updated.` : `${co.co_number} set back to pending.`);
   },
   'co-edit': (e, el) => {
@@ -832,7 +953,10 @@ $app.addEventListener('change', (ev) => {
   const e = currentEstimate();
   if (!el || !e || !S.isAdmin) return;
   const next = el.value;
-  guarded(async () => patchEstimate(e, await writer.setStatus(e, next)), `Status changed to ${STATUS_LABELS[estimateStatus(next)]}.`);
+  guarded(async () => {
+    if (await changeStatus(e, next)) toast(`Status changed to ${STATUS_LABELS[estimateStatus(next)]}.`);
+    else render();
+  });
 });
 
 document.getElementById('signOutBtn').addEventListener('click', () => signOut(auth));

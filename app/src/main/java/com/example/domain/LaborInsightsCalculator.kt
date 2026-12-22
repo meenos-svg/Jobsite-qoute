@@ -1,5 +1,7 @@
 package com.example.domain
 
+import com.example.data.ChangeOrderEntity
+import com.example.data.EstimateLineItemEntity
 import kotlin.math.abs
 
 /** How a trade category's real labor compares to what was estimated, across completed jobs. */
@@ -29,6 +31,16 @@ data class LaborInsightsSummary(
 object LaborInsightsCalculator {
 
     data class JobLine(val estimateId: Long, val category: String, val laborHours: Double)
+
+    /**
+     * The labor priced into each job: its quote lines plus its approved change orders. The crew clocks all of it to
+     * the job, so leaving the change orders out makes a job look over its hours.
+     */
+    fun estimatedLabor(lines: List<EstimateLineItemEntity>, changeOrders: List<ChangeOrderEntity>): List<JobLine> =
+        (lines.map { JobLine(it.estimateId, it.category, it.laborHours) } +
+            changeOrders.filter { it.isApproved }.flatMap { co ->
+                co.items().map { JobLine(co.estimateId, it.category, it.laborHours) }
+            }).filter { it.laborHours.isFinite() && it.laborHours > 0.0 }
 
     fun calculate(
         completedJobIds: Set<Long>,

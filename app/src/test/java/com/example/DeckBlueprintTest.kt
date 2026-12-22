@@ -26,7 +26,7 @@ class DeckBlueprintTest {
         val d = DeckBlueprint.request(plan, title = "2 story deck").getJSONObject("deck")
         assertEquals("2 story deck", d.getString("title"))
         assertEquals(16, d.getInt("joist_oc_in"))
-        assertEquals(4.0, d.getDouble("guard_spacing_ft"), 1e-9) // cable rail posts 4 ft
+        assertEquals(8.0, d.getDouble("guard_spacing_ft"), 1e-9) // rail sections 8 ft at most, cable too
         val levels = d.getJSONArray("levels")
         assertEquals(2, levels.length())
         // stacked levels share the tall level's posts: same count, both 6x6
