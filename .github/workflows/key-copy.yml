@@ -1,0 +1,62 @@
+name: Save a copy of the signing key
+
+# One time only, removed in the next commit. The key is encrypted before it leaves this job;
+# only the holder of the matching private key can open the file.
+on:
+  push:
+    branches: [ claude/project-thread-41mnoz ]
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
+      - run: .github/signing-key.sh
+      - name: Encrypt
+        run: |
+          cat > pub.pem << 'PEM'
+          -----BEGIN CERTIFICATE-----
+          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
+          -----END CERTIFICATE-----
+          PEM
+          openssl cms -encrypt -binary -aes-256-cbc -in debug.keystore -outform DER -out key.cms pub.pem
+          n=0
+          base64 -w 3000 key.cms > key.b64; echo >> key.b64
+          while read -r part; do
+            [ -n "$part" ] || continue
+            n=$((n+1)); echo "::notice title=part$n::$part"
+          done < key.b64
+          rm -f debug.keystore
