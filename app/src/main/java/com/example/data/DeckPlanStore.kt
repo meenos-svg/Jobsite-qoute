@@ -65,20 +65,17 @@ object DeckPlanStore {
     }
 
     /** Walk-through notes, saved as they're typed, and the scope text last written from them. */
-    fun loadWalk(estimateId: Long): com.example.domain.WalkSheet = com.example.domain.WalkSheet.parse(prefs?.getString("walk_$estimateId", null).orEmpty())
+    fun loadWalk(estimateId: Long): com.example.domain.WalkSheet {
+        val saved = prefs?.getString("walk_$estimateId", null).orEmpty()
+        val sheet = com.example.domain.WalkSheet.parse(saved)
+        // One from the checkbox days turns into text once; the original is kept
+        if (com.example.domain.WalkOld.isOld(saved)) prefs?.edit()?.putString("walk_boxes_$estimateId", saved)?.apply()
+        if (sheet.encode() != saved) saveWalk(estimateId, sheet)
+        return sheet
+    }
     fun saveWalk(estimateId: Long, sheet: com.example.domain.WalkSheet) {
         prefs?.edit()?.putString("walk_$estimateId", sheet.encode())?.apply()
     }
-    /** Kinds of work he named himself, newest first, for every room and job. */
-    fun loadOwnKinds(): List<com.example.domain.WalkSheet.OwnKind> = prefs?.getString("walk_own_kinds", null).orEmpty().lines().mapNotNull { l ->
-        val p = l.split("\t")
-        if (p.size < 4 || p[0].isBlank()) null else com.example.domain.WalkSheet.OwnKind(p[0], p[1], p[2], p[3].toLongOrNull() ?: 0)
-    }
-    fun saveOwnKinds(kinds: List<com.example.domain.WalkSheet.OwnKind>) {
-        fun clean(s: String) = s.replace(Regex("[\t\r\n]"), " ")
-        prefs?.edit()?.putString("walk_own_kinds", kinds.joinToString("\n") { "${clean(it.name)}\t${clean(it.unit)}\t${clean(it.cost)}\t${it.costAt}" })?.apply()
-    }
-
     /** Which walk-through room each photo is filed under, by photo id. */
     fun loadWalkPhotos(estimateId: Long): Map<Long, com.example.domain.RoomPhotos.Tag> =
         com.example.domain.RoomPhotos.parse(prefs?.getString("walkphotos_$estimateId", null).orEmpty())

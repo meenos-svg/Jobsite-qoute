@@ -822,6 +822,8 @@ class GeminiAiService {
         onAddOnSuggestions: (List<AddOnSuggestion>) -> Unit = {},
         /** A walk-through quote's own lines: their counts stand and nothing on them is listed again. */
         existingLines: List<com.example.data.EstimateLineItemEntity> = emptyList(),
+        /** The notes hold his room-by-room walk-through: read it his way and never guess a size. */
+        walkThrough: Boolean = false,
         /** Only ask what's missing; builds no list. */
         questionsOnly: Boolean = false
     ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
@@ -857,8 +859,9 @@ class GeminiAiService {
             if (priceBook.isNotEmpty()) {
                 appendLine("- Check the Company Price Book below FIRST for every material. When a listed item fits, use that item: copy its exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`, use its item_name as the line's item_name, and use its unit. Only write a new item of your own when nothing listed fits, and leave `matched_lowes_item_number` empty for it. Never skip a needed item because it is not in the Price Book.")
             }
+            if (walkThrough) appendLine(com.example.domain.WalkEstimate.RULES)
             if (existingLines.isNotEmpty()) {
-                appendLine("ALREADY ON THE QUOTE (item_name | quantity | what it still needs). The contractor walked the job and counted these himself. These rules override every rule above:")
+                appendLine("ALREADY ON THE QUOTE (item_name | quantity | what it still needs). The contractor put these there himself. These rules override every rule above:")
                 appendLine("- His counts are final. Do NOT list these items again, under the same name or another name, split them up, or list their labor again.")
                 appendLine("- Only exception: for each line marked NEEDS, return one item with EXACTLY the same item_name, quantity and unit, and fill in only what it needs (labor_hours is the total for that quantity).")
                 appendLine("- Otherwise return only what is still missing to finish the work described in the notes: materials, fasteners, disposal, protection, trades.")
@@ -868,7 +871,8 @@ class GeminiAiService {
             if (questionsOnly) {
                 appendLine("THIS TIME ONLY ASK. Return line_items and add_on_suggestions as empty arrays. In clarifying_questions, ask up to 5 things the contractor most likely forgot on the walk-through, the ones that change the materials or the work the most.")
                 appendLine("- Compare the rooms, the photos and the notes with what this kind of work normally takes. Use \"Still needed\" too.")
-                appendLine("- One thing per question, under 15 words, plain jobsite words, and name the room. Never ask about prices or labor hours, or anything the notes already answer or say was skipped.")
+                appendLine("- Ask for missing room sizes and counts first. One question can ask for the size of several rooms.")
+                appendLine("- One thing per question, under 20 words, plain jobsite words, and name the room. Never ask about prices or labor hours, or anything the notes already answer or say was skipped.")
                 appendLine("- Return an empty clarifying_questions array if nothing important is missing.")
             }
             if (projectTitle.isNotBlank()) {
@@ -1030,15 +1034,17 @@ class GeminiAiService {
                     val itemName = obj.optString("item_name", "").trim()
                     if (itemName.isBlank()) continue
                     val unit = obj.optString("unit", "each").ifBlank { "each" }
-                    val qty = obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it }
+                    // On a walk-through 0 means he hasn't given the size yet, and it has to stay 0
+                    val sizeNeeded = walkThrough && obj.optDouble("qty", 1.0) == 0.0
+                    val qty = if (sizeNeeded) 0.0 else obj.optDouble("qty", 1.0).let { if (it.isNaN() || it <= 0.0) 1.0 else it }
                     val rawWaste = if (obj.has("waste_pct") && !obj.isNull("waste_pct")) {
                         obj.optDouble("waste_pct", ConstructionCategories.defaultWastePct(category, unit, itemName))
                     } else {
                         ConstructionCategories.defaultWastePct(category, unit, itemName)
                     }
-                    val laborHours = obj.optDouble("labor_hours", 0.5).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+                    val laborHours = if (sizeNeeded) 0.0 else obj.optDouble("labor_hours", 0.5).let { if (it.isNaN() || it < 0.0) 0.0 else it }
                     val confidence = ConfidenceLevel.fromWire(obj.optString("confidence", "medium"))
-                    val needsVerification = obj.optBoolean("needs_verification", false)
+                    val needsVerification = sizeNeeded || obj.optBoolean("needs_verification", false)
                     val note = obj.optString("verification_note", "").trim()
                     val matchedLowes = PriceBookIdNormalizer.normalize(
                         obj.optString("matched_lowes_item_number", "").trim()
@@ -1525,7 +1531,7 @@ class GeminiAiService {
             appendLine("You are a seasoned licensed general contractor preparing a polished, client-ready Scope of Work for a written construction proposal.")
             appendLine("Reword the contractor's own field notes below into a clear, logically sequenced, professional Scope of Work that fills in standard construction details (prep, protection, installation standards, finishing, and cleanup) without inventing prices or unauthorized extra trades.")
             appendLine("Rules:")
-            appendLine("- NEVER mention dollar prices, markups, or taxes (pricing is displayed separately in the financial summary).")
+            appendLine("- NEVER mention dollar prices, markups, taxes, or labor hours from the notes (pricing is displayed separately in the financial summary).")
             appendLine("- Describe the WORK to be done, in plain language a homeowner understands. Do NOT turn it into a materials list: no line items, item numbers, SKUs, unit counts, or quantities of materials (the itemized pricing lives elsewhere).")
             appendLine("- Base the scope on the contractor's notes. Do not add work the notes don't describe, beyond normal prep, protection and cleanup.")
             appendLine("- Group the work into 3 to 5 logical sequential phases (e.g., Phase 1: Site Preparation & Protection, Phase 2: Demolition / Rough Work, Phase 3: Primary Installation, Phase 4: Finishing & Final Walkthrough).")
