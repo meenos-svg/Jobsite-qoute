@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -112,5 +113,34 @@ class WalkThroughScreenTest {
         assertEquals("40", saved.rooms[0].own.single().qty)
         rule.onNodeWithTag("walk_own_Crown molding").performScrollTo().performClick()
         assertEquals(false, saved.rooms[1].own.single().on)
+    }
+
+    @Test
+    fun lookingAtEverythingAndADoorByTapping() {
+        var saved = WalkSheet()
+        rule.setContent { WalkThroughContent("", WalkSheet().addRoom("Living room"), { saved = it }, { WalkBuilder.build(it) }, {}, {}, {}, {}) }
+        rule.onNodeWithTag("walk_look").performScrollTo().performClick()
+        repeat(3) { rule.onNodeWithTag("walk_replace_Outlets").performScrollTo().performClick() }
+        rule.onNodeWithTag("walk_ok_Lights").performScrollTo().performClick()
+        assertEquals(WalkSheet.Look(replace = 3), saved.rooms[0].look["Outlets"])
+        rule.onNodeWithTag("walk_task_OPENINGS").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_add_door").performScrollTo().performClick()
+        rule.onNodeWithText("Interior door").performScrollTo().performClick()
+        rule.onNodeWithText("6-8 tall").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_swing_left").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_door_again_0").performScrollTo().performClick()
+        assertEquals(List(2) { WalkSheet.Door("interior", "", "80", "left") }, saved.rooms[0].doors)
+        // a 78 in door there now: yes is stock and more framing, no is custom
+        rule.onAllNodesWithTag("walk_box_Height now")[0].performScrollTo().performTextInput("78")
+        assertTrue(saved.rooms[0].doors[0].grows)
+        rule.onNodeWithTag("walk_expand_no").performScrollTo().performClick()
+        assertTrue(saved.rooms[0].doors[0].let { it.custom && it.height == "78" && !it.grows })
+        rule.onNodeWithTag("walk_cut").performScrollTo().performClick()
+        assertTrue(saved.rooms[0].doors[0].let { it.cut && it.height == "80" && !it.grows })
+        rule.onNodeWithTag("walk_expand_yes").performScrollTo().performClick()
+        assertTrue(saved.rooms[0].doors[0].let { it.height == "80" && it.grows })
+        rule.onNodeWithTag("walk_wall_brick").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_box_Lintel size").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("New outlet (3)").performScrollTo().assertIsDisplayed()
     }
 }

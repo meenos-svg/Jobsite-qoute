@@ -158,8 +158,11 @@ object WalkTalk {
         val oops = """[\s,]+(?:no|nah|wait|actually|scratch\s+that|i\s+mean|make\s+(?:that|it)|sorry)(?:[\s,]+(?:no|wait|actually|make\s+(?:that|it)|it's|its|that's|i\s+mean))*[\s,]+"""
         t = Regex("""\b\d+(?:\.\d+)?\s*(?:$FT\s*)?(?:by|x)\s*\d+(?:\.\d+)?\s*(?:$FT)?$oops(?=\d+(?:\.\d+)?\s*(?:$FT\s*)?(?:by|x)\s*\d)""").replace(t, " ")
         t = Regex("""\b\d+(?:\.\d+)?(\s*(?:$FT|inch(?:es)?|doors?|windows?|openings?|studs?|hours?))?$oops(?=\d+(?:\.\d+)?(?:\1|\s*(?:$FT|inch|[,.;]|$)))""").replace(t, " ")
+        // "2-8 6-8" is the height too
+        var tall: String? = null
         // "2-8 door", "3-0", "three oh": feet and inches
         t = Regex("""\b([1-4])(?:\s*-\s*|\s+)(0|o|oh|2|4|6|8|10)(?:\s*(?:x|by)?\s*6\s*-?\s*8)?(?=\s+(?:new\s+)?(?:(?:exterior|outside|entry|interior|inside|bifold|prehung|slab)\s+)*doors?\b)""").replace(t) { m ->
+            if (Regex("""6\s*-?\s*8$""").containsMatchIn(m.value.trim()) && m.value.trim().length > 4) tall = "80"
             "${m.groupValues[1].toInt() * 12 + (m.groupValues[2].toIntOrNull() ?: 0)} inch"
         }
         // "15 6 by 20" may be 15'6"
@@ -211,6 +214,14 @@ object WalkTalk {
             t = t.replaceRange(m.range, m.groupValues[1] + " ")
             if (w >= 12 && h >= 12) set(F.WINDOW_SIZE, "${w}x$h", Task.OPENINGS) else asks += "\"${m.value.trim()}\": is that feet or inches?"
         }
+        // "80 inches tall", "8 foot tall door"
+        take("""\b(\d{2,3})\s*(?:inch(?:es)?|in\b|")\s*(?:tall|high)\b""") { tall = it.groupValues[1] } ||
+            take("""\b([6-9]|10)\s*$FT\s*(?:tall|high)\s+(?=(?:\w+\s+){0,2}doors?\b)""") { tall = (it.groupValues[1].toInt() * 12).toString() }
+        // "left hand", "right swing", "swings out"
+        var swing: String? = null
+        var opens: String? = null
+        take("""\b(left|right)(?:\s*-?\s*hand(?:ed)?(?!\s+side)(?:\s+swing)?|\s*-?\s*swing)\b""") { swing = it.groupValues[1] }
+        take("""\b(?:(in|out)\s*-?\s*swing(?:ing)?|(?:swings?|opens?)\s+(in|out))\b""") { opens = it.groupValues[1] + it.groupValues[2] }
         val act = """(?:new|put|hang|install|set|replace|put\s+in|add|swap(?:\s+out)?|needs?)"""
         take("""\b(?:$act\s+)+(?:the\s+)?(\d+)?\s*(?:new\s+)?(?:(\d{2,3})\s*(?:by|x)\s*(\d{2,3})(?:\s*(?:inch|in\b))?\s+)?windows?\b""") { m ->
             if (m.groupValues[2].isNotBlank()) set(F.WINDOW_SIZE, "${m.groupValues[2]}x${m.groupValues[3]}", Task.OPENINGS)
@@ -234,6 +245,10 @@ object WalkTalk {
         }
 
         if (Task.OPENINGS in r.tasks) take("""\b(\d{2})\s*(?:inch(?:es)?|in\b|")\s+wide\b""") { set(F.DOOR_WIDTH, it.groupValues[1], Task.OPENINGS) }
+
+        tall?.let { set(F.DOOR_HEIGHT, it, Task.OPENINGS) }
+        swing?.let { set(F.DOOR_SWING, it, Task.OPENINGS) }
+        opens?.let { set(F.DOOR_OPENS, it, Task.OPENINGS) }
 
         // Framing
         val framing = Regex("""\b(?:fram\w*|studs?|2\s*(?:x|by)\s*[46]s?|2\s+bys|center|partition|bearing|new\s+(?:\w+\s+)?wall)\b""").containsMatchIn(t)

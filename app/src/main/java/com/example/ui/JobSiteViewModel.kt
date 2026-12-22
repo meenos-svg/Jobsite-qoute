@@ -3871,7 +3871,7 @@ class JobSiteViewModel(
         // A cost older than 14 days is stale, the same as a quote
         val stale = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000
         _ownWorkKinds.value = store.loadOwnKinds().map { if (it.costAt < stale) it.copy(cost = "") else it }
-        return saved.withIds().also { if (it != saved) store.saveWalk(estimateId, it) }
+        return saved.withIds().withDoors().also { if (it != saved) store.saveWalk(estimateId, it) }
     }
 
     fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) {
@@ -3906,6 +3906,17 @@ class JobSiteViewModel(
     /** Which room each photo is in, for the quote whose walk-through was opened last. */
     private val _walkPhotoTags = MutableStateFlow(0L to emptyMap<Long, com.example.domain.RoomPhotos.Tag>())
     val walkPhotoTags: StateFlow<Pair<Long, Map<Long, com.example.domain.RoomPhotos.Tag>>> = _walkPhotoTags
+
+    /** "Kitchen: rot under the window" for every room picture with a note on it. */
+    private suspend fun walkPictureNotes(estimateId: Long, sheet: com.example.domain.WalkSheet): List<String> {
+        val tags = com.example.data.DeckPlanStore.loadWalkPhotos(estimateId)
+        val names = sheet.rooms.associate { it.id to it.name.trim() }
+        return repository.getAllProjectPhotosSnapshot().filter { it.estimateId == estimateId }.mapNotNull { p ->
+            val t = tags[p.id] ?: return@mapNotNull null
+            val room = names[t.roomId] ?: return@mapNotNull null
+            com.example.domain.RoomPhotos.note(p.caption, t.label).takeIf { it.isNotBlank() }?.let { com.example.domain.RoomPhotos.caption(room, it) }
+        }
+    }
 
     private fun tagWalkPhotos(estimateId: Long, change: (Map<Long, com.example.domain.RoomPhotos.Tag>) -> Map<Long, com.example.domain.RoomPhotos.Tag>) {
         val store = com.example.data.DeckPlanStore
@@ -3981,7 +3992,7 @@ class JobSiteViewModel(
             val now = repository.getAllEstimatesSnapshot().firstOrNull { it.id == estimateId } ?: return@launch
             val written = com.example.domain.ScopeFreshness.strip(now.proposalScopeNarrative).trim()
             val ours = written.isBlank() || written == store.loadWalkScope(estimateId).trim()
-            val notes = com.example.domain.WalkNotes.put(now.scopeNotes, sheet, result)
+            val notes = com.example.domain.WalkNotes.put(now.scopeNotes, sheet, result, walkPictureNotes(estimateId, sheet))
             repository.updateEstimate(now.copy(
                 scopeNotes = notes,
                 proposalScopeNarrative = if (ours) com.example.domain.ScopeFreshness.stamp(result.scope, repository.getLineItemsSnapshot(estimateId)) else now.proposalScopeNarrative,

@@ -124,13 +124,17 @@ internal fun WalkThroughContent(
     var sheet by remember { mutableStateOf(start) }
     var open by remember { mutableIntStateOf(if (start.rooms.isEmpty()) -1 else 0) }
     var reviewing by remember { mutableStateOf(false) }
+    // Open in one room, open in the next: he works down the same list
+    var looking by remember { mutableStateOf(false) }
     var talked by remember { mutableStateOf<Talked?>(null) }
     // Boxes keep their own text while you type; a new number here makes them read the sheet again
     var reload by remember { mutableIntStateOf(0) }
     fun set(s: WalkSheet) { sheet = s; onChange(s) }
     val camera = rememberRoomCamera(photos) { sheet }
     fun heard(text: String) {
-        val r = WalkTalk.fill(sheet, open, text)
+        val said = WalkTalk.fill(sheet, open, text)
+        val doorAsks = said.sheet.rooms.mapNotNull { it.foldDoors().second }
+        val r = said.copy(sheet = said.sheet.withDoors(), asks = said.asks + doorAsks)
         val at = r.sheet.rooms.getOrNull(r.room)?.name.orEmpty()
         talked = Talked(sheet, if (r.filled.isEmpty()) "No box matched. What you said is in the notes for $at." else r.filled.joinToString("\n"), r.asks)
         set(r.sheet); open = r.room; reload++
@@ -154,7 +158,7 @@ internal fun WalkThroughContent(
                     androidx.compose.runtime.key(i, sheet.rooms.size, reload) {
                         RoomCard(r, open == i, onToggle = { open = if (open == i) -1 else i }, onChange = { set(sheet.withRoom(i, it)) },
                             onRemove = { set(sheet.copy(rooms = sheet.rooms.filterIndexed { j, _ -> j != i })); open = -1 },
-                            pictures = photos.inRoom(r), ownWork = ownWork) { RoomPictures(r, sheet, photos, camera) }
+                            pictures = photos.inRoom(r), ownWork = ownWork, sheet = sheet, onJob = ::set, look = { LookList(r, sheet, looking, { looking = !looking }) { set(sheet.withRoom(i, it)) } }) { RoomPictures(r, sheet, photos, camera) }
                     }
                 }
                 AddRoom(first = sheet.rooms.isEmpty()) { kind -> set(sheet.addRoom(kind)); open = sheet.rooms.lastIndex }
@@ -193,7 +197,7 @@ private fun AddRoom(first: Boolean, onAdd: (String) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onChange: (WalkSheet.Room) -> Unit, onRemove: () -> Unit,
-    pictures: List<ProjectPhotoEntity>, ownWork: OwnWork, pictureStrip: @Composable () -> Unit) {
+    pictures: List<ProjectPhotoEntity>, ownWork: OwnWork, sheet: WalkSheet, onJob: (WalkSheet) -> Unit, look: @Composable () -> Unit, pictureStrip: @Composable () -> Unit) {
     var sure by remember { mutableStateOf(false) }
     @Composable fun RowScope.box(f: F, read: (String) -> Any?) = WalkBox(f.label, r[f], Modifier.weight(1f), read) { onChange(r.with(f, it)) }
     @Composable fun chip(f: F) = FilterChip(r.on(f), { onChange(r.toggle(f)) }, label = { Text(f.label) })
@@ -211,6 +215,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
                 Column(Modifier.weight(1f)) {
                     Text(r.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     if (!open) Text(listOfNotNull(r[F.SIZE].ifBlank { null }, (r.tasks.map { it.label } + r.own.filter { it.on }.map { it.name }).joinToString(", ").ifBlank { null },
+                        r.look.values.sumOf { it.fix }.takeIf { it > 0 }?.let { "$it to fix" },
                         if (pictures.isEmpty()) null else if (pictures.size == 1) "1 picture" else "${pictures.size} pictures").joinToString(" • ").ifBlank { "Nothing yet" },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -221,6 +226,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
             pictureStrip()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.SIZE) { WalkNumbers.size(it) }; box(F.HEIGHT, feet) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.DOORS, count); box(F.WINDOWS, count) }
+            look()
 
             Text("What's getting done", style = MaterialTheme.typography.titleSmall)
             Task.entries.forEach { t ->
@@ -245,12 +251,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
                             Row { box(F.PT_HOURS, number) }
                         }
                         Task.OPENINGS -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.NEW_DOORS, count); box(F.DOOR_WIDTH, count) }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                pick(F.DOOR_KIND, DoorPlan.Kind.entries.filter { it != DoorPlan.Kind.WINDOW }.map { it.word to it.label })
-                                chip(F.DOOR_WIDEN)
-                                if (r.on(F.DOOR_WIDEN)) chip(F.BEARING)
-                            }
+                            DoorList(r.doors, sheet, onJob) { onChange(r.copy(doors = it)) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.NEW_WINDOWS, count); box(F.WINDOW_SIZE) { WalkNumbers.inches(it) } }
                             Row { box(F.HANG_HOURS, number) }
                         }
@@ -356,6 +357,21 @@ private fun JobCard(sheet: WalkSheet, onChange: (WalkSheet) -> Unit) {
                 Text("Coats of paint", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { pick(Job.COATS, listOf("1" to "1", "2" to "2", "3" to "3"), usual = "2") }
             }
+            val seen = sheet.lookLines()
+            if (seen.isNotEmpty()) {
+                Text("Things you marked, each", style = MaterialTheme.typography.titleSmall)
+                seen.forEach { (name, count) ->
+                    val rate = sheet.rates[name] ?: WalkSheet.Rate()
+                    fun put(v: WalkSheet.Rate) = onChange(sheet.copy(rates = sheet.rates + (name to v)))
+                    androidx.compose.runtime.key(name) {
+                        Text("$name ($count)", style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!name.startsWith("Remove ")) WalkBox("$ each", rate.cost, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(rate.copy(cost = it)) }
+                            WalkBox("Minutes each", rate.minutes, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(rate.copy(minutes = it)) }
+                        }
+                    }
+                }
+            }
             ExtraBoxes(sheet.extras) { onChange(sheet.copy(extras = it)) }
         }
     }
@@ -366,7 +382,7 @@ private class Talked(val before: WalkSheet, val filled: String, val asks: List<S
 
 /** One box. [read] returns null when what's typed can't be used; the box says so and keeps the text. */
 @Composable
-private fun WalkBox(label: String, value: String, modifier: Modifier, read: (String) -> Any?, onChange: (String) -> Unit) {
+internal fun WalkBox(label: String, value: String, modifier: Modifier, read: (String) -> Any?, onChange: (String) -> Unit) {
     var text by remember { mutableStateOf(value) }
     val bad = text.isNotBlank() && read(text) == null
     OutlinedTextField(
@@ -402,7 +418,7 @@ private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResu
             if (r.updates.isNotEmpty()) {
                 head("Changes on the quote (${r.updates.size})")
                 r.updates.forEach { u ->
-                    item(u.itemName + if (u.newQty != u.oldQty) ": ${DeckPlan.n(u.oldQty)} to ${DeckPlan.n(u.newQty)}" else if (u.newLaborHours == u.oldLaborHours) ": price filled in" else ": ${DeckPlan.n(u.oldLaborHours)} to ${DeckPlan.n(u.newLaborHours)} hours")
+                    item(u.itemName + if (u.newItemName != null) " is now ${u.newItemName}" else if (u.newQty != u.oldQty) ": ${DeckPlan.n(u.oldQty)} to ${DeckPlan.n(u.newQty)}" else if (u.newLaborHours == u.oldLaborHours) ": price filled in" else ": ${DeckPlan.n(u.oldLaborHours)} to ${DeckPlan.n(u.newLaborHours)} hours")
                 }
             }
             if (r.headsUp.isNotEmpty()) { head("Look at these"); r.headsUp.forEach { item(it) } }
