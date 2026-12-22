@@ -18,6 +18,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.example.domain.ProposedScopeAddition
+import org.junit.Assert.assertFalse
 
 class WalkThroughTest {
     private fun room(name: String, tasks: Set<Task>, vararg b: Pair<F, String>) = WalkSheet.Room(name, tasks, b.associate { it.first.name to it.second })
@@ -289,5 +291,53 @@ class WalkThroughTest {
         val old = WalkSheet.parse("room\tHall\nroom\tDen").withIds()
         assertEquals(2, old.rooms.map { it.id }.filter { it.isNotBlank() }.toSet().size)
         assertEquals(old, WalkSheet.parse(old.encode()).withIds())
+    }
+
+    @Test
+    fun hisOwnWorkGoesInTheScopeAndOnTheQuote() {
+        val crown = WalkSheet.Own("Crown molding", qty = "40", unit = "ln ft", cost = "3.50", hours = "4", details = "stain to match")
+        fun two(a: WalkSheet.Own, b: WalkSheet.Own) = WalkSheet(listOf(WalkSheet.Room("Living room", own = listOf(a)), WalkSheet.Room("Hall", own = listOf(b))))
+        val sheet = two(crown, crown.copy(name = "crown molding", qty = "12'6\"", cost = "", hours = "1.5", details = ""))
+        assertEquals(sheet, WalkSheet.parse(sheet.encode()))
+        val r = WalkBuilder.build(sheet)
+        assertEquals(emptyList<String>(), r.needed)
+        val a = r.additions.single()
+        assertEquals("Crown molding", a.itemName); assertEquals("ln ft", a.unit)
+        assertEquals(52.5, a.qty, 0.0); assertEquals(3.5, a.unitMaterialCost, 1e-9); assertEquals(5.5, a.laborHours, 0.0)
+        assertTrue(r.scope, r.scope.contains("- Crown molding, 40 ln ft: stain to match"))
+        // again changes nothing; more of it raises the same line, to the number he typed
+        val once = apply(emptyList(), r)
+        assertFalse(WalkBuilder.build(sheet, once).hasLines)
+        val more = WalkBuilder.build(two(crown.copy(qty = "50"), crown.copy(qty = "12.5", hours = "3")), once)
+        assertEquals(emptyList<ProposedScopeAddition>(), more.additions)
+        more.updates.single().let { assertEquals(62.5, it.newQty, 0.0); assertEquals(7.0, it.newLaborHours, 0.0) }
+        // unticked counts for nothing
+        assertFalse(WalkBuilder.build(two(crown.copy(on = false), crown.copy(on = false))).hasLines)
+    }
+
+    @Test
+    fun hisOwnWorkIsNeverGuessedAndAPriceTypedLaterFillsTheLine() {
+        fun one(o: WalkSheet.Own) = WalkSheet(listOf(WalkSheet.Room("Den", own = listOf(o))))
+        val blank = WalkBuilder.build(one(WalkSheet.Own("Hearth")))
+        assertTrue(blank.needed.toString(), "Den: how much Hearth (each)" in blank.needed && "Den: Hearth hours" in blank.needed)
+        assertFalse(blank.hasLines)
+        val noCost = WalkBuilder.build(one(WalkSheet.Own("Hearth", qty = "1", hours = "6")))
+        assertEquals(1, noCost.unpriced.size)
+        val priced = WalkBuilder.build(one(WalkSheet.Own("Hearth", qty = "1", hours = "6", cost = "$250")), apply(emptyList(), noCost))
+        assertEquals(250.0, priced.updates.single().newUnitMaterialCost!!, 0.0)
+        assertEquals(0, WalkBuilder.build(one(WalkSheet.Own("Clean up", unit = "job", hours = "3", cost = "0"))).let { it.unpriced.size + it.needed.size })
+        assertTrue(WalkBuilder.build(one(WalkSheet.Own("Trim", qty = "a lot"))).needed.any { "can't read" in it })
+    }
+
+    @Test
+    fun aSheetSavedBeforeOwnWorkStillReadsTheSame() {
+        val s = WalkSheet.parse("job\tHAUL\tDumpster\nroom\tLiving room\nid\tabc\ntask\tOPENINGS\nbox\tSIZE\t13 x 12'5\"\nbox\tDOOR_WIDTH\t32\nextra\tMantel\tkeep it\nnotes\tsaid this")
+        val r = s.rooms.single()
+        assertEquals("13 x 12'5\"", r[F.SIZE]); assertEquals("32", r[F.DOOR_WIDTH]); assertEquals("abc", r.id); assertEquals("said this", r.notes)
+        assertEquals(setOf(Task.OPENINGS), r.tasks); assertEquals("keep it", r.extras.single().value); assertTrue(r.own.isEmpty())
+        val with = r.withOwn(WalkSheet.OwnKind("Crown", "ln ft", "3.50"))
+        assertEquals(r, with.copy(own = emptyList()))
+        assertEquals(with, with.withOwn(WalkSheet.OwnKind("crown")))
+        assertEquals(s.withRoom(0, with), WalkSheet.parse(s.withRoom(0, with).encode()))
     }
 }

@@ -69,6 +69,16 @@ object DeckPlanStore {
     fun saveWalk(estimateId: Long, sheet: com.example.domain.WalkSheet) {
         prefs?.edit()?.putString("walk_$estimateId", sheet.encode())?.apply()
     }
+    /** Kinds of work he named himself, newest first, for every room and job. */
+    fun loadOwnKinds(): List<com.example.domain.WalkSheet.OwnKind> = prefs?.getString("walk_own_kinds", null).orEmpty().lines().mapNotNull { l ->
+        val p = l.split("\t")
+        if (p.size < 4 || p[0].isBlank()) null else com.example.domain.WalkSheet.OwnKind(p[0], p[1], p[2], p[3].toLongOrNull() ?: 0)
+    }
+    fun saveOwnKinds(kinds: List<com.example.domain.WalkSheet.OwnKind>) {
+        fun clean(s: String) = s.replace(Regex("[\t\r\n]"), " ")
+        prefs?.edit()?.putString("walk_own_kinds", kinds.joinToString("\n") { "${clean(it.name)}\t${clean(it.unit)}\t${clean(it.cost)}\t${it.costAt}" })?.apply()
+    }
+
     /** Which walk-through room each photo is filed under, by photo id. */
     fun loadWalkPhotos(estimateId: Long): Map<Long, com.example.domain.RoomPhotos.Tag> =
         com.example.domain.RoomPhotos.parse(prefs?.getString("walkphotos_$estimateId", null).orEmpty())

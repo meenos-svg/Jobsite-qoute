@@ -3868,10 +3868,40 @@ class JobSiteViewModel(
         val store = com.example.data.DeckPlanStore
         val saved = store.loadWalk(estimateId)
         _walkPhotoTags.value = estimateId to store.loadWalkPhotos(estimateId)
+        // A cost older than 14 days is stale, the same as a quote
+        val stale = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000
+        _ownWorkKinds.value = store.loadOwnKinds().map { if (it.costAt < stale) it.copy(cost = "") else it }
         return saved.withIds().also { if (it != saved) store.saveWalk(estimateId, it) }
     }
 
-    fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) = com.example.data.DeckPlanStore.saveWalk(estimateId, sheet)
+    fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) {
+        com.example.data.DeckPlanStore.saveWalk(estimateId, sheet)
+        // The unit and cost last typed for his own work come along to the next room
+        val typed = sheet.rooms.flatMap { it.own }.associateBy { it.name.trim().lowercase(Locale.US) }
+        val kinds = _ownWorkKinds.value
+        val next = kinds.map { k ->
+            val o = typed[k.name.lowercase(Locale.US)] ?: return@map k
+            if (o.cost.isBlank() || o.cost == k.cost) k.copy(unit = o.unit) else k.copy(unit = o.unit, cost = o.cost, costAt = System.currentTimeMillis())
+        }
+        if (next != kinds) setOwnKinds(next)
+    }
+
+    private val _ownWorkKinds = MutableStateFlow(emptyList<com.example.domain.WalkSheet.OwnKind>())
+    /** Kinds of work he named himself. */
+    val ownWorkKinds: StateFlow<List<com.example.domain.WalkSheet.OwnKind>> = _ownWorkKinds
+
+    private fun setOwnKinds(kinds: List<com.example.domain.WalkSheet.OwnKind>) {
+        com.example.data.DeckPlanStore.saveOwnKinds(kinds)
+        _ownWorkKinds.value = kinds
+    }
+
+    fun rememberOwnKind(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank() || _ownWorkKinds.value.any { it.name.equals(clean, ignoreCase = true) }) return
+        setOwnKinds(listOf(com.example.domain.WalkSheet.OwnKind(clean)) + _ownWorkKinds.value)
+    }
+
+    fun forgetOwnKind(name: String) = setOwnKinds(_ownWorkKinds.value.filterNot { it.name == name })
 
     /** Which room each photo is in, for the quote whose walk-through was opened last. */
     private val _walkPhotoTags = MutableStateFlow(0L to emptyMap<Long, com.example.domain.RoomPhotos.Tag>())

@@ -20,6 +20,25 @@ data class WalkSheet(
 ) {
     data class Extra(val label: String, val value: String = "")
 
+    /** A kind of work he named himself. Unticked, it stays filled in but counts for nothing. [cost] is material per [unit], [hours] are for the room. */
+    data class Own(
+        val name: String, val on: Boolean = true, val qty: String = "", val unit: String = "each", val cost: String = "", val hours: String = "", val details: String = ""
+    ) {
+        /** How many: a "job" is one unless he says otherwise. Null when blank or unreadable. */
+        fun count(): Double? = when {
+            qty.isBlank() -> if (unit == JOB) 1.0 else null
+            else -> (WalkNumbers.number(qty) ?: if (unit == LN_FT) WalkNumbers.feet(qty) else null)?.takeIf { it > 0 }
+        }
+        companion object {
+            const val JOB = "job"
+            const val LN_FT = "ln ft"
+            val UNITS = listOf("each", "sq ft", LN_FT, JOB)
+        }
+    }
+
+    /** His own kind of work as remembered for the next room or job. */
+    data class OwnKind(val name: String, val unit: String = "each", val cost: String = "", val costAt: Long = 0)
+
     data class Room(
         val name: String,
         val tasks: Set<Task> = emptySet(),
@@ -28,13 +47,20 @@ data class WalkSheet(
         val extras: List<Extra> = emptyList(),
         val notes: String = "",
         /** Stays the same when the room is renamed; pictures are filed under it. */
-        val id: String = ""
+        val id: String = "",
+        val own: List<Own> = emptyList()
     ) {
         operator fun get(f: F): String = boxes[f.name].orEmpty().trim()
         fun on(f: F): Boolean = this[f] == YES
         fun with(f: F, value: String): Room = copy(boxes = if (value.isBlank()) boxes - f.name else boxes + (f.name to value))
         fun toggle(f: F): Room = with(f, if (on(f)) "" else YES)
-        val isBlank: Boolean get() = tasks.isEmpty() && boxes.isEmpty() && notes.isBlank() && extras.all { it.value.isBlank() }
+        /** Ticks his own work in this room, adding it when it isn't there. */
+        fun withOwn(kind: OwnKind): Room {
+            val name = kind.name.trim()
+            val i = own.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+            return if (i >= 0) copy(own = own.toMutableList().also { it[i] = own[i].copy(on = true) }) else copy(own = own + Own(name, unit = kind.unit, cost = kind.cost))
+        }
+        val isBlank: Boolean get() = tasks.isEmpty() && own.isEmpty() && boxes.isEmpty() && notes.isBlank() && extras.all { it.value.isBlank() }
     }
 
     enum class Task(val label: String) {
@@ -85,6 +111,7 @@ data class WalkSheet(
             if (r.id.isNotBlank()) appendLine("id\t${esc(r.id)}")
             r.tasks.forEach { appendLine("task\t${it.name}") }
             r.boxes.forEach { (k, v) -> appendLine("box\t$k\t${esc(v)}") }
+            r.own.forEach { o -> appendLine("own\t" + listOf(o.name, if (o.on) YES else "", o.qty, o.unit, o.cost, o.hours, o.details).joinToString("\t") { esc(it) }) }
             r.extras.forEach { appendLine("extra\t${esc(it.label)}\t${esc(it.value)}") }
             if (r.notes.isNotBlank()) appendLine("notes\t${esc(r.notes)}")
         }
@@ -113,6 +140,10 @@ data class WalkSheet(
                     "id" -> last { it.copy(id = a) }
                     "task" -> Task.entries.firstOrNull { it.name == a }?.let { t -> last { it.copy(tasks = it.tasks + t) } }
                     "box" -> last { it.copy(boxes = it.boxes + (a to b)) }
+                    "own" -> {
+                        fun at(i: Int) = unesc(p.getOrNull(i).orEmpty())
+                        last { it.copy(own = it.own + Own(a, b == YES, at(3), at(4).ifBlank { "each" }, at(5), at(6), at(7))) }
+                    }
                     "extra" -> last { it.copy(extras = it.extras + Extra(a, b)) }
                     "notes" -> last { it.copy(notes = a) }
                 }
@@ -226,6 +257,16 @@ object WalkBuilder {
         val hoursMissing = mutableMapOf<Labor, MutableList<String>>()
         val oc = WalkNumbers.count(sheet[WalkSheet.Job.SPACING])?.takeIf { it in setOf(12, 16, 24) } ?: 16
         val coats = WalkNumbers.count(sheet[WalkSheet.Job.COATS])?.takeIf { it in 1..4 } ?: 2
+
+        // His own work: the same kind and unit is one line on the quote, whatever room it's in
+        fun ownKey(o: WalkSheet.Own) = o.name.trim().lowercase(Locale.US) to o.unit
+        val ownOn = sheet.rooms.flatMap { r -> r.own.filter { it.on && it.name.isNotBlank() } }
+        val ownNames = ownOn.groupBy { it.name.trim().lowercase(Locale.US) }.values.flatMap { g ->
+            val units = g.map { it.unit }.distinct()
+            units.map { u -> ownKey(g.first().copy(unit = u)) to g.first().name.trim() + if (units.size > 1) " ($u)" else "" }
+        }.toMap()
+        val ownCosts = ownOn.groupBy(::ownKey).mapValues { (_, g) -> g.mapNotNull { WalkNumbers.number(it.cost) }.distinct() }
+        val ownLines = mutableListOf<ProposedScopeAddition>()
 
         sheet.rooms.forEach { r ->
             val here = mutableListOf<String>()
@@ -350,11 +391,27 @@ object WalkBuilder {
                 if (kind != null && size != null) floors.getOrPut(kind to base) { mutableListOf() } += RoomPlan.Room(r.name, size.first, size.second, height ?: 8.0, doors = doors ?: 0, windows = windows ?: 0)
                 labor(Labor.FLOOR, WalkSheet.F.FLOOR_HOURS)
             }
+            r.own.filter { it.on && it.name.isNotBlank() }.forEach { o ->
+                val name = o.name.trim()
+                val qty = o.count()
+                if (qty == null) need(if (o.qty.isBlank()) "how much ${name} (${o.unit})" else "can't read \"${o.qty.trim()}\" for $name")
+                here += name + (if (qty != null && !(o.unit == WalkSheet.Own.JOB && qty == 1.0)) ", ${n(qty)}" + (if (o.unit == "each") "" else " ${o.unit}") else "") +
+                    (if (o.details.isNotBlank()) ": ${o.details.trim()}" else "")
+                val h = WalkNumbers.number(o.hours)
+                if (h == null) need(if (o.hours.isBlank()) "$name hours" else "can't read \"${o.hours.trim()}\" in $name hours")
+                var cost = WalkNumbers.number(o.cost)
+                if (cost == null && o.cost.isNotBlank()) need("can't read \"${o.cost.trim()}\" in $name cost")
+                if (cost == null && o.cost.isBlank()) cost = ownCosts[ownKey(o)]?.singleOrNull()?.also {
+                    headsUp += "${r.name}: $name has no cost, so it uses the \$${money(it)} from your other room."
+                }
+                if (qty != null) ownLines += line("Other", ownNames.getValue(ownKey(o)), qty, o.unit, cost ?: 0.0,
+                    FROM + (if (cost == null) " $NO_PRICE" else "") + (if (h == null) " $NO_HOURS" else ""), h ?: 0.0)
+            }
             r.extras.filter { it.value.isNotBlank() }.forEach {
                 here += "${it.label.ifBlank { "Other" }}: ${it.value.trim()}"
                 headsUp += "${r.name}: \"${it.label.ifBlank { "Other" }}\" is in the scope but has no priced line."
             }
-            if (r.tasks.isEmpty() && here.isEmpty() && !r.isBlank) need("no work ticked")
+            if (here.isEmpty() && r.tasks.isEmpty() && !r.isBlank) need("no work ticked")
             if (here.isNotEmpty()) {
                 if (scope.isNotEmpty()) scope.append("\n\n")
                 val dims = listOfNotNull(size?.let { "${n(it.first)} x ${n(it.second)} ft" }, height?.let { "${n(it)} ft walls" }).joinToString(", ")
@@ -389,6 +446,16 @@ object WalkBuilder {
             own += line(k.category, k.lineName, 1.0, "each", 0.0, FROM + if (missing.isNotEmpty()) " $NO_HOURS" else "", h)
         }
 
+        // Rooms at different costs share one line at what they come to together
+        ownLines.groupBy { it.itemName }.values.forEach { g ->
+            val qty = g.sumOf { it.qty }
+            val unpriced = g.any { NO_PRICE in it.verificationNote }
+            if (unpriced && g.any { it.unitMaterialCost > 0 }) needed += "${g.first().itemName}: a cost for every room"
+            own += g.first().copy(qty = qty, laborHours = g.sumOf { it.laborHours }, unitMaterialCost = if (unpriced) 0.0 else g.sumOf { it.qty * it.unitMaterialCost } / qty,
+                verificationNote = FROM + (if (unpriced) " $NO_PRICE" else "") + (if (g.any { NO_HOURS in it.verificationNote }) " $NO_HOURS" else ""))
+        }
+        val ownLineNames = ownLines.map { it.itemName }.toSet()
+
         // The same takeoffs the quote checks use
         val framePlans = walls.map { (stud, w) -> FramePlan(w, oc, stud) }
         val roomPlan = RoomPlan(rooms, rooms.any { it.drywallWalls == true }, rooms.any { it.drywallCeiling == true }, rooms.any { it.paintWalls == true },
@@ -417,6 +484,19 @@ object WalkBuilder {
                 isLabor && a.laborHours > 0 && a.laborHours != line.laborHours ->
                     updates += update(line, line.qty, a.laborHours, "The walk-through now says ${n(a.laborHours)} hours.")
                 isLabor -> Unit
+                a.itemName in ownLineNames -> {
+                    // The amount he typed, before waste and rounding up
+                    val typed = have.sumOf { it.qty }
+                    val q = if (typed < a.qty - 1e-6) line.qty + a.qty - typed else line.qty
+                    if (typed > a.qty + 1e-6) headsUp += "${a.itemName}: the quote has ${n(typed)}, the walk-through needs ${n(a.qty)}. Left alone."
+                    val h = if (a.laborHours > 0) a.laborHours else line.laborHours
+                    // A price already on the quote may have been checked since, so only an empty one gets filled
+                    val cost = a.unitMaterialCost.takeIf { it > 0 && line.unitMaterialCost <= 0 }
+                    if (a.unitMaterialCost > 0 && line.unitMaterialCost > 0 && kotlin.math.abs(a.unitMaterialCost - line.unitMaterialCost) > 0.005)
+                        headsUp += "${a.itemName}: the quote has \$${money(line.unitMaterialCost)}, the walk-through says \$${money(a.unitMaterialCost)}. Left alone."
+                    if (q != line.qty || h != line.laborHours || cost != null)
+                        updates += update(line, q, h, "The walk-through now says ${n(a.qty)} ${a.unit}, ${n(h)} hours.").copy(newUnitMaterialCost = cost)
+                }
                 billed < a.qty - 1e-6 -> {
                     val q = line.qty + ceil(a.qty - billed - 1e-9)
                     updates += update(line, q, if (line.qty > 0) line.laborHours * q / line.qty else line.laborHours, "The walk-through now needs ${n(a.qty)}.")
@@ -433,6 +513,7 @@ object WalkBuilder {
     }
 
     private const val LABOR = "Labor: "
+    private fun money(v: Double) = String.format(Locale.US, "%.2f", v)
 
     /** Work the parts counts carry no hours for: the hours come from the boxes. */
     private enum class Labor(val words: String, val category: String, val lineName: String) {

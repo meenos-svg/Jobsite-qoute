@@ -1943,11 +1943,13 @@ fun EstimateTabScreen(
         // Held for as long as the window is open, so typing can't land on another quote
         val walkId = remember { activeEstimate.id }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val ownKinds by viewModel.ownWorkKinds.collectAsState()
         val roomTags by viewModel.walkPhotoTags.collectAsState()
         WalkThroughDialog(
             title = listOf(activeEstimate.clientName, activeEstimate.jobAddress).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { activeEstimate.projectTitle },
             start = remember { viewModel.walkSheet(walkId) },
             onChange = { viewModel.saveWalkSheet(walkId, it) },
+            ownWork = OwnWork(ownKinds, viewModel::rememberOwnKind, viewModel::forgetOwnKind),
             photos = WalkPhotos(
                 all = state.projectPhotos.filter { it.estimateId == walkId },
                 tags = if (roomTags.first == walkId) roomTags.second else emptyMap(),

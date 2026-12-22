@@ -14,7 +14,10 @@ import com.example.domain.RoomPhotos
 import com.example.domain.WalkBuilder
 import com.example.domain.WalkSheet
 import com.example.domain.WalkSheet.F
+import com.example.ui.OwnWork
 import com.example.ui.WalkPhotos
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.example.ui.WalkThroughContent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -87,5 +90,27 @@ class WalkThroughScreenTest {
         rule.onNodeWithTag("walk_loose_3").performClick()
         rule.onNodeWithTag("walk_sort_done").performClick()
         assertEquals(listOf(listOf(3L) to "Kitchen"), filed)
+    }
+
+    @Test
+    fun hisOwnWorkIsAddedOnceAndOneTapInTheNextRoom() {
+        var saved = WalkSheet()
+        rule.setContent {
+            var kinds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptyList<WalkSheet.OwnKind>()) }
+            WalkThroughContent("", WalkSheet().addRoom("Living room"), { saved = it }, { WalkBuilder.build(it) }, {}, {}, {}, {},
+                ownWork = OwnWork(kinds, { kinds = kinds + WalkSheet.OwnKind(it) }, { n -> kinds = kinds.filterNot { it.name == n } }))
+        }
+        rule.onNodeWithTag("walk_own_name").performScrollTo().performTextInput("Crown molding")
+        rule.onNodeWithTag("walk_own_add").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_box_How much").performScrollTo().performTextInput("40")
+        rule.onNodeWithTag("walk_box_Labor hours").performScrollTo().performTextInput("4")
+        rule.onNodeWithTag("walk_kind_Crown molding").assertDoesNotExist()
+        assertEquals(WalkSheet.Own("Crown molding", qty = "40", hours = "4"), saved.rooms[0].own.single())
+        rule.onNodeWithTag("walk_add_Hall").performScrollTo().performClick()
+        rule.onNodeWithTag("walk_kind_Crown molding").performScrollTo().performClick()
+        assertEquals("Crown molding", saved.rooms[1].own.single().name)
+        assertEquals("40", saved.rooms[0].own.single().qty)
+        rule.onNodeWithTag("walk_own_Crown molding").performScrollTo().performClick()
+        assertEquals(false, saved.rooms[1].own.single().on)
     }
 }
