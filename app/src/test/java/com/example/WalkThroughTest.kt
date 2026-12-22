@@ -18,6 +18,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.example.domain.DoorRough
+import com.example.domain.ProposedScopeAddition
+import org.junit.Assert.assertFalse
 
 class WalkThroughTest {
     private fun room(name: String, tasks: Set<Task>, vararg b: Pair<F, String>) = WalkSheet.Room(name, tasks, b.associate { it.first.name to it.second })
@@ -60,7 +63,7 @@ class WalkThroughTest {
     fun addingTwiceChangesNothingAndABiggerRoomRaisesTheSameLines() {
         val full = WalkSheet(listOf(job.rooms[0],
             room("Bathroom", setOf(Task.TEAR_OUT, Task.OPENINGS, Task.FLOOR, Task.PAINT), F.SIZE to "5x8", F.HEIGHT to "8", F.DOORS to "1", F.WINDOWS to "0", F.TEAR_WHAT to "old tile", F.TEAR_HOURS to "6",
-                F.NEW_DOORS to "1", F.DOOR_WIDTH to "30", F.DOOR_KIND to "interior", F.HANG_HOURS to "2", F.FLOOR_KIND to "tile", F.FLOOR_HOURS to "8", F.PT_WALLS to yes, F.PT_HOURS to "5"),
+                F.NEW_DOORS to "1", F.DOOR_WIDTH to "30", F.DOOR_HEIGHT to "80", F.DOOR_KIND to "interior", F.HANG_HOURS to "2", F.FLOOR_KIND to "tile", F.FLOOR_HOURS to "8", F.PT_WALLS to yes, F.PT_HOURS to "5"),
             room("Hall", setOf(Task.FRAMING), F.HEIGHT to "8", F.WALL_FT to "10", F.STUD to "2x6"))).with(WalkSheet.Job.HAUL, "Dumpster").with(WalkSheet.Job.HAUL_COST, "450")
         val r = WalkBuilder.build(full)
         assertTrue(r.additions.any { it.itemName.contains("2-in x 6-in") } && r.additions.any { it.itemName.contains("2-in x 4-in") })
@@ -76,7 +79,7 @@ class WalkThroughTest {
 
     @Test
     fun aDoorIsNeverPricedFromTheWrongItem() {
-        val s = WalkSheet(listOf(room("Hall", setOf(Task.OPENINGS), F.NEW_DOORS to "2", F.DOOR_WIDTH to "32", F.DOOR_KIND to "interior", F.HANG_HOURS to "4")))
+        val s = WalkSheet(listOf(room("Hall", setOf(Task.OPENINGS), F.NEW_DOORS to "2", F.DOOR_WIDTH to "32", F.DOOR_HEIGHT to "80", F.DOOR_KIND to "interior", F.HANG_HOURS to "4")))
         fun book(name: String) = listOf(PriceBookItemEntity("1", name, "Doors", "each", 140.0, 1.0))
         assertEquals(1, WalkBuilder.build(s, priceBook = book("36-in x 80-in Prehung Interior Door")).unpriced.size)
         val r = WalkBuilder.build(s, priceBook = book("32-in x 80-in Prehung Interior Door Primed"))
@@ -289,5 +292,187 @@ class WalkThroughTest {
         val old = WalkSheet.parse("room\tHall\nroom\tDen").withIds()
         assertEquals(2, old.rooms.map { it.id }.filter { it.isNotBlank() }.toSet().size)
         assertEquals(old, WalkSheet.parse(old.encode()).withIds())
+    }
+
+    @Test
+    fun hisOwnWorkGoesInTheScopeAndOnTheQuote() {
+        val crown = WalkSheet.Own("Crown molding", qty = "40", unit = "ln ft", cost = "3.50", hours = "4", details = "stain to match")
+        fun two(a: WalkSheet.Own, b: WalkSheet.Own) = WalkSheet(listOf(WalkSheet.Room("Living room", own = listOf(a)), WalkSheet.Room("Hall", own = listOf(b))))
+        val sheet = two(crown, crown.copy(name = "crown molding", qty = "12'6\"", cost = "", hours = "1.5", details = ""))
+        assertEquals(sheet, WalkSheet.parse(sheet.encode()))
+        val r = WalkBuilder.build(sheet)
+        assertEquals(emptyList<String>(), r.needed)
+        val a = r.additions.single()
+        assertEquals("Crown molding", a.itemName); assertEquals("ln ft", a.unit)
+        assertEquals(52.5, a.qty, 0.0); assertEquals(3.5, a.unitMaterialCost, 1e-9); assertEquals(5.5, a.laborHours, 0.0)
+        assertTrue(r.scope, r.scope.contains("- Crown molding, 40 ln ft: stain to match"))
+        // again changes nothing; more of it raises the same line, to the number he typed
+        val once = apply(emptyList(), r)
+        assertFalse(WalkBuilder.build(sheet, once).hasLines)
+        val more = WalkBuilder.build(two(crown.copy(qty = "50"), crown.copy(qty = "12.5", hours = "3")), once)
+        assertEquals(emptyList<ProposedScopeAddition>(), more.additions)
+        more.updates.single().let { assertEquals(62.5, it.newQty, 0.0); assertEquals(7.0, it.newLaborHours, 0.0) }
+        // unticked counts for nothing
+        assertFalse(WalkBuilder.build(two(crown.copy(on = false), crown.copy(on = false))).hasLines)
+    }
+
+    @Test
+    fun hisOwnWorkIsNeverGuessedAndAPriceTypedLaterFillsTheLine() {
+        fun one(o: WalkSheet.Own) = WalkSheet(listOf(WalkSheet.Room("Den", own = listOf(o))))
+        val blank = WalkBuilder.build(one(WalkSheet.Own("Hearth")))
+        assertTrue(blank.needed.toString(), "Den: how much Hearth (each)" in blank.needed && "Den: Hearth hours" in blank.needed)
+        assertFalse(blank.hasLines)
+        val noCost = WalkBuilder.build(one(WalkSheet.Own("Hearth", qty = "1", hours = "6")))
+        assertEquals(1, noCost.unpriced.size)
+        val priced = WalkBuilder.build(one(WalkSheet.Own("Hearth", qty = "1", hours = "6", cost = "$250")), apply(emptyList(), noCost))
+        assertEquals(250.0, priced.updates.single().newUnitMaterialCost!!, 0.0)
+        assertEquals(0, WalkBuilder.build(one(WalkSheet.Own("Clean up", unit = "job", hours = "3", cost = "0"))).let { it.unpriced.size + it.needed.size })
+        assertTrue(WalkBuilder.build(one(WalkSheet.Own("Trim", qty = "a lot"))).needed.any { "can't read" in it })
+    }
+
+    @Test
+    fun aSheetSavedBeforeOwnWorkStillReadsTheSame() {
+        val s = WalkSheet.parse("job\tHAUL\tDumpster\nroom\tLiving room\nid\tabc\ntask\tOPENINGS\nbox\tSIZE\t13 x 12'5\"\nbox\tDOOR_WIDTH\t32\nextra\tMantel\tkeep it\nnotes\tsaid this")
+        val r = s.rooms.single()
+        assertEquals("13 x 12'5\"", r[F.SIZE]); assertEquals("32", r[F.DOOR_WIDTH]); assertEquals("abc", r.id); assertEquals("said this", r.notes)
+        assertEquals(setOf(Task.OPENINGS), r.tasks); assertEquals("keep it", r.extras.single().value); assertTrue(r.own.isEmpty())
+        val with = r.withOwn(WalkSheet.OwnKind("Crown", "ln ft", "3.50"))
+        assertEquals(r, with.copy(own = emptyList()))
+        assertEquals(with, with.withOwn(WalkSheet.OwnKind("crown")))
+        assertEquals(s.withRoom(0, with), WalkSheet.parse(s.withRoom(0, with).encode()))
+    }
+
+    @Test
+    fun everyDoorIsItsOwn() {
+        val left = WalkSheet.Door("interior", "2-8", "6-8", "left")
+        fun sheet(vararg d: WalkSheet.Door) = WalkSheet(listOf(WalkSheet.Room("Hall", setOf(Task.OPENINGS), mapOf(F.HANG_HOURS.name to "4"), doors = d.toList())))
+        val s = sheet(left, left.copy(swing = "right"), WalkSheet.Door("exterior", "36", "96", "right", "in", "6"))
+        assertEquals(s, WalkSheet.parse(s.encode()))
+        val r = WalkBuilder.build(s)
+        assertEquals(emptyList<String>(), r.needed)
+        val names = r.additions.map { it.itemName }
+        listOf("32-in x 80-in Prehung Interior Door, left hand", "32-in x 80-in Prehung Interior Door, right hand", "36-in x 96-in Prehung Exterior Door, right hand in-swing").forEach { assertTrue("$it in $names", it in names) }
+        assertTrue(r.scope, r.scope.contains("- Install 1 new 32 x 80 in interior door, left hand"))
+        // no height or swing is asked for, and a door with no height isn't assumed to be 80 in
+        val blank = WalkBuilder.build(sheet(WalkSheet.Door("interior", "32")))
+        assertTrue(blank.needed.toString(), listOf("Hall: door height (new door)", "Hall: left or right swing (new door)").all { it in blank.needed })
+        assertTrue(blank.additions.none { it.itemName.contains("80") })
+        // a door put on before anyone said which way gets its hand, not a second door
+        val once = apply(emptyList(), WalkBuilder.build(sheet(left.copy(swing = ""))))
+        val again = WalkBuilder.build(sheet(left), once)
+        assertTrue(again.additions.none { it.itemName.contains("Prehung") })
+        assertEquals("32-in x 80-in Prehung Interior Door, left hand", again.updates.single().newItemName)
+        // one plain door on the quote can't stand in for a left and a right
+        assertEquals(1, WalkBuilder.build(sheet(left, left.copy(swing = "right")), once).additions.count { it.itemName.contains("Prehung") })
+    }
+
+    @Test
+    fun aTallerDoorChangesTheOpening() {
+        val front = WalkSheet.Door("exterior", "36", "80", "left", "in", "5", nowWidth = "36", nowHeight = "78", above = "framed")
+        fun build(d: WalkSheet.Door) = WalkBuilder.build(WalkSheet(listOf(WalkSheet.Room("Living room", setOf(Task.OPENINGS), mapOf(F.HANG_HOURS.name to "4"), doors = listOf(d)))))
+        val r = build(front)
+        listOf("the door there now is 78 in tall, the new one is 80 in. New rough opening 38 x 82 1/2 in", "jack studs cut 81 in and a header 41 in long", "- Cribbing for the sill").forEach { assertTrue("$it in ${r.scope}", it in r.scope) }
+        listOf("load bearing or not", "reframe the opening hours").forEach { w -> assertTrue("$w in ${r.needed}", r.needed.any { w in it }) }
+        assertFalse(r.scope.contains("electrical"))
+        val names = r.additions.map { it.itemName }
+        listOf("Stud", "Shim", "foam", "Drywall patch", "Door header, 41 in long, size not picked", "Cribbing for the door sill").forEach { w -> assertTrue("$w in $names", names.any { w in it }) }
+        // no header size is guessed
+        assertTrue(names.none { "2-in x 8-in" in it || "2-in x 10-in" in it })
+        val answered = front.copy(changeHours = "6", load = yes, header = "2-ply 2x10", moveElectrical = true, electricalHours = "2")
+        val done = build(answered)
+        assertEquals(emptyList<String>(), done.needed)
+        assertEquals(6.0, done.additions.single { it.itemName == "Labor: reframe door openings" }.laborHours, 0.0)
+        assertEquals(2.0, done.additions.single { it.itemName == "Labor: move electrical at door openings" }.laborHours, 0.0)
+        // picking the header size later renames the line instead of adding a second header
+        val sheet = WalkSheet(listOf(WalkSheet.Room("Living room", setOf(Task.OPENINGS), mapOf(F.HANG_HOURS.name to "4"), doors = listOf(answered))))
+        assertEquals(sheet, WalkSheet.parse(sheet.encode()))
+        val later = WalkBuilder.build(sheet, apply(emptyList(), r))
+        assertTrue(later.additions.none { "header" in it.itemName })
+        assertTrue(later.updates.any { it.newItemName == "Door header, 41 in long, 2-ply 2x10" })
+        assertFalse(build(front.copy(nowHeight = "80")).scope.contains("Expand"))
+        // his usual headers, and nothing assumed for the rest
+        fun header(d: WalkSheet.Door) = build(d).additions.single { it.itemName.startsWith("Door header") }.itemName.substringAfter("long, ")
+        assertEquals("doubled 2x6", header(front.copy(load = yes, room = yes)))
+        assertEquals(WalkSheet.Door.PACK, header(front.copy(load = yes, room = "no")))
+        assertTrue(build(front.copy(load = yes, room = "no")).headsUp.any { "inspector" in it && "Check the header size against code" in it })
+        assertEquals("single 2x4 laid flat", header(front.copy(load = "no")))
+        listOf("unsure", "").forEach { assertEquals("size not picked", header(front.copy(load = it, room = yes))) }
+        // a brick wall gets a lintel, not studs and a wood header, and no size is made up
+        val brick = build(front.copy(above = "brick"))
+        val masonry = brick.additions.map { it.itemName }
+        assertTrue(masonry.toString(), "Lintel for 38-in door opening, size not picked" in masonry && masonry.none { "Stud" in it || "header" in it || "Drywall" in it })
+        assertTrue(brick.needed.any { "lintel size" in it } && "put in a new lintel" in brick.scope && brick.needed.none { "load bearing" in it })
+        val unknown = build(front.copy(above = ""))
+        assertTrue(unknown.needed.any { "wood framed or brick" in it } && unknown.additions.none { "Stud" in it.itemName || "Lintel" in it.itemName })
+        // cut down to fit is a change order, not in this price
+        val cut = build(front.copy(cut = true))
+        assertTrue(cut.scope, "Cut down to 78 in to fit, on a change order" in cut.scope && "Expand" !in cut.scope && "Rough opening" !in cut.scope)
+        assertTrue(cut.additions.none { "Labor: cut" in it.itemName } && cut.headsUp.any { "File the form" in it })
+        // keeping the 78 in opening means a custom door, never at a stock price
+        val book = listOf(PriceBookItemEntity("1", "36-in x 78-in Prehung Exterior Door", "Doors", "each", 200.0, 1.0))
+        val custom = WalkBuilder.build(WalkSheet(listOf(WalkSheet.Room("Living room", setOf(Task.OPENINGS), doors = listOf(front.copy(height = "78"))))), priceBook = book)
+        assertEquals("36-in x 78-in Custom Prehung Exterior Door, left hand in-swing", custom.unpriced.single().itemName)
+        assertTrue(custom.scope, "36 x 78 in custom exterior door" in custom.scope && "Expand" !in custom.scope)
+    }
+
+    @Test
+    fun oldDoorBoxesAndTalkBecomeDoors() {
+        // his Living room as saved: a width and a kind, no count yet
+        val his = WalkSheet.parse("room\tLiving room\ntask\tOPENINGS\nbox\tSIZE\t13 x 12'5\"\nbox\tDOOR_WIDTH\t32\nbox\tDOOR_KIND\texterior").withDoors().rooms.single()
+        assertEquals(listOf(WalkSheet.Door("exterior", "32")), his.doors); assertEquals(setOf("SIZE"), his.boxes.keys)
+        assertEquals("New doors: a few", room("Den", setOf(Task.OPENINGS), F.NEW_DOORS to "a few").foldDoors().first.notes)
+        fun say(r: WalkSheet, t: String) = WalkTalk.fill(r, 0, t).sheet.withDoors()
+        val two = say(WalkSheet().addRoom("Hall"), "hang 2 2-8 6-8 interior doors")
+        assertEquals(List(2) { WalkSheet.Door("interior", "32", "80") }, two.rooms[0].doors)
+        val one = say(say(WalkSheet().addRoom("Hall"), "put in a 36 inch exterior door 80 inches tall"), "door is left hand, swings out")
+        assertEquals(WalkSheet.Door("exterior", "36", "80", "left", "out"), one.rooms[0].doors.single())
+        assertEquals("", one.rooms[0][F.HEIGHT])
+    }
+
+    @Test
+    fun lookingAtEverythingGetsCounted() {
+        val Look = WalkSheet::Look
+        val s = WalkSheet(listOf(
+            WalkSheet.Room("Living room", look = mapOf("Outlets" to Look(false, 0, 3, 0), "Outlet covers" to Look(false, 2, 1, 0), "Gas stove or heater" to Look(false, 0, 0, 1), "Lights" to Look(true, 0, 0, 0))),
+            WalkSheet.Room("Hall", look = mapOf("Outlets" to Look(false, 0, 1, 0), "Smoke detectors" to Look(false, 1, 0, 0)))))
+        assertEquals(s, WalkSheet.parse(s.encode()))
+        val r = WalkBuilder.build(s)
+        assertEquals(4.0, r.additions.single { it.itemName == "New outlet" }.qty, 0.0); assertEquals(3.0, r.additions.single { it.itemName == "New outlet cover" }.qty, 0.0)
+        listOf("- Replace 3 outlets", "- Install 2 outlet covers (missing)", "- Replace 1 outlet cover", "- Remove 1 gas stove or heater", "- Gas line shut off and capped by a licensed", "- Install 1 smoke detector (missing)").forEach { assertTrue("$it in ${r.scope}", it in r.scope) }
+        // nothing is priced or timed until he says
+        assertEquals(setOf("New outlet", "New outlet cover", "New smoke detector"), r.unpriced.map { it.itemName }.toSet())
+        assertTrue("New outlet: minutes each" in r.needed && r.needed.any { "gas line" in it })
+        val rated = s.copy(rates = mapOf("New outlet" to WalkSheet.Rate("4", "15")))
+        assertEquals(rated, WalkSheet.parse(rated.encode()))
+        WalkBuilder.build(rated).additions.single { it.itemName == "New outlet" }.let { assertEquals(4.0, it.unitMaterialCost, 0.0); assertEquals(1.0, it.laborHours, 1e-9) }
+        assertTrue(WalkNotes.put("", s, r, listOf("Hall: scorched outlet")).contains("- Hall: scorched outlet"))
+    }
+
+    @Test
+    fun plasterPatchesByRoom() {
+        fun room(name: String, vararg b: Pair<F, String>) = WalkSheet.Room(name, boxes = b.associate { it.first.name to it.second })
+        val s = WalkSheet(listOf(room("Living room", F.PLASTER_SPOTS to "4", F.PLASTER_SQFT to "30", F.PLASTER_WITH to "Durabond"),
+            room("Hall", F.PLASTER_SQFT to "10", F.PLASTER_WITH to "Durabond"), room("Kitchen", F.PLASTER_SPOTS to "2", F.PLASTER_WITH to "Mortar"), room("Bath", F.PLASTER_WITH to "Easy Sand 90")))
+        assertEquals(s, WalkSheet.parse(s.encode()))
+        val r = WalkBuilder.build(s)
+        assertTrue(r.scope, "- Patch loose and missing plaster: 4 spots, about 30 sq ft, with Durabond" in r.scope)
+        val lines = r.additions.filter { "Plaster" in it.itemName }
+        assertEquals(listOf("Plaster patch, Durabond" to 40.0, "Plaster patch, Mortar (by the spot)" to 2.0), lines.map { it.itemName to it.qty })
+        assertTrue(lines.all { it.unitMaterialCost == 0.0 } && "Bath: how much plaster to patch" in r.needed)
+    }
+
+    @Test
+    fun roughOpeningsFollowHisRule() {
+        // 32 + 1/8 each side + 3/4 each side + 1/4
+        assertEquals("34", DoorRough.tape(DoorRough.width(32))); assertEquals("82 1/2", DoorRough.tape(DoorRough.height(80)))
+        assertEquals(1.125, DoorRough.parse("1 1/8")!!, 0.0); assertEquals(0.75, DoorRough.parse("3/4\"")!!, 0.0); assertNull(DoorRough.parse("fat"))
+        assertEquals("7/16", DoorRough.tape(0.4375)); assertEquals("33", DoorRough.tape(33.0))
+        val d = WalkSheet.Door("interior", "32", "80", "left")
+        val s = WalkSheet(listOf(WalkSheet.Room("Hall", setOf(Task.OPENINGS), doors = listOf(d))))
+        assertTrue(WalkBuilder.build(s).scope, "Rough opening 34 x 82 1/2 in" in WalkBuilder.build(s).scope)
+        assertEquals(33.75, s.with(WalkSheet.Job.JAMB, "5/8").roughWidth(d)!!, 0.0)
+        assertEquals(35.0, s.with(WalkSheet.Job.JAMB, "5/8").roughWidth(d.copy(jamb = "1", racking = "3/4"))!!, 0.0)
+        assertEquals(82.0, s.with(WalkSheet.Job.OVER, "3").roughHeight(d.copy(over = "2"))!!, 0.0)
+        assertNull(s.roughWidth(d.copy(kind = "bifold")))
     }
 }

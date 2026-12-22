@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -77,11 +79,12 @@ fun WalkThroughDialog(
     start: WalkSheet,
     onChange: (WalkSheet) -> Unit,
     review: suspend (WalkSheet) -> WalkResult,
-    onAdd: (WalkSheet) -> Unit,
+    onAdd: (WalkSheet, Boolean) -> Unit,
     onCopy: (String) -> Unit,
     onNotify: (String) -> Unit,
     onClose: () -> Unit,
-    photos: WalkPhotos
+    photos: WalkPhotos,
+    ownWork: OwnWork
 ) {
     var heard by remember { mutableStateOf<(String) -> Unit>({}) }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -98,7 +101,7 @@ fun WalkThroughDialog(
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            WalkThroughContent(title, start, onChange, review, onAdd, onCopy, onClose, listen, Modifier.systemBarsPadding().imePadding(), photos)
+            WalkThroughContent(title, start, onChange, review, onAdd, onCopy, onClose, listen, Modifier.systemBarsPadding().imePadding(), photos, ownWork)
         }
     }
 }
@@ -109,24 +112,29 @@ internal fun WalkThroughContent(
     start: WalkSheet,
     onChange: (WalkSheet) -> Unit,
     review: suspend (WalkSheet) -> WalkResult,
-    onAdd: (WalkSheet) -> Unit,
+    onAdd: (WalkSheet, Boolean) -> Unit,
     onCopy: (String) -> Unit,
     onClose: () -> Unit,
     /** Opens the phone's voice typing and hands back what it heard. */
     listen: ((String) -> Unit) -> Unit,
     modifier: Modifier = Modifier,
-    photos: WalkPhotos = WalkPhotos()
+    photos: WalkPhotos = WalkPhotos(),
+    ownWork: OwnWork = OwnWork()
 ) {
     var sheet by remember { mutableStateOf(start) }
     var open by remember { mutableIntStateOf(if (start.rooms.isEmpty()) -1 else 0) }
     var reviewing by remember { mutableStateOf(false) }
+    // Open in one room, open in the next: he works down the same list
+    var looking by remember { mutableStateOf(false) }
     var talked by remember { mutableStateOf<Talked?>(null) }
     // Boxes keep their own text while you type; a new number here makes them read the sheet again
     var reload by remember { mutableIntStateOf(0) }
     fun set(s: WalkSheet) { sheet = s; onChange(s) }
     val camera = rememberRoomCamera(photos) { sheet }
     fun heard(text: String) {
-        val r = WalkTalk.fill(sheet, open, text)
+        val said = WalkTalk.fill(sheet, open, text)
+        val doorAsks = said.sheet.rooms.mapNotNull { it.foldDoors().second }
+        val r = said.copy(sheet = said.sheet.withDoors(), asks = said.asks + doorAsks)
         val at = r.sheet.rooms.getOrNull(r.room)?.name.orEmpty()
         talked = Talked(sheet, if (r.filled.isEmpty()) "No box matched. What you said is in the notes for $at." else r.filled.joinToString("\n"), r.asks)
         set(r.sheet); open = r.room; reload++
@@ -142,7 +150,7 @@ internal fun WalkThroughContent(
         }
         HorizontalDivider()
         if (reviewing) {
-            WalkReview(sheet, review, Modifier.weight(1f), onBack = { reviewing = false }, onAdd = { onAdd(sheet) }, onCopy = onCopy)
+            WalkReview(sheet, review, Modifier.weight(1f), onBack = { reviewing = false }, onAdd = { onAdd(sheet, it) }, onCopy = onCopy)
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 sheet.rooms.forEachIndexed { i, r ->
@@ -150,7 +158,7 @@ internal fun WalkThroughContent(
                     androidx.compose.runtime.key(i, sheet.rooms.size, reload) {
                         RoomCard(r, open == i, onToggle = { open = if (open == i) -1 else i }, onChange = { set(sheet.withRoom(i, it)) },
                             onRemove = { set(sheet.copy(rooms = sheet.rooms.filterIndexed { j, _ -> j != i })); open = -1 },
-                            pictures = photos.inRoom(r)) { RoomPictures(r, sheet, photos, camera) }
+                            pictures = photos.inRoom(r), ownWork = ownWork, sheet = sheet, onJob = ::set, look = { LookList(r, sheet, looking, { looking = !looking }) { set(sheet.withRoom(i, it)) } }) { RoomPictures(r, sheet, photos, camera) }
                     }
                 }
                 AddRoom(first = sheet.rooms.isEmpty()) { kind -> set(sheet.addRoom(kind)); open = sheet.rooms.lastIndex }
@@ -189,7 +197,7 @@ private fun AddRoom(first: Boolean, onAdd: (String) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onChange: (WalkSheet.Room) -> Unit, onRemove: () -> Unit,
-    pictures: List<ProjectPhotoEntity>, pictureStrip: @Composable () -> Unit) {
+    pictures: List<ProjectPhotoEntity>, ownWork: OwnWork, sheet: WalkSheet, onJob: (WalkSheet) -> Unit, look: @Composable () -> Unit, pictureStrip: @Composable () -> Unit) {
     var sure by remember { mutableStateOf(false) }
     @Composable fun RowScope.box(f: F, read: (String) -> Any?) = WalkBox(f.label, r[f], Modifier.weight(1f), read) { onChange(r.with(f, it)) }
     @Composable fun chip(f: F) = FilterChip(r.on(f), { onChange(r.toggle(f)) }, label = { Text(f.label) })
@@ -206,7 +214,8 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (!open) Text(listOfNotNull(r[F.SIZE].ifBlank { null }, r.tasks.joinToString(", ") { it.label }.ifBlank { null },
+                    if (!open) Text(listOfNotNull(r[F.SIZE].ifBlank { null }, (r.tasks.map { it.label } + r.own.filter { it.on }.map { it.name }).joinToString(", ").ifBlank { null },
+                        r.look.values.sumOf { it.fix }.takeIf { it > 0 }?.let { "$it to fix" },
                         if (pictures.isEmpty()) null else if (pictures.size == 1) "1 picture" else "${pictures.size} pictures").joinToString(" • ").ifBlank { "Nothing yet" },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -217,6 +226,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
             pictureStrip()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.SIZE) { WalkNumbers.size(it) }; box(F.HEIGHT, feet) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.DOORS, count); box(F.WINDOWS, count) }
+            look()
 
             Text("What's getting done", style = MaterialTheme.typography.titleSmall)
             Task.entries.forEach { t ->
@@ -241,12 +251,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
                             Row { box(F.PT_HOURS, number) }
                         }
                         Task.OPENINGS -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.NEW_DOORS, count); box(F.DOOR_WIDTH, count) }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                pick(F.DOOR_KIND, DoorPlan.Kind.entries.filter { it != DoorPlan.Kind.WINDOW }.map { it.word to it.label })
-                                chip(F.DOOR_WIDEN)
-                                if (r.on(F.DOOR_WIDEN)) chip(F.BEARING)
-                            }
+                            DoorList(r.doors, sheet, onJob) { onChange(r.copy(doors = it)) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.NEW_WINDOWS, count); box(F.WINDOW_SIZE) { WalkNumbers.inches(it) } }
                             Row { box(F.HANG_HOURS, number) }
                         }
@@ -257,6 +262,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
                     }
                 }
             }
+            OwnWorkList(r, ownWork, onChange)
             ExtraBoxes(r.extras) { onChange(r.copy(extras = it)) }
             OutlinedTextField(r.notes, { onChange(r.copy(notes = it)) }, label = { Text("Notes (just for you)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("walk_notes"),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
@@ -265,6 +271,56 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
             }
         }
     }
+}
+
+/** Kinds of work he named himself, to use again in any room or job. */
+class OwnWork(val kinds: List<WalkSheet.OwnKind> = emptyList(), val remember: (String) -> Unit = {}, val forget: (String) -> Unit = {})
+
+/** His own work, ticked and filled in like the built-in kinds, with ones he made before a tap away. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OwnWorkList(r: WalkSheet.Room, work: OwnWork, onChange: (WalkSheet.Room) -> Unit) {
+    fun number(t: String): Any? = WalkNumbers.number(t)
+    r.own.forEachIndexed { i, o ->
+        fun put(n: WalkSheet.Own) = onChange(r.copy(own = r.own.toMutableList().also { it[i] = n }))
+        androidx.compose.runtime.key(i, r.own.size) {
+            Row(Modifier.fillMaxWidth().clickable { put(o.copy(on = !o.on)) }.testTag("walk_own_${o.name}"), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(o.on, null, Modifier.padding(12.dp)); Text(o.name, Modifier.weight(1f))
+                IconButton(onClick = { onChange(r.copy(own = r.own.filterIndexed { j, _ -> j != i })) }) { Icon(Icons.Default.Close, contentDescription = "Take ${o.name} out of this room") }
+            }
+            if (o.on) Column(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WalkSheet.Own.UNITS.forEach { u -> FilterChip(o.unit == u, { put(o.copy(unit = u)) }, label = { Text(u) }) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WalkBox("How much", o.qty, Modifier.weight(1f), { o.copy(qty = it).count() }) { put(o.copy(qty = it)) }
+                    WalkBox("Labor hours", o.hours, Modifier.weight(1f), ::number) { put(o.copy(hours = it)) }
+                }
+                WalkBox("Material $ per ${o.unit} (0 if labor only)", o.cost, Modifier.fillMaxWidth(), ::number) { put(o.copy(cost = it)) }
+                WalkBox("Details for the scope", o.details, Modifier.fillMaxWidth(), { it }) { put(o.copy(details = it)) }
+            }
+        }
+    }
+    var name by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    fun add() {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        onChange(r.withOwn(work.kinds.firstOrNull { it.name.equals(clean, ignoreCase = true) } ?: WalkSheet.OwnKind(clean)))
+        work.remember(clean); name = ""
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_own_name"), label = { Text("Not on the list? Name it", maxLines = 1) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
+        Button(onClick = ::add, enabled = name.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp).testTag("walk_own_add")) { Text("Add") }
+    }
+    val before = work.kinds.filter { k -> editing || r.own.none { it.name.equals(k.name, ignoreCase = true) } }
+    if (before.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        before.forEach { k ->
+            FilterChip(false, { if (editing) work.forget(k.name) else onChange(r.withOwn(k)) }, label = { Text(if (editing) "Forget ${k.name}" else "+ ${k.name}") }, modifier = Modifier.testTag("walk_kind_${k.name}"))
+        }
+        TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
+    } else if (editing) editing = false
 }
 
 /** Boxes added by hand: a name and what to write in it. */
@@ -279,7 +335,7 @@ private fun ExtraBoxes(extras: List<WalkSheet.Extra>, onChange: (List<WalkSheet.
             }
         }
     }
-    OutlinedButton(onClick = { onChange(extras + WalkSheet.Extra("")) }, modifier = Modifier.heightIn(min = 48.dp).testTag("walk_add_box")) { Text("+ Add a box") }
+    OutlinedButton(onClick = { onChange(extras + WalkSheet.Extra("")) }, modifier = Modifier.heightIn(min = 48.dp).testTag("walk_add_box")) { Text("+ Add a note box (no price)") }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -301,6 +357,21 @@ private fun JobCard(sheet: WalkSheet, onChange: (WalkSheet) -> Unit) {
                 Text("Coats of paint", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { pick(Job.COATS, listOf("1" to "1", "2" to "2", "3" to "3"), usual = "2") }
             }
+            val seen = sheet.lookLines()
+            if (seen.isNotEmpty()) {
+                Text("Things you marked, each", style = MaterialTheme.typography.titleSmall)
+                seen.forEach { (name, count) ->
+                    val rate = sheet.rates[name] ?: WalkSheet.Rate()
+                    fun put(v: WalkSheet.Rate) = onChange(sheet.copy(rates = sheet.rates + (name to v)))
+                    androidx.compose.runtime.key(name) {
+                        Text("$name ($count)", style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!name.startsWith("Remove ")) WalkBox("$ each", rate.cost, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(rate.copy(cost = it)) }
+                            WalkBox("Minutes each", rate.minutes, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(rate.copy(minutes = it)) }
+                        }
+                    }
+                }
+            }
             ExtraBoxes(sheet.extras) { onChange(sheet.copy(extras = it)) }
         }
     }
@@ -311,7 +382,7 @@ private class Talked(val before: WalkSheet, val filled: String, val asks: List<S
 
 /** One box. [read] returns null when what's typed can't be used; the box says so and keeps the text. */
 @Composable
-private fun WalkBox(label: String, value: String, modifier: Modifier, read: (String) -> Any?, onChange: (String) -> Unit) {
+internal fun WalkBox(label: String, value: String, modifier: Modifier, read: (String) -> Any?, onChange: (String) -> Unit) {
     var text by remember { mutableStateOf(value) }
     val bad = text.isNotBlank() && read(text) == null
     OutlinedTextField(
@@ -322,7 +393,7 @@ private fun WalkBox(label: String, value: String, modifier: Modifier, read: (Str
 }
 
 @Composable
-private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResult, modifier: Modifier, onBack: () -> Unit, onAdd: () -> Unit, onCopy: (String) -> Unit) {
+private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResult, modifier: Modifier, onBack: () -> Unit, onAdd: (estimate: Boolean) -> Unit, onCopy: (String) -> Unit) {
     var result by remember { mutableStateOf<WalkResult?>(null) }
     LaunchedEffect(sheet) { result = review(sheet) }
     val r = result
@@ -347,15 +418,17 @@ private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResu
             if (r.updates.isNotEmpty()) {
                 head("Changes on the quote (${r.updates.size})")
                 r.updates.forEach { u ->
-                    item(u.itemName + if (u.newQty != u.oldQty) ": ${DeckPlan.n(u.oldQty)} to ${DeckPlan.n(u.newQty)}" else ": ${DeckPlan.n(u.oldLaborHours)} to ${DeckPlan.n(u.newLaborHours)} hours")
+                    item(u.itemName + if (u.newItemName != null) " is now ${u.newItemName}" else if (u.newQty != u.oldQty) ": ${DeckPlan.n(u.oldQty)} to ${DeckPlan.n(u.newQty)}" else if (u.newLaborHours == u.oldLaborHours) ": price filled in" else ": ${DeckPlan.n(u.oldLaborHours)} to ${DeckPlan.n(u.newLaborHours)} hours")
                 }
             }
             if (r.headsUp.isNotEmpty()) { head("Look at these"); r.headsUp.forEach { item(it) } }
         }
         HorizontalDivider()
+        val ready = r != null && (r.hasLines || r.scope.isNotBlank())
+        Button(onClick = { onAdd(true) }, enabled = ready, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp).heightIn(min = 48.dp).testTag("walk_to_estimate")) { Text("Put on the quote, then AI Estimate") }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Back to boxes") }
-            Button(onClick = onAdd, enabled = r != null && (r.hasLines || r.scope.isNotBlank()), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("walk_add_to_quote")) { Text("Put on the quote") }
+            OutlinedButton(onClick = { onAdd(false) }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("walk_add_to_quote")) { Text("Put on the quote") }
         }
     }
 }

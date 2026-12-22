@@ -229,7 +229,7 @@ fun AiScopeSummaryReviewScreen(
                 // 0c. Save new priced items to the Price Book (keeps Lowe's #s for next time)
                 item(key = "save_to_price_book_toggle") {
                     val newCount = session.items.count {
-                        it.isIncluded && it.matchedSkuCode.isNullOrBlank() && !it.isLaborOnly && it.unitMaterialCost > 0.0
+                        it.isIncluded && it.fillsLineId == null && it.matchedSkuCode.isNullOrBlank() && !it.isLaborOnly && it.unitMaterialCost > 0.0
                     }
                     if (newCount > 0) {
                         Row(
@@ -795,7 +795,7 @@ private fun CompileBottomBar(
         ) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-            if (session.existingLineCount > 0) {
+            if (session.existingLineCount > 0 && !session.addOnly) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
