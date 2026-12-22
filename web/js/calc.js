@@ -227,7 +227,7 @@ export function calculateEstimate(items, settings) {
     }
   }
 
-  // One section per category. Items carry materials only; labor is one lump per section, hidden items included
+  // One section per category. Client prices are per section only, one materials lump and one labor lump, hidden items included
   const byCategory = new Map();
   lines.forEach((l) => {
     const cat = (l.item.category || '').trim() || 'General';
@@ -236,13 +236,12 @@ export function calculateEstimate(items, settings) {
   });
   const sum = (ls, f) => ls.reduce((a, l) => a + l[f], 0n);
   const sections = [...byCategory].map(([category, ls]) => {
-    const hidden = ls.filter((l) => l.item.hiddenInClientProposal);
+    const visibleLines = ls.filter((l) => !l.item.hiddenInClientProposal);
     return {
       category,
       lines: ls,
-      visibleLines: ls.filter((l) => !l.item.hiddenInClientProposal),
-      hiddenCount: hidden.length,
-      hiddenMaterialTotal: sum(hidden, 'clientMaterialTotal'),
+      visibleLines,
+      hiddenCount: ls.length - visibleLines.length,
       laborHours: ls.reduce((a, l) => a + safeNonNeg(l.item.laborHours), 0),
       materialCost: sum(ls, 'lineMaterialCost'),
       laborCost: sum(ls, 'lineLaborCost'),

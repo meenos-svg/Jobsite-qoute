@@ -270,7 +270,7 @@ fun ProposalPreviewToolbarCard(
 /**
  * Pure, spotless client-facing proposal document card.
  * Strictly excludes internal admin controls, edit buttons, margin badges, profit percentages,
- * and hourly labor rates. Labor shows as one lump per section, never next to an item.
+ * and hourly labor rates. Prices show per section only, never next to an item.
  */
 @Composable
 fun ClientProposalDocumentCard(
@@ -553,7 +553,7 @@ fun ClientProposalDocumentCard(
                             }
                         }
                     } else {
-                        // ITEMIZED SCOPE MODE: per section, each item's number, qty and materials price, then one labor lump — never cost, hourly rate or markup %
+                        // ITEMIZED SCOPE MODE: per section, each item's number and qty, then one materials lump and one labor lump — never an item's price, cost, hourly rate or markup %
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -628,22 +628,23 @@ fun ClientProposalDocumentCard(
                                             )
                                         }
                                     }
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = ProposalExporter.clientMaterialText(line),
-                                        style = MonoNumberMedium,
-                                        textAlign = TextAlign.End
-                                    )
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                             if (section.hiddenCount > 0) {
                                 ClientAmountRow(
                                     title = "${group.category} (Grouped Scope)",
-                                    detail = null,
-                                    amount = EstimateCalculator.formatCurrency(section.hiddenMaterialTotal)
+                                    detail = "1 package",
+                                    amount = ""
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            if (group.clientMaterialTotal.signum() > 0) {
+                                ClientAmountRow(
+                                    title = "Materials for this section",
+                                    detail = null,
+                                    amount = EstimateCalculator.formatCurrency(group.clientMaterialTotal)
+                                )
                             }
                             if (section.hasLabor) {
                                 ClientAmountRow(

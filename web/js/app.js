@@ -415,9 +415,9 @@ function renderProposal(id) {
   const sectionCosts = calc.sections.map((s) => `<tr><td>${esc(s.category)}</td><td class="num">${formatMoney(s.clientMaterialTotal)}</td>
       <td class="num">${formatMoney(s.clientLaborTotal)}</td><td class="num"><strong>${formatMoney(s.clientTotal)}</strong></td></tr>`).join('');
   const rows = calc.sections.map((s) => `<tr class="section"><td colspan="3">${esc(s.category)}</td><td class="num">${formatMoney(s.clientTotal)}</td></tr>
-    ${s.visibleLines.map((l) => `<tr><td>${esc(l.item.itemName)}</td><td>${esc(clientItemNumber(l.item) || '—')}</td><td class="num">${l.billedQty} ${esc(l.item.unit || '')}</td>
-      <td class="num">${l.clientMaterialTotal === 0n && l.item.laborHours > 0 ? 'in labor' : formatMoney(l.clientMaterialTotal)}</td></tr>`).join('')}
-    ${s.hiddenCount ? `<tr><td colspan="3">${esc(s.category)} <span class="muted small">(${s.hiddenCount} item${s.hiddenCount === 1 ? '' : 's'})</span></td><td class="num">${formatMoney(s.hiddenMaterialTotal)}</td></tr>` : ''}
+    ${s.visibleLines.map((l) => `<tr><td>${esc(l.item.itemName)}</td><td>${esc(clientItemNumber(l.item) || '—')}</td><td class="num">${l.billedQty} ${esc(l.item.unit || '')}</td><td></td></tr>`).join('')}
+    ${s.hiddenCount ? `<tr><td colspan="3">${esc(s.category)} <span class="muted small">(${s.hiddenCount} item${s.hiddenCount === 1 ? '' : 's'})</span></td><td></td></tr>` : ''}
+    ${s.clientMaterialTotal > 0n ? `<tr><td colspan="3"><strong>Materials for this section</strong></td><td class="num">${formatMoney(s.clientMaterialTotal)}</td></tr>` : ''}
     ${s.laborHours > 0 ? `<tr><td colspan="2"><strong>Labor for this section</strong></td><td class="num">${s.laborHours.toFixed(2)} hrs</td><td class="num">${formatMoney(s.clientLaborTotal)}</td></tr>` : ''}`).join('');
   const coRows = co.approved.map((c) => `<tr><td colspan="3">${esc(c.co.co_number)} — ${esc(c.co.title || 'Change order')}</td><td class="num">${formatMoney(c.calc.grandTotal)}</td></tr>`).join('');
   return `

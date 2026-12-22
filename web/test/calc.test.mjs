@@ -46,7 +46,8 @@ test('sections lump labor and add up to the subtotal, hidden items included', ()
   assert.equal(framing.laborHours, 3);
   assert.equal(money(framing.clientLaborTotal), '360.00');
   assert.equal(framing.visibleLines.length, 1);
-  assert.equal(money(framing.hiddenMaterialTotal), '55.00');
+  assert.equal(framing.hiddenCount, 1);
+  assert.equal(money(framing.clientMaterialTotal), '116.60');
   assert.equal(money(general.clientTotal), '360.00');
   r.sections.forEach((s) => assert.equal(s.clientMaterialTotal + s.clientLaborTotal, s.clientTotal));
   assert.equal(framing.clientTotal + general.clientTotal, r.subtotalBeforeTax);

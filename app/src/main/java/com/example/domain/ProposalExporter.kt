@@ -189,8 +189,8 @@ object ProposalExporter {
      * - `groupedView == true` ("Summary Total"): grouped category subtotals, payment schedule, and grand total
      *   (hides individual line items, unit prices, quantities, labor hours, hourly rates, and markups).
      * - `groupedView == false` ("Itemized Scope"): cost by section (labor is one lump per section), then item names,
-     *   store item numbers, quantities, units, material prices, and approved change orders
-     *   (strictly hides hourly labor rates and markup/profit percentages).
+     *   store item numbers, quantities, units, and approved change orders
+     *   (strictly hides per-item prices, hourly labor rates and markup/profit percentages).
      */
     fun buildCsv(
         estimate: EstimateEntity,
@@ -272,7 +272,7 @@ object ProposalExporter {
                 ).joinToString(",")
             )
             sb.appendLine()
-            sb.appendLine("Section,Item Name,Item #,Quantity,Unit,Materials (USD),Notes")
+            sb.appendLine("Section,Item Name,Item #,Quantity,Unit,Notes")
             calculation.clientSections.forEach { section ->
                 section.visibleLines.forEach { line ->
                     val i = line.item
@@ -283,7 +283,6 @@ object ProposalExporter {
                             csvEscape(i.clientItemNumber.orEmpty()),
                             line.billedQty.toString(),
                             csvEscape(i.unit),
-                            line.clientMaterialTotal.toPlainString(),
                             csvEscape(if (i.needsVerification) ClientNotes.forClient(i.verificationNote, "Subject to site verification") else "")
                         ).joinToString(",")
                     )
@@ -296,7 +295,6 @@ object ProposalExporter {
                             "",
                             "1",
                             "package",
-                            section.hiddenMaterialTotal.toPlainString(),
                             csvEscape("Grouped scope package")
                         ).joinToString(",")
                     )
@@ -803,7 +801,6 @@ object ProposalExporter {
                         COL_ITEM_NUMBER_LEFT, y + 9f, bodyPaint
                     )
                     canvas.drawText("${line.billedQty} ${item.unit}", COL_QTY_RIGHT, y + 9f, monoPaint)
-                    canvas.drawText(clientMaterialText(line), right, y + 9f, monoPaint)
                     y += rowHeight
                     rule()
                 }
@@ -811,7 +808,13 @@ object ProposalExporter {
                     ensureSpace(22f)
                     canvas.drawText("${group.category} (Grouped Scope)", MARGIN + 8f, y + 9f, bodyPaint)
                     canvas.drawText("1 package", COL_QTY_RIGHT, y + 9f, monoPaint)
-                    canvas.drawText(EstimateCalculator.formatCurrency(section.hiddenMaterialTotal), right, y + 9f, monoPaint)
+                    y += 16f
+                    rule()
+                }
+                if (group.clientMaterialTotal.signum() > 0) {
+                    ensureSpace(22f)
+                    canvas.drawText("Materials for this section", MARGIN + 8f, y + 9f, boldBodyPaint)
+                    canvas.drawText(EstimateCalculator.formatCurrency(group.clientMaterialTotal), right, y + 9f, monoPaint)
                     y += 16f
                     rule()
                 }
@@ -1027,11 +1030,6 @@ object ProposalExporter {
         doc.finishPage(currentPage)
         return doc
     }
-
-    /** An item's materials price. A labor-only item points at the section's labor lump instead of showing $0.00. */
-    internal fun clientMaterialText(line: CalculatedLineItem): String =
-        if (line.clientMaterialTotal.signum() == 0 && line.item.laborHours > 0.0) "in labor"
-        else EstimateCalculator.formatCurrency(line.clientMaterialTotal)
 
     private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
         if (paint.measureText(text) <= maxWidth) return text

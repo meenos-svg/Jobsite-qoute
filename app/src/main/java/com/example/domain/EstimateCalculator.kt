@@ -36,14 +36,13 @@ data class CategoryGroupSummary(
 }
 
 /**
- * One section (category) of the client's itemized estimate. Items carry their materials price only;
- * labor is one lump for the whole section, hidden items included.
+ * One section (category) of the client's itemized estimate. Prices are per section only (one materials lump and
+ * one labor lump, hidden items included): an item number next to its own price would give away the markup.
  */
 data class ClientSection(
     val group: CategoryGroupSummary,
     val visibleLines: List<CalculatedLineItem>,
-    val hiddenCount: Int,
-    val hiddenMaterialTotal: BigDecimal
+    val hiddenCount: Int
 ) {
     val hasLabor: Boolean get() = group.totalLaborHours > 0.0 || group.clientLaborTotal.signum() > 0
 }
@@ -238,9 +237,7 @@ object EstimateCalculator {
             ClientSection(
                 group = group,
                 visibleLines = visible,
-                hiddenCount = hidden.size,
-                hiddenMaterialTotal = hidden.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientMaterialTotal) }
-                    .setScale(2, RoundingMode.HALF_UP)
+                hiddenCount = hidden.size
             )
         }
         val hiddenCount = calculatedLines.count { it.item.hiddenInClientProposal }

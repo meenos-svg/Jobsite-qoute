@@ -256,10 +256,11 @@ class ProposalViewModeTest {
         assertFalse(csv.contains("Optional Privacy Trellis"))
         assertFalse(csv.contains("Cedar Privacy Trellis"))
 
-        // Items carry their materials price; labor is one lump per section, never next to an item
+        // Items carry no price of their own; materials and labor are lumped per section
         val beam = calc.lines.first { it.item.id == 1L }
-        assertTrue(csv.contains("Section,Item Name,Item #,Quantity,Unit,Materials (USD),Notes"))
-        assertTrue(csv.contains("Cedar 2x6 Joist Beam,,16,each,${beam.clientMaterialTotal.toPlainString()},\n"))
+        assertTrue(csv.contains("Section,Item Name,Item #,Quantity,Unit,Notes"))
+        assertTrue(csv.contains("Cedar 2x6 Joist Beam,,16,each,\n"))
+        assertFalse(csv.contains(beam.clientMaterialTotal.toPlainString()))
         val carpentry = calc.categoryGroups.first { it.category == "Carpentry" }
         assertTrue(
             csv.contains(
@@ -281,12 +282,13 @@ class ProposalViewModeTest {
     }
 
     @Test
-    fun sectionsAddUpToTheSubtotal_materialsPlusOneLaborLump() {
+    fun sectionsAddUpToTheSubtotal_oneMaterialsLumpPlusOneLaborLump() {
         val calc = EstimateCalculator.calculate(multiCategoryItems, settingsWithMargins)
         assertEquals(listOf("Carpentry", "Electrical"), calc.clientSections.map { it.group.category })
         calc.clientSections.forEach { s ->
-            val parts = s.visibleLines.fold(s.hiddenMaterialTotal.add(s.group.clientLaborTotal)) { a, l -> a.add(l.clientMaterialTotal) }
-            assertEquals(s.group.clientGroupTotal, parts)
+            val lines = calc.lines.filter { it.item.category == s.group.category }
+            assertEquals(lines.fold(BigDecimal.ZERO) { a, l -> a.add(l.clientMaterialTotal) }, s.group.clientMaterialTotal)
+            assertEquals(lines.fold(BigDecimal.ZERO) { a, l -> a.add(l.clientLaborTotal) }, s.group.clientLaborTotal)
         }
         assertEquals(calc.subtotalBeforeTax, calc.clientSections.fold(BigDecimal.ZERO) { a, s -> a.add(s.group.clientGroupTotal) })
     }

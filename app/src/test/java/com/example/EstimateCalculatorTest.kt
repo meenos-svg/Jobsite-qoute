@@ -566,7 +566,7 @@ class EstimateCalculatorTest {
         assertEquals("Fasteners", fasteners.group.category)
         assertTrue(fasteners.visibleLines.isEmpty())
         assertEquals(2, fasteners.hiddenCount)
-        assertEquals(BigDecimal("115.00"), fasteners.hiddenMaterialTotal)
+        assertEquals(BigDecimal("115.00"), fasteners.group.clientMaterialTotal)
         assertEquals(BigDecimal("150.00"), fasteners.group.clientLaborTotal)
         assertEquals(calcWithHidden.subtotalBeforeTax, railing.group.clientGroupTotal.add(fasteners.group.clientGroupTotal))
 
