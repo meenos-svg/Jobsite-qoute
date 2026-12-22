@@ -39,7 +39,7 @@
     <!-- Tab 2: Price Book -->
     <string name="pricebook_title">Company Price Book</string>
     <string name="pricebook_search_hint">Search Lowe\'s Item #, name, or category…</string>
-    <string name="pricebook_batch_refresh">Batch Refresh Missing/Stale Prices</string>
+    <string name="pricebook_batch_refresh">Prices on open quote are current</string>
     <string name="pricebook_scan_receipt">Scan Receipt / Pro Quote</string>
     <string name="pricebook_export_json">Export JSON</string>
     <string name="pricebook_import_json">Import JSON</string>
@@ -397,9 +397,9 @@
     <string name="pricebook_info_title">How Company Price Book Works</string>
     <string name="pricebook_info_offline_title">Shared Offline Catalog &amp; Live Sync</string>
     <string name="pricebook_info_offline_body">Every saved material is stored in your shared company cloud catalog and cached right on your phone. Building quotes from saved Price Book items works completely offline with zero signal and uses zero AI tokens.</string>
-    <string name="pricebook_info_refresh_title">Stale Prices &amp; Paced Batch Refresh</string>
-    <string name="pricebook_info_refresh_body">Items older than 14 days or missing a unit price are flagged automatically so your bids stay accurate. Tap \"Batch Refresh Missing/Stale Prices\" to refresh up to 15 items sequentially with automatic pacing to avoid rate-limit spikes.</string>
-    <string name="pricebook_info_refresh_tip">The 15/day counter acts as a soft usage guideline and will not block refreshes on paid-tier projects.</string>
+    <string name="pricebook_info_refresh_title">Old prices</string>
+    <string name="pricebook_info_refresh_body">A price is good for 14 days. The app only looks up prices a quote needs: when you send a draft with old prices, when you bring back a stale quote, or when you tap Refresh here for the open quote. Nothing gets looked up on its own, so it doesn\'t eat your AI use.</string>
+    <string name="pricebook_info_refresh_tip">Prices still inside their 14 days are never looked up again.</string>
     <string name="pricebook_info_adding_title">Adding &amp; Updating Items</string>
     <string name="pricebook_info_adding_body">Keep your catalog stocked right from the supply aisle, jobsite, or office using four quick tools:</string>
     <string name="pricebook_info_backups_title">Backups (CSV Export &amp; JSON)</string>

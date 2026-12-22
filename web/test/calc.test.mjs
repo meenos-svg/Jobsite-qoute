@@ -161,7 +161,7 @@ test('old and missing prices are found; labor-only lines are fine', () => {
   const book = [{ lowes_item_number: 'A', unit_price: 5, lastUpdatedMs: now - 15 * 86400000 }, { lowes_item_number: 'B', unit_price: 5, lastUpdatedMs: now }];
   const lines = [{ id: 1, unitMaterialCost: 5, matchedSkuCode: 'A' }, { id: 2, unitMaterialCost: 5, matchedSkuCode: 'B' },
     { id: 3, unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
-  assert.deepEqual(oldPriceLines(lines, book, now).map((l) => l.id), [1, 4]);
+  assert.deepEqual(oldPriceLines(lines, book, now).map((o) => o.line.id), [1, 4]);
 });
 
 test('hours clocked onto a change order fill in its labor', () => {

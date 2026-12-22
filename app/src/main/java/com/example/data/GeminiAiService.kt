@@ -23,6 +23,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,6 +47,9 @@ private const val ITEM_LOOKUP_PRIMARY_TIMEOUT_MS = 40_000L
 private const val ITEM_LOOKUP_FALLBACK_TIMEOUT_MS = 30_000L
 private const val ITEM_LOOKUP_TIMEOUT_MESSAGE =
     "The search took too long. Check your signal and try again, try more specific words, or add it as a Custom item."
+// Prices looked up together in one call, and how long that call gets
+internal const val PRICES_PER_CALL = 15
+private const val PRICE_CALL_TIMEOUT_MS = 90_000L
 internal const val BATCH_ITEM_PACE_DELAY_MS = 650L
 internal const val BATCH_ITEM_FAILURE_PAUSE_MS = 500L
 internal const val RATE_LIMIT_RETRY_DELAY_MS = 1_500L
@@ -208,6 +212,56 @@ internal suspend fun <T, R> executeFaultTolerantBatch(
         failures = failures,
         canceled = canceled
     )
+}
+
+internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String): String = buildString {
+    appendLine("Look up the current price at Lowe's (lowes.com) for each of these ${items.size} construction materials.")
+    if (near.isNotBlank()) appendLine("Use the price at the Lowe's store closest to $near.")
+    appendLine("Return one entry in `items` for each material. Copy its lowes_item_number and item_name exactly as given, so each price stays with its own material.")
+    appendLine("unit_cost is a positive USD price for one of the unit given. If you can't find a price, leave that material out. Never guess.")
+    appendLine("When lowes_item_number is numeric, price that exact Lowe's Item #. When it starts with CUSTOM-, find this item or its closest standard equivalent at Lowe's and put its numeric Lowe's Item # in discovered_lowes_item_number.")
+    appendLine("Only if Lowe's doesn't carry it, use Home Depot or Menards and leave discovered_lowes_item_number empty.")
+    appendLine()
+    appendLine("Materials:")
+    items.forEach { appendLine(JSONObject().put("lowes_item_number", it.lowesItemNumber).put("item_name", it.itemName).put("category", it.category).put("unit", it.unit)) }
+}
+
+/**
+ * Reads the prices out of an answer. With more than one item asked for, a price only counts when its number is one that
+ * was asked for and the name that came back with it is that item's, so prices can't land on each other's items.
+ */
+internal fun parsePriceResults(jsonString: String, reqs: List<PriceLookupRequest>): List<PriceLookupResult> {
+    val array = JSONObject(jsonString).optJSONArray("items") ?: throw IllegalStateException("Missing items array in price lookup response.")
+    val single = reqs.singleOrNull()
+    fun plain(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
+    val seen = mutableSetOf<String>()
+    return buildList {
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val answeredId = PriceBookIdNormalizer.normalize(
+                obj.optString("lowes_item_number", "").trim().ifBlank { obj.optString("sku_code", "").trim() }.ifBlank { single?.lowesItemNumber.orEmpty() }
+            )
+            val name = obj.optString("item_name", "").trim()
+            val req = single ?: reqs.firstOrNull { PriceBookIdNormalizer.normalize(it.lowesItemNumber).trimStart('0') == answeredId.trimStart('0') && plain(it.itemName) == plain(name) } ?: continue
+            val itemId = if (single != null) answeredId else PriceBookIdNormalizer.normalize(req.lowesItemNumber)
+            val cost = obj.optDouble("unit_cost", 0.0)
+            if (itemId.isBlank() || cost.isNaN() || cost <= 0.0) continue
+            if (single == null && !seen.add(itemId)) continue
+            add(
+                PriceLookupResult(
+                    lowesItemNumber = itemId,
+                    itemName = name.ifBlank { req.itemName },
+                    unitCost = cost,
+                    standardSpec = obj.optString("standard_spec", "").trim(),
+                    unit = obj.optString("unit", "").trim().ifBlank { req.unit },
+                    defaultLaborHrs = if (obj.has("default_labor_hrs") && !obj.isNull("default_labor_hrs")) {
+                        obj.optDouble("default_labor_hrs", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
+                    } else null,
+                    discoveredLowesItemNumber = PriceBookIdNormalizer.normalize(obj.optString("discovered_lowes_item_number", "").trim())
+                )
+            )
+        }
+    }
 }
 
 internal suspend fun <T, R> executeSequentiallyWithPacing(
@@ -643,7 +697,7 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = batchPriceResponseSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = 8192
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -1197,6 +1251,39 @@ class GeminiAiService {
             )
         }
 
+    /**
+     * Prices [requests] with one call for every [PRICES_PER_CALL] items, so a quote's old prices don't each cost a call.
+     * A failed call isn't tried again on its own, because that would use more AI without being asked.
+     */
+    suspend fun lookUpPricesTogether(
+        requests: List<PriceLookupRequest>,
+        localZipCode: String = "",
+        localRegionHint: String = "",
+        onPage: suspend (results: List<PriceLookupResult>, queries: List<String>, sources: List<GroundingSource>) -> Unit,
+        onSkipped: (BatchRefreshSkippedItem) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val near = localZipCode.trim().let { if (it.isNotBlank()) "ZIP code $it" else localRegionHint.trim() }
+        requests.chunked(PRICES_PER_CALL).forEach { batch ->
+            fun skip(req: PriceLookupRequest, reason: String) =
+                onSkipped(BatchRefreshSkippedItem(lowesItemNumber = req.lowesItemNumber, itemName = req.itemName, reason = reason))
+            try {
+                val page = askForPrices(pricesTogetherPrompt(batch, near), batch, PRICE_CALL_TIMEOUT_MS, maxOutputTokens = 8192)
+                onPage(page.results, page.queries, page.sources)
+                val priced = page.results.map { it.lowesItemNumber }.toSet()
+                batch.filter { PriceBookIdNormalizer.normalize(it.lowesItemNumber) !in priced }.forEach { skip(it, "No price found") }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                batch.forEach { skip(it, "The lookup took too long") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Price lookup failed for ${batch.size} items: ${e.message}")
+                val reason = formatApiError(e, e.message.orEmpty().ifBlank { "Lookup failed" })
+                batch.forEach { skip(it, reason) }
+            }
+        }
+    }
+
     private suspend fun lookupSinglePriceItem(
         req: PriceLookupRequest,
         locationClause: String,
@@ -1213,7 +1300,19 @@ class GeminiAiService {
             Item to price:
             lowes_item_number="${req.lowesItemNumber}", item_name="${req.itemName}", category="${req.category}", unit="${req.unit}"
         """.trimIndent()
+        val page = askForPrices(promptText, listOf(req), timeoutMs, maxOutputTokens = 4096)
+        if (page.results.isEmpty()) throw IllegalStateException("No valid retail price returned for ${req.itemName}.")
+        return page
+    }
 
+    /** Sends one search-backed price call and reads every price in the answer. */
+    private suspend fun askForPrices(
+        promptText: String,
+        reqs: List<PriceLookupRequest>,
+        timeoutMs: Long,
+        maxOutputTokens: Int
+    ): SinglePriceLookupPage {
+        val what = reqs.singleOrNull()?.itemName ?: "${reqs.size} items"
         val customApiKey = requestApiKeyIfReachable()
         val jsonString: String
         val queries: List<String>
@@ -1225,13 +1324,13 @@ class GeminiAiService {
                 modelName = PRIMARY_MODEL_NAME,
                 parts = listOf(GeminiRestPart(text = promptText)),
                 responseSchema = GeminiByokRestClient.batchPriceResponseSchemaJson(),
-                maxOutputTokens = 4096,
+                maxOutputTokens = maxOutputTokens,
                 useGoogleSearch = true,
                 thinkingLevel = "LOW",
                 timeoutMs = timeoutMs
             )
             jsonString = restResponse.text.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("Empty price lookup response for ${req.itemName}.")
+                ?: throw IllegalStateException("Empty price lookup response for $what.")
             queries = restResponse.searchQueries
             sources = restResponse.sources
         } else {
@@ -1239,7 +1338,7 @@ class GeminiAiService {
                 groundedPriceModel.generateContent(promptText)
             }
             jsonString = response.text
-                ?: throw IllegalStateException("Empty price lookup response for ${req.itemName}.")
+                ?: throw IllegalStateException("Empty price lookup response for $what.")
             val groundingMetadata = response.candidates.firstOrNull()?.groundingMetadata
             queries = groundingMetadata?.webSearchQueries.orEmpty()
             sources = groundingMetadata?.groundingChunks
@@ -1253,53 +1352,7 @@ class GeminiAiService {
                 .distinctBy { it.uri }
         }
 
-        val root = JSONObject(jsonString)
-        val array = root.optJSONArray("items")
-            ?: throw IllegalStateException("Missing items array in price lookup response for ${req.itemName}.")
-
-        val parsedResults = buildList {
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                val itemId = PriceBookIdNormalizer.normalize(
-                    obj.optString("lowes_item_number", "").trim()
-                        .ifBlank { obj.optString("sku_code", "").trim() }
-                        .ifBlank { req.lowesItemNumber }
-                )
-                val name = obj.optString("item_name", "").trim().ifBlank { req.itemName }
-                val cost = obj.optDouble("unit_cost", 0.0)
-                if (itemId.isBlank() || cost.isNaN() || cost <= 0.0) continue
-                val spec = obj.optString("standard_spec", "").trim()
-                val unit = obj.optString("unit", "").trim().ifBlank { req.unit }
-                val discoveredLowes = PriceBookIdNormalizer.normalize(
-                    obj.optString("discovered_lowes_item_number", "").trim()
-                )
-                val labor = if (obj.has("default_labor_hrs") && !obj.isNull("default_labor_hrs")) {
-                    obj.optDouble("default_labor_hrs", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
-                } else null
-
-                add(
-                    PriceLookupResult(
-                        lowesItemNumber = itemId,
-                        itemName = name,
-                        unitCost = cost,
-                        standardSpec = spec,
-                        unit = unit,
-                        defaultLaborHrs = labor,
-                        discoveredLowesItemNumber = discoveredLowes
-                    )
-                )
-            }
-        }
-
-        if (parsedResults.isEmpty()) {
-            throw IllegalStateException("No valid retail price returned for ${req.itemName}.")
-        }
-
-        return SinglePriceLookupPage(
-            results = parsedResults,
-            queries = queries,
-            sources = sources
-        )
+        return SinglePriceLookupPage(results = parsePriceResults(jsonString, reqs), queries = queries, sources = sources)
     }
 
     private fun parseAddOnSuggestions(root: JSONObject): List<AddOnSuggestion> {

@@ -332,10 +332,18 @@ export function daysUntilExpiry(est, expiresMs, nowMs = Date.now()) {
 
 /** Port of OldPrices: lines with no price or labor at all, and lines tied to a Price Book item older than 14 days. */
 export function oldPriceLines(lines, priceBook, nowMs = Date.now()) {
-  const oldSkus = new Set(priceBook
-    .filter((p) => !(p.unit_price > 0) || nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS)
-    .map((p) => p.lowes_item_number));
-  return lines.filter((l) => (Number(l.unitMaterialCost) > 0 ? oldSkus.has(l.matchedSkuCode) : !(Number(l.laborHours) > 0)));
+  const old = new Map(priceBook
+    .filter((p) => p.unit_price > 0 && nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS)
+    .map((p) => [p.lowes_item_number, p]));
+  return lines.flatMap((line) => {
+    const cost = Number(line.unitMaterialCost) || 0;
+    if (cost <= 0) return Number(line.laborHours) > 0 ? [] : [{ line, why: 'no price' }];
+    const item = old.get(line.matchedSkuCode);
+    // A price typed on the line itself isn't the Price Book's, so that item's age doesn't matter
+    if (!item || Math.abs(item.unit_price - cost) >= 0.005) return [];
+    return [{ line, why: String(item.sourceNote || '').includes('AI price estimate') ? 'AI guess, never looked up'
+      : item.lastUpdatedMs > 0 ? `price is ${Math.floor((nowMs - item.lastUpdatedMs) / DAY_MS)} days old` : 'old price' }];
+  });
 }
 
 // ---------------- Calendar ----------------

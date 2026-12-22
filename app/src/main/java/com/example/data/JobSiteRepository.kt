@@ -1219,14 +1219,12 @@ class JobSiteRepository(
     }
 
     /** Reads a PDF picked by the user; returns null if unreadable or over [maxBytes]. */
-    // --- Once-a-day background price refresh marker (per device) ---
-    private val autoRefreshPrefs by lazy { context.getSharedPreferences("jobsite_auto_refresh", Context.MODE_PRIVATE) }
-    fun closedStaleQuoteBanners(): Set<String> = autoRefreshPrefs.getStringSet("closed_stale_banners", emptySet()).orEmpty().toSet()
+    // --- Stale quote banners closed on this phone ---
+    private val staleBannerPrefs by lazy { context.getSharedPreferences("jobsite_auto_refresh", Context.MODE_PRIVATE) }
+    fun closedStaleQuoteBanners(): Set<String> = staleBannerPrefs.getStringSet("closed_stale_banners", emptySet()).orEmpty().toSet()
     fun closeStaleQuoteBanner(key: String) {
-        autoRefreshPrefs.edit().putStringSet("closed_stale_banners", closedStaleQuoteBanners() + key).apply()
+        staleBannerPrefs.edit().putStringSet("closed_stale_banners", closedStaleQuoteBanners() + key).apply()
     }
-    fun lastAutoPriceRefreshDay(): String = autoRefreshPrefs.getString("last_day", "").orEmpty()
-    fun markAutoPriceRefreshDay(day: String) { autoRefreshPrefs.edit().putString("last_day", day).apply() }
 
     // --- Labor time entries (actual hours on the job) ---
     fun observeLaborEntries(): Flow<List<LaborEntryEntity>> = laborEntryDao.observeAll()
