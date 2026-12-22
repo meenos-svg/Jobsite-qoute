@@ -1170,7 +1170,7 @@ fun EstimateTabScreen(
                                             ?.estimate?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "another job" } } }
                                             ?: "another job"
                                     },
-                                    estimatedHours = state.calculation.totalLaborHours,
+                                    estimatedHours = state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta,
                                     isAdmin = isAdmin,
                                     onStart = {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1258,7 +1258,12 @@ fun EstimateTabScreen(
                                     laborEntries = laborEntries.filter { it.estimateId == activeEstimate.id },
                                     receipts = state.activeJobReceipts.filter { it.estimateId == activeEstimate.id },
                                     onScanReceipt = { requestCameraForReceiptScan() },
-                                    onGeneratePdf = { invoice ->
+                                    onGeneratePdf = { draft ->
+                                        val recorded = savedInvoices.firstOrNull {
+                                            it.estimateId == activeEstimate.id &&
+                                                it.invoiceNumber.equals(draft.options.invoiceNumber.trim(), ignoreCase = true)
+                                        }
+                                        val invoice = draft.withPaymentsAtLeast(recorded?.amountPaid ?: 0.0)
                                         viewModel.saveTmInvoice(activeEstimate.id, invoice)
                                         InvoicePdfExporter.shareInvoicePdf(context, activeEstimate, state.settings, invoice)
                                             .onFailure { viewModel.notifyMessage("Couldn't create the invoice PDF: ${it.message ?: "unknown error"}") }

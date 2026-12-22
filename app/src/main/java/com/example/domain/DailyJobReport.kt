@@ -34,14 +34,15 @@ object DailyJobReport {
         fun today(ms: Long) = ms in dayStart until dayEnd
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
 
-        // Hours worked today (the part of each entry that falls within today)
+        // Hours worked today (the part of each entry that falls within today), less lunch on the day the shift ended
         val hoursByPerson = linkedMapOf<String, Double>()
         labor.forEach { e ->
             val start = maxOf(e.startedAt, dayStart)
             val end = minOf(e.endedAt ?: nowMs, dayEnd, nowMs)
             if (end > start) {
                 val name = e.workerName.ifBlank { "Crew" }
-                hoursByPerson[name] = (hoursByPerson[name] ?: 0.0) + (end - start) / 3_600_000.0
+                val lunch = if ((e.endedAt ?: nowMs) <= dayEnd) e.breakMinutes.coerceAtLeast(0) / 60.0 else 0.0
+                hoursByPerson[name] = (hoursByPerson[name] ?: 0.0) + ((end - start) / 3_600_000.0 - lunch).coerceAtLeast(0.0)
             }
         }
         val photosToday = photos.filter { today(it.takenAt) }
@@ -61,8 +62,9 @@ object DailyJobReport {
             if (hoursByPerson.isEmpty()) appendLine("- No time logged today")
             hoursByPerson.forEach { (name, h) -> appendLine("- $name: ${fmt(h)} hrs") }
             if (hoursByPerson.size > 1) appendLine("- Total: ${fmt(hoursByPerson.values.sum())} hrs")
-            labor.firstOrNull { it.isRunning && today(it.startedAt) }?.let {
-                appendLine("  (${it.workerName.ifBlank { "Crew" }} still on the clock since ${timeFmt.format(Date(it.startedAt))})")
+            labor.firstOrNull { it.isRunning }?.let {
+                val sinceFmt = if (today(it.startedAt)) timeFmt else SimpleDateFormat("EEE MMM d, h:mm a", Locale.US)
+                appendLine("  (${it.workerName.ifBlank { "Crew" }} still on the clock since ${sinceFmt.format(Date(it.startedAt))})")
             }
             appendLine()
 

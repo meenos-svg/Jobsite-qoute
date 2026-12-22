@@ -10,7 +10,7 @@ import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, encodeRates, folderFor, FOLDERS,
-  estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
+  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS,
 } from './calc.js';
 
 const app = initializeApp(firebaseConfig);
@@ -272,7 +272,7 @@ function renderJob(id) {
         <div class="card"><h2>Hours on site</h2>
           ${totalHours ? `<table>${Object.entries(hoursByWorker).map(([n, h]) => `<tr><td>${esc(n)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}
             <tr><td><strong>Total</strong></td><td class="num"><strong>${totalHours.toFixed(2)} h</strong></td></tr></table>
-            <div class="muted small">Estimated: ${calc.totalLaborHours.toFixed(2)} h</div>
+            <div class="muted small">Estimated: ${(calc.totalLaborHours + co.approvedLaborHoursDelta).toFixed(2)} h</div>
             ${job.labor.some((l) => String(l.note || '').includes(' — ')) ? `<h2 style="margin-top:14px">Work log</h2>
               ${[...job.labor].filter((l) => String(l.note || '').includes(' — ')).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0)).slice(0, 15)
                 .map((l) => `<div class="small" style="margin-bottom:8px"><strong>${fmtDate(l.startedAtMs)} · ${esc(l.workerName || 'Crew')} · ${laborHours(l).toFixed(2)} h</strong>
@@ -323,7 +323,9 @@ function clientJobs(c) {
 function wonRevenue(jobs) {
   return jobs
     .filter((e) => ['WON_IN_PROGRESS', 'COMPLETED'].includes(estimateStatus(e.status)))
-    .reduce((a, e) => a + estimateTotals(e).co.revisedContractTotal, 0n);
+    .reduce((a, e) => a + (S.billing[e.localId]?.timeAndMaterials
+      ? (byEst(S.invoices)[e.localId] || []).reduce((t, i) => t + D(i.total || 0), 0n)
+      : estimateTotals(e).co.revisedContractTotal), 0n);
 }
 
 function renderClients(params) {

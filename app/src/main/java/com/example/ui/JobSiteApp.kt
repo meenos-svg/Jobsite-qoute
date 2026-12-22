@@ -668,7 +668,9 @@ fun JobSiteApp(
                                     myRunning = myRunningClock,
                                     myRunningJobTitle = myRunningClock?.let { jobLabel(it.estimateId) },
                                     taskOptions = (jobCategories + DEFAULT_LABOR_TASKS).distinctBy { it.lowercase() },
-                                    estimatedHours = if (clockJobId != null && clockJobId == state.activeEstimate?.id) state.calculation.totalLaborHours else 0.0,
+                                    estimatedHours = if (clockJobId != null && clockJobId == state.activeEstimate?.id) {
+                                        state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta
+                                    } else 0.0,
                                     onClockIn = { task ->
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                             ContextCompat.checkSelfPermission(clockContext, Manifest.permission.POST_NOTIFICATIONS) !=

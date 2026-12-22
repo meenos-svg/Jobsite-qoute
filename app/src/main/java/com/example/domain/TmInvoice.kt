@@ -44,6 +44,12 @@ data class TmInvoice(
     val balanceDue: BigDecimal
 ) {
     val isEmpty: Boolean get() = laborLines.isEmpty() && materialLines.isEmpty()
+
+    /** Same invoice crediting at least [amountPaid], so re-sharing it doesn't ask again for payments already recorded. */
+    fun withPaymentsAtLeast(amountPaid: Double): TmInvoice {
+        val paid = BigDecimal.valueOf(amountPaid).setScale(2, RoundingMode.HALF_UP).max(paymentsReceived)
+        return copy(paymentsReceived = paid, balanceDue = total.subtract(paid))
+    }
 }
 
 /**

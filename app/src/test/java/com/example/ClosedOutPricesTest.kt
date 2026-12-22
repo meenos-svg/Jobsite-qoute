@@ -111,6 +111,14 @@ class ClosedOutPricesTest {
     }
 
     @Test
+    fun expiredQuoteIsDatedTheDayItRanOut() = runBlocking {
+        repo.updateEstimateStatus(1, EstimateStatus.PROPOSAL_SENT)
+        val ranOutAt = repo.getEstimate(1)!!.updatedAt + EstimateEntity.PENDING_EXPIRY_MS
+        assertEquals(1, repo.archiveExpiredPendingEstimates(nowMs = ranOutAt + 3 * 86_400_000L))
+        assertEquals(ranOutAt, repo.getEstimate(1)!!.archivedAt)
+    }
+
+    @Test
     fun existingQuotesSurviveTheDatabaseUpdate() = runBlocking {
         val name = "migration_test"
         fun open() = Room.databaseBuilder(context, JobSiteDatabase::class.java, name)

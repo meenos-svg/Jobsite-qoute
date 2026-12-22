@@ -202,6 +202,12 @@ data class PnlDashboardSummary(
     val displayNetProfit: BigDecimal
         get() = if (costBasis == PnlCostBasis.ACTUALS) actualNetProfit else netProfit
 
+    /** Net profit of the jobs created this month, whatever timeframe is picked: what one month of overhead is held against. */
+    fun currentMonthNetProfit(nowMs: Long = System.currentTimeMillis()): BigDecimal =
+        allTimeMonthlySeries.firstOrNull { it.yearMonthKey == ProfitLossCalculator.currentYearMonthKey(nowMs) }
+            ?.let { if (costBasis == PnlCostBasis.ACTUALS) it.actualNetProfit else it.quotedNetProfit }
+            ?: BigDecimal.ZERO.setScale(2)
+
     val displayProfitMarginPct: Double
         get() = if (costBasis == PnlCostBasis.ACTUALS) actualProfitMarginPct else profitMarginPct
 

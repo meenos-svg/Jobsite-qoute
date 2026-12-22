@@ -135,6 +135,13 @@ export function computeBilledQty(rawQty, wastePct) {
   return Math.max(0, Math.ceil(rounded6));
 }
 
+/** Port of TaxRules: fees and services, not materials, so no sales tax on them. */
+const NON_TAXABLE = [
+  /\bpermits?\b/, /\bplan review\b/, /\binspection fees?\b/, /\bengineer(ing|'s)?\b/, /\bdumpsters?\b/,
+  /\broll[- ]?offs?\b/, /\blandfill\b/, /\btipping fees?\b/, /\bdisposal fees?\b/,
+];
+export const isNonTaxable = (name) => NON_TAXABLE.some((r) => r.test(String(name || '').toLowerCase()));
+
 /** Port of EstimateCalculator.calculate. Items use the Firestore line item fields. */
 export function calculateEstimate(items, settings) {
   const hourlyRate = round(mul(D(Math.max(0, settings.hourlyLaborRate)), D(settings.emergencyRateMultiplier)), 2);
@@ -175,7 +182,10 @@ export function calculateEstimate(items, settings) {
   const laborMarkup = div(mul(laborSub, labPct), HUNDRED, 2);
   const totalMarkup = materialMarkup + laborMarkup;
   const subtotalBeforeTax = materialSub + laborSub + totalMarkup;
-  const taxableBase = settings.taxMaterialsOnly ? materialSub + materialMarkup : subtotalBeforeTax;
+  const noTaxLines = lines.filter((l) => isNonTaxable(l.item.itemName));
+  const taxableBase = max0(settings.taxMaterialsOnly
+    ? materialSub + materialMarkup - noTaxLines.reduce((a, l) => a + l.clientMaterialTotal, 0n)
+    : subtotalBeforeTax - noTaxLines.reduce((a, l) => a + l.clientLineTotal, 0n));
   const taxAmount = div(mul(taxableBase, taxPct), HUNDRED, 2);
   const grandTotal = subtotalBeforeTax + taxAmount;
 
@@ -249,6 +259,7 @@ export function summarizeChangeOrders(baseCalc, changeOrders, settings) {
     originalBidTotal: baseCalc.grandTotal,
     approvedPreTaxDelta: approvedPreTax,
     approvedMaterialCostDelta: sum(approved, (c) => c.calc.materialSubtotal),
+    approvedLaborHoursDelta: approved.reduce((a, c) => a + c.calc.totalLaborHours, 0),
     approvedLaborCostDelta: sum(approved, (c) => c.calc.laborSubtotal),
     approvedGrandTotalDelta: approvedGrand,
     pendingGrandTotal: sum(pending, (c) => c.calc.grandTotal),

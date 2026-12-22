@@ -983,13 +983,16 @@ class JobSiteViewModel(
         repository.allClients,
         repository.allEstimates,
         repository.allLineItems,
-        repository.settingsFlow
-    ) { clients, estimates, allLines, settings ->
+        repository.settingsFlow,
+        combine(repository.allChangeOrders, repository.observeInvoices()) { cos, invoices -> cos to invoices }
+    ) { clients, estimates, allLines, settings, (changeOrders, invoices) ->
         ClientMetricsCalculator.calculate(
             clients = clients,
             estimates = estimates,
             allLineItems = allLines,
-            settings = settings
+            settings = settings,
+            allChangeOrders = changeOrders,
+            allInvoices = invoices
         )
     }
 
@@ -1630,6 +1633,7 @@ class JobSiteViewModel(
     }
 
     fun updateEstimateStatus(estimateId: Long, status: EstimateStatus) {
+        if (isClosedOutLocked(estimateId)) return
         if (status == EstimateStatus.WON_IN_PROGRESS) {
             convertQuoteToActiveJob(estimateId)
             return
@@ -1660,6 +1664,7 @@ class JobSiteViewModel(
         estimateId: Long,
         onSuccess: () -> Unit = {}
     ) {
+        if (isClosedOutLocked(estimateId)) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
@@ -4758,9 +4763,7 @@ class JobSiteViewModel(
             ?.estimate?.projectTitle?.ifBlank { "Estimate #$resolvedEstimateId" }
             ?: "Active Job"
         val vendorLabel = outcome.vendorName.trim().ifBlank { "Supply Receipt" }
-        val totalAmount = selected.sumOf {
-            it.qty.coerceAtLeast(1.0) * it.unitCost.coerceAtLeast(0.0)
-        }
+        val totalAmount = outcome.selectedTotalAmount
 
         viewModelScope.launch {
             _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
@@ -4804,7 +4807,7 @@ class JobSiteViewModel(
             propagatePriceBookUpdatesToActiveEstimate(toUpsert)
 
             val itemsSummary = selected.joinToString("\n") { item ->
-                val qtyStr = EstimateCalculator.formatDecimal(item.qty.coerceAtLeast(1.0))
+                val qtyStr = EstimateCalculator.formatDecimal(item.qty.coerceAtLeast(0.0))
                 val unitStr = item.unit.ifBlank { "ea" }
                 val priceStr = EstimateCalculator.formatCurrency(item.unitCost.coerceAtLeast(0.0))
                 "$qtyStr $unitStr × ${item.itemName} ($priceStr)"
@@ -5008,7 +5011,7 @@ class JobSiteViewModel(
     private fun isClosedOutLocked(estimateId: Long?): Boolean {
         val estimate = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }?.estimate
         if (estimate?.isClosedOut != true) return false
-        _snackbarEvents.tryEmit("This quote is closed out. Reopen it to change its items.")
+        _snackbarEvents.tryEmit("This quote is closed out. Reopen it to change it.")
         return true
     }
 
@@ -5035,17 +5038,17 @@ class JobSiteViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Estimated labor hours per estimate (sum of its line items' labor hours). */
-    val estimatedLaborHoursByEstimate: StateFlow<Map<Long, Double>> = repository.allLineItems
-        .map { lines ->
-            lines.groupBy { it.estimateId }.mapValues { (_, items) ->
-                items.sumOf { li -> li.laborHours.takeIf { h -> h.isFinite() && h > 0.0 } ?: 0.0 }
-            }
+    val estimatedLaborHoursByEstimate: StateFlow<Map<Long, Double>> =
+        combine(repository.allLineItems, repository.allChangeOrders) { lines, changeOrders ->
+            LaborInsightsCalculator.estimatedLabor(lines, changeOrders)
+                .groupBy { it.estimateId }
+                .mapValues { (_, items) -> items.sumOf { it.laborHours } }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** Labor actual-vs-estimate patterns by trade category, from jobs marked Completed. */
     val laborInsights: StateFlow<LaborInsightsSummary> = combine(
-        repository.allLineItems,
+        combine(repository.allLineItems, repository.allChangeOrders, LaborInsightsCalculator::estimatedLabor),
         laborEntries,
         uiState.map { st ->
             st.allEstimateSummaries
@@ -5057,7 +5060,7 @@ class JobSiteViewModel(
         val now = System.currentTimeMillis()
         LaborInsightsCalculator.calculate(
             completedJobIds = completedIds,
-            lines = lines.map { LaborInsightsCalculator.JobLine(it.estimateId, it.category, it.laborHours) },
+            lines = lines,
             actualHoursByJob = entries.filter { !it.isRunning }.groupBy { it.estimateId }
                 .mapValues { (_, list) -> list.sumOf { it.hours(now) } }
         )
@@ -5138,7 +5141,7 @@ class JobSiteViewModel(
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             repository.getRunningLaborEntries(uid).forEach { running ->
-                val stopped = running.copy(endedAt = now, updatedAt = now)
+                val stopped = running.clockedOutAt(now)
                 repository.upsertLaborEntry(stopped)
                 repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)
@@ -5200,17 +5203,16 @@ class JobSiteViewModel(
             val now = System.currentTimeMillis()
             val running = repository.getRunningLaborEntries(uid)
             if (running.isEmpty()) return@launch
-            running.forEach { r ->
+            val stoppedEntries = running.map { r ->
                 val note = if (detail.isBlank()) r.note else laborNote(laborTaskOf(r), detail)
-                // Lunch comes out automatically on long shifts unless a break was picked
-                val shiftHours = (now - r.startedAt).coerceAtLeast(0L) / 3_600_000.0
-                val lunch = (breakMinutes ?: LaborEntryEntity.suggestedBreakMinutes(shiftHours)).coerceIn(0, 720)
-                val stopped = r.copy(endedAt = now, note = note, breakMinutes = lunch, updatedAt = now)
+                r.clockedOutAt(now, breakMinutes).copy(note = note)
+            }
+            stoppedEntries.forEach { stopped ->
                 repository.upsertLaborEntry(stopped)
                 repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)
             }
-            val hrs = running.sumOf { it.copy(endedAt = now).hours(now) }
+            val hrs = stoppedEntries.sumOf { it.hours(now) }
             _snackbarEvents.tryEmit("Clocked out • ${String.format(Locale.US, "%.2f", hrs)} hrs logged.")
         }
     }
@@ -6326,6 +6328,7 @@ class JobSiteViewModel(
         initialStatus: ChangeOrderStatus = ChangeOrderStatus.PENDING_APPROVAL,
         photoIds: List<String> = emptyList()
     ) {
+        if (isClosedOutLocked(estimateId)) return
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank()) {
             _snackbarEvents.tryEmit("Enter a title for this Change Order.")
@@ -6393,6 +6396,7 @@ class JobSiteViewModel(
         status: ChangeOrderStatus,
         photoIds: List<String> = changeOrder.photoIds()
     ) {
+        if (isClosedOutLocked(changeOrder.estimateId)) return
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank()) {
             _snackbarEvents.tryEmit("Change Order title cannot be blank.")
@@ -6446,6 +6450,7 @@ class JobSiteViewModel(
     ) {
         if (!requireAdminPermission("approve or change Change Order status")) return
         if (changeOrder.statusEnum() == newStatus) return
+        if (isClosedOutLocked(changeOrder.estimateId)) return
         if (newStatus == ChangeOrderStatus.APPROVED && changeOrder.parsedItems().isEmpty()) {
             _snackbarEvents.tryEmit("Review ${changeOrder.coNumber} and add priced items before approving.")
             return
@@ -6468,6 +6473,7 @@ class JobSiteViewModel(
 
     fun deleteChangeOrder(changeOrder: ChangeOrderEntity) {
         if (!requireAdminPermission("delete Change Orders")) return
+        if (isClosedOutLocked(changeOrder.estimateId)) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {

@@ -449,6 +449,16 @@ data class LaborEntryEntity(
         return (elapsed - breakMinutes.coerceAtLeast(0) / 60.0).coerceIn(0.0, 24.0)
     }
 
+    /** This punch stopped at [nowMs]. Lunch comes out automatically on long shifts unless [breakMinutes] was picked. */
+    fun clockedOutAt(nowMs: Long, breakMinutes: Int? = null): LaborEntryEntity {
+        val shiftHours = (nowMs - startedAt).coerceAtLeast(0L) / 3_600_000.0
+        return copy(
+            endedAt = nowMs,
+            breakMinutes = (breakMinutes ?: suggestedBreakMinutes(shiftHours)).coerceIn(0, 720),
+            updatedAt = nowMs
+        )
+    }
+
     companion object {
         /** Automatic lunch: shifts at least this long get [AUTO_LUNCH_MINUTES] taken out at clock-out. */
         const val AUTO_LUNCH_AFTER_HOURS = 6.0

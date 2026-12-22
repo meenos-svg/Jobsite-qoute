@@ -327,7 +327,8 @@ fun ProfitLossTabScreen(
         item(key = "pnl_win_rate") {
             val winRate = remember(state.allEstimateSummaries) {
                 WinRateCalculator.calculate(
-                    state.allEstimateSummaries.map {
+                    // Time & Materials jobs started from the clock were never quoted
+                    state.allEstimateSummaries.filterNot { it.estimate.isTimeAndMaterials && it.itemCount == 0 }.map {
                         WinRateCalculator.Quote(it.estimate.estimateStatus(), it.estimate.createdAt, it.grandTotal)
                     }
                 )

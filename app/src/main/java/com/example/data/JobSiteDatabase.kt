@@ -102,8 +102,9 @@ interface EstimateDao {
     )
 
     @Query(
-        // Expired sent quotes keep their status and move to the Expired folder (archived + still 'sent')
-        "UPDATE estimates SET isArchived = 1, archivedAt = :nowMs, status = 'proposal_sent', updatedAt = :nowMs " +
+        // Expired sent quotes keep their status and move to the Expired folder (archived + still 'sent').
+        // archivedAt is the moment the quote ran out, not when the app noticed: the calendar shows it on that day.
+        "UPDATE estimates SET isArchived = 1, archivedAt = updatedAt + ${EstimateEntity.PENDING_EXPIRY_MS}, status = 'proposal_sent', updatedAt = :nowMs " +
             "WHERE isArchived = 0 AND LOWER(status) IN ('pending', 'proposal_sent') AND updatedAt <= :cutoffMs"
     )
     suspend fun archiveExpiredPendingEstimates(cutoffMs: Long, nowMs: Long): Int

@@ -2,6 +2,8 @@ package com.example.domain
 
 import com.example.data.PriceBookIdNormalizer
 import com.example.data.PriceBookItemEntity
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * Pure Kotlin RFC-4180 CSV/TSV parser and schema mapper for importing material spreadsheets
@@ -238,7 +240,6 @@ object PriceBookCsvImporter {
 
             val rawCost = cellAt(cells, mapping.unitCostCol)
             val parsedCost = parseCurrencyOrDouble(rawCost)
-            val finalCost = (parsedCost ?: 0.0).coerceAtLeast(0.0)
             if (mapping.unitCostCol != null && rawCost.isNotBlank() && parsedCost == null) {
                 unpricedCount++
             }
@@ -273,6 +274,8 @@ object PriceBookCsvImporter {
                 LaborDefaults.suggest(resolvedCategory, resolvedUnit, rawName, existingPriceBook).takeIf { it.hours > 0.0 }
             } else null
             if (estimate != null) laborEstimatedCount++
+            // A file with no price for an item you already have must not wipe your price out to $0
+            val finalCost = (parsedCost ?: existing?.unitCost ?: 0.0).coerceAtLeast(0.0)
             val entity = PriceBookItemEntity(
                 lowes_item_number = finalItemId,
                 itemName = rawName.trim(),
@@ -280,7 +283,7 @@ object PriceBookCsvImporter {
                 unit = resolvedUnit,
                 unitCost = finalCost,
                 defaultLaborHrs = csvLabor ?: keptLabor ?: estimate?.hours ?: 0.0,
-                lastUpdated = nowMs,
+                lastUpdated = if (parsedCost == null && existing != null) existing.lastUpdated else nowMs,
                 sourceNote = when {
                     estimate != null -> LaborDefaults.tagNote(finalSource)
                     // the labor already on this item was an estimate and the file didn't replace it: keep it marked
@@ -307,13 +310,13 @@ object PriceBookCsvImporter {
             warnings.add("$autoCustomCount item(s) had no Lowe's Item # and received auto-generated CUSTOM-XXXX IDs.")
         }
         if (unpricedCount > 0) {
-            warnings.add("$unpricedCount row(s) had non-numeric unit costs and defaulted to $0.00.")
+            warnings.add("$unpricedCount row(s) had non-numeric unit costs. Items already in your Price Book keep their price; new ones start at $0.00.")
         }
         if (laborEstimatedCount > 0) {
             warnings.add("$laborEstimatedCount item(s) had no labor and got a general labor number, marked \"${LaborDefaults.ESTIMATE_TAG}\". Check them before you rely on them.")
         }
         if (mapping.unitCostCol == null) {
-            warnings.add("Unit Cost column is unmapped — imported items will default to $0.00 until priced.")
+            warnings.add("Unit Cost column is unmapped — items already in your Price Book keep their price; new ones start at $0.00.")
         }
 
         return CsvPreviewResult(
@@ -352,13 +355,18 @@ object PriceBookCsvImporter {
             append(',')
             append(csvEscape(item.unit))
             append(',')
-            append(String.format(java.util.Locale.US, "%.2f", item.unitCost))
+            append(exportNumber(item.unitCost))
             append(',')
-            append(String.format(java.util.Locale.US, "%.2f", item.defaultLaborHrs))
+            append(exportNumber(item.defaultLaborHrs))
             append(',')
             appendLine(csvEscape(item.sourceNote))
         }
     }
+
+    /** At least 2 decimals and up to 6, so small per-foot prices and labor come back the same when re-imported. */
+    private fun exportNumber(value: Double): String =
+        BigDecimal.valueOf(value).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros()
+            .let { if (it.scale() < 2) it.setScale(2) else it }.toPlainString()
 
     private fun csvEscape(raw: String): String {
         val needsQuotes = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
