@@ -642,7 +642,7 @@ fun EstimateTabScreen(
                                     ) {
                                         Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Walk-through • room by room checklist", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Walk-through • room by room", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Button(
                                         onClick = { showAiEstimateSheet = true },
@@ -1946,13 +1946,11 @@ fun EstimateTabScreen(
         // Held for as long as the window is open, so typing can't land on another quote
         val walkId = remember { activeEstimate.id }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-        val ownKinds by viewModel.ownWorkKinds.collectAsState()
         val roomTags by viewModel.walkPhotoTags.collectAsState()
         WalkThroughDialog(
             title = listOf(activeEstimate.clientName, activeEstimate.jobAddress).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { activeEstimate.projectTitle },
             start = remember { viewModel.walkSheet(walkId) },
             onChange = { viewModel.saveWalkSheet(walkId, it) },
-            ownWork = OwnWork(ownKinds, viewModel::rememberOwnKind, viewModel::forgetOwnKind),
             photos = WalkPhotos(
                 all = state.projectPhotos.filter { it.estimateId == walkId },
                 tags = if (roomTags.first == walkId) roomTags.second else emptyMap(),
@@ -1960,7 +1958,6 @@ fun EstimateTabScreen(
                 file = { list, room -> viewModel.filePhotosInRoom(walkId, list, room) },
                 note = { photo, note -> viewModel.noteRoomPhoto(walkId, photo, note) }
             ),
-            review = { viewModel.reviewWalk(walkId, it) },
             onAdd = { sheet, estimate ->
                 showWalkThrough = false
                 viewModel.renameRoomPhotos(walkId, sheet)
@@ -1969,7 +1966,7 @@ fun EstimateTabScreen(
                     if (estimate) viewModel.generateAiEstimate(notes)
                 }
             },
-            onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)); viewModel.notifyMessage("Scope copied.") },
+            onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)); viewModel.notifyMessage("Walk-through copied.") },
             onNotify = { viewModel.notifyMessage(it) },
             onClose = { showWalkThrough = false; viewModel.renameRoomPhotos(walkId, viewModel.walkSheet(walkId)) }
         )

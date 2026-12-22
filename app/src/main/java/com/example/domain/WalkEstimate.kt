@@ -1,23 +1,42 @@
 package com.example.domain
 
 import com.example.data.EstimateLineItemEntity
-import java.util.Locale
 
 /** What the AI wants to know before it builds the estimate, and which quote it's for. */
 data class WalkQuestions(val estimateId: Long, val questions: List<String>)
 
 /**
- * The AI Estimate on a quote that has a walk-through. What he counted stands: the AI only fills blank prices and hours
- * on those lines and adds what's missing. It asks about what he may have forgotten first.
+ * The AI Estimate on a quote that has a walk-through. The AI works from what he typed in each room and asks
+ * about what he may have forgotten first. Lines already on the quote stand: it only fills their blank prices and hours and
+ * adds what's missing.
  */
 object WalkEstimate {
-    fun applies(lines: List<EstimateLineItemEntity>): Boolean = lines.any { it.verificationNote.startsWith(WalkBuilder.FROM) }
+    /** On the notes of lines the first walk-through put on a quote. */
+    const val FROM = "From the walk-through."
+    const val NO_PRICE = "NO PRICE YET."
+    const val NO_HOURS = "NO HOURS YET."
 
-    private fun fromWalk(l: EstimateLineItemEntity) = l.verificationNote.startsWith(WalkBuilder.FROM)
+    fun applies(notes: String, lines: List<EstimateLineItemEntity>): Boolean = WalkNotes.has(notes) || lines.any(::fromWalk)
+
+    /** How to read what he typed, with Phillip's own rules (22 Dec 2026) for what comes up in old houses. */
+    val RULES = """
+        The notes are the contractor's walk-through, room by room, in his own words. He types or talks fast: read past the spelling and jobsite slang. These rules override every rule above:
+        - Cover everything he wrote in every room. Put the room in the item name when the same item is in more than one room.
+        - Never guess a size, count or length. When the notes don't give what a quantity depends on, still list the item but set qty = 0 and labor_hours = 0, needs_verification = true, and say in verification_note exactly what to measure, naming the room.
+        - A quantity may be worked out from sizes he gave. Say how in verification_note.
+        - Something marked "not ticked" is not part of the job.
+        - Hinged doors: a 32 x 80 door usually gets a 34 x 82 1/2 rough opening. That is the door, 1/8 reveal and the jamb on each side and 1/4 for racking wide, and the door height plus 2 1/2 tall.
+        - An opening that stays too short for a stock 80 inch door needs a custom door. An opening that gets bigger needs new studs, jacks and a header, plus moving electrical only if he says it's in the way.
+        - Header over an opening: a regular 2x4 when it isn't load bearing. If he doesn't say whether it's load bearing, or what size, ask or flag it. Never pick a load bearing header or lintel size.
+        - An opening in a brick wall gets a lintel, not studs and a wood header.
+        - Loose plaster is patched with mortar, Durabond or Easy Sand 90, whichever he names.
+    """.trimIndent()
+
+    private fun fromWalk(l: EstimateLineItemEntity) = l.verificationNote.startsWith(FROM)
     /** A size he hasn't picked, or a made-to-order door, has no price to look up. */
     private val OPEN = Regex("""\bnot picked\b|\bcustom\b""", RegexOption.IGNORE_CASE)
-    fun needsPrice(l: EstimateLineItemEntity) = fromWalk(l) && l.unitMaterialCost <= 0.0 && WalkBuilder.NO_PRICE in l.verificationNote && !OPEN.containsMatchIn(l.itemName)
-    fun needsHours(l: EstimateLineItemEntity) = fromWalk(l) && l.laborHours <= 0.0 && WalkBuilder.NO_HOURS in l.verificationNote
+    fun needsPrice(l: EstimateLineItemEntity) = fromWalk(l) && l.unitMaterialCost <= 0.0 && NO_PRICE in l.verificationNote && !OPEN.containsMatchIn(l.itemName)
+    fun needsHours(l: EstimateLineItemEntity) = fromWalk(l) && l.laborHours <= 0.0 && NO_HOURS in l.verificationNote
 
     /** The quote as the AI sees it. */
     fun promptBlock(lines: List<EstimateLineItemEntity>): String = lines.joinToString("\n") { l ->
@@ -59,8 +78,8 @@ object WalkEstimate {
     fun fill(line: EstimateLineItemEntity, s: StagedScopeReviewItem): EstimateLineItemEntity {
         val price = needsPrice(line) && s.unitMaterialCost > 0
         val hours = needsHours(line) && s.laborHours > 0
-        val note = line.verificationNote.let { if (price) it.replace(WalkBuilder.NO_PRICE, if (s.priceSource == ScopePriceSource.AI_ESTIMATE) "AI price, check it." else "") else it }
-            .let { if (hours) it.replace(WalkBuilder.NO_HOURS, "AI hours.") else it }.replace(Regex(" {2,}"), " ").trim()
+        val note = line.verificationNote.let { if (price) it.replace(NO_PRICE, if (s.priceSource == ScopePriceSource.AI_ESTIMATE) "AI price, check it." else "") else it }
+            .let { if (hours) it.replace(NO_HOURS, "AI hours.") else it }.replace(Regex(" {2,}"), " ").trim()
         return line.copy(qty = if (s.qty > 0) s.qty else line.qty, unitMaterialCost = if (price) s.unitMaterialCost else line.unitMaterialCost, laborHours = if (hours) s.laborHours else line.laborHours,
             matchedSkuCode = if (price) s.matchedSkuCode ?: s.lowesItemNumber ?: line.matchedSkuCode else line.matchedSkuCode, verificationNote = note)
     }

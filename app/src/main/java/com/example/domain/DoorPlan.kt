@@ -68,36 +68,8 @@ object DoorRough {
     const val JAMB = 0.75
     /** What's left of his 34 in for a 32 in door, both sides together. */
     const val RACKING = 0.25
-    /** Over the door's height. */
-    const val OVER = 2.5
 
-    /** A header sits on a jack each side. */
-    const val HEADER_BEARING = 3.0
-    /** Jacks stand on the bottom plate. */
-    const val PLATE = 1.5
-
-    fun height(doorIn: Int, over: Double = OVER): Double = doorIn + over
-    fun width(doorIn: Int, jamb: Double = JAMB, racking: Double = RACKING): Double = doorIn + 2 * REVEAL + 2 * jamb + racking
-
-    /** "3/4", "1 1/8", "0.75". */
-    fun parse(t: String): Double? {
-        val s = t.trim().trimEnd('"').removeSuffix("in").trim()
-        Regex("""^(?:(\d+)[ -]+)?(\d{1,2})/(\d{1,2})$""").find(s)?.let { m ->
-            val d = m.groupValues[3].toDouble()
-            return if (d == 0.0) null else (m.groupValues[1].toDoubleOrNull() ?: 0.0) + m.groupValues[2].toDouble() / d
-        }
-        return s.toDoubleOrNull()?.takeIf { it >= 0 }
-    }
-
-    /** 34.25 as "34 1/4", to the nearest 1/16. */
-    fun tape(v: Double): String {
-        val all = Math.round(v * 16).toInt()
-        var top = all % 16
-        var bottom = 16
-        while (top > 0 && top % 2 == 0) { top /= 2; bottom /= 2 }
-        val whole = all / 16
-        return if (top == 0) "$whole" else if (whole == 0) "$top/$bottom" else "$whole $top/$bottom"
-    }
+    fun width(doorIn: Int): Double = doorIn + 2 * REVEAL + 2 * JAMB + RACKING
 }
 
 /** Reads the openings from the door lines the AI priced ("36-in x 80-in Prehung Exterior Fiberglass Entry Door" x 2). */

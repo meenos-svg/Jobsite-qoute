@@ -33,6 +33,8 @@ const S = {
 
 // ---------------- helpers ----------------
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// The walk-through typed on the phone can have hours and costs in it, so it's left out of what the client sees
+const forClient = (e) => e && { ...e, scopeNotes: String(e.scopeNotes || '').replace(/--- Walk-through ---[\s\S]*?--- End of walk-through ---/, '').trim() };
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 const tsMs = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : 0);
 const updatedMs = (e) => e.clientUpdatedAtMs || tsMs(e.updatedAt) || tsMs(e.createdAt);
@@ -409,7 +411,7 @@ function companyHeader() {
 }
 
 function renderProposal(id) {
-  const e = S.estimates.find((x) => String(x.localId) === String(id));
+  const e = forClient(S.estimates.find((x) => String(x.localId) === String(id)));
   if (!e || !S.isAdmin) return '<div class="card center muted">Not available.</div>';
   const { calc, co } = estimateTotals(e);
   const noPrice = calc.lines.filter((l) => missingPrice(l.item));

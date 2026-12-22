@@ -9,7 +9,6 @@ import androidx.compose.ui.test.performTextInput
 import com.example.data.EstimateLineItemEntity
 import com.example.domain.ScopePriceSource
 import com.example.domain.StagedScopeReviewItem
-import com.example.domain.WalkBuilder
 import com.example.domain.WalkEstimate
 import com.example.ui.WalkQuestionsContent
 import org.junit.Assert.assertEquals
@@ -32,13 +31,13 @@ class WalkEstimateTest {
         EstimateLineItemEntity(id = id, estimateId = 1, category = "Electrical", itemName = name, qty = qty, unit = "each", wastePct = 0.0, unitMaterialCost = cost, laborHours = hours, verificationNote = note)
     private fun ai(name: String, qty: Double = 1.0, cost: Double = 0.0, hours: Double = 0.0) =
         StagedScopeReviewItem(draftId = name, category = "General", itemName = name, qty = qty, unit = "each", wastePct = 10.0, unitMaterialCost = cost, laborHours = hours, priceSource = if (cost > 0) ScopePriceSource.AI_ESTIMATE else ScopePriceSource.NONE)
-    private val both = "${WalkBuilder.FROM} ${WalkBuilder.NO_PRICE} ${WalkBuilder.NO_HOURS}"
+    private val both = "${WalkEstimate.FROM} ${WalkEstimate.NO_PRICE} ${WalkEstimate.NO_HOURS}"
 
     @Test
     fun fillsBlanksAndKeepsHisCounts() {
-        val lines = listOf(line(1, "New outlet", 4.0, both), line(2, "New switch", 2.0, WalkBuilder.FROM, cost = 3.0, hours = 1.0), line(3, "Labor: painting", 1.0, "${WalkBuilder.FROM} ${WalkBuilder.NO_HOURS}"),
-            line(4, "Lintel for 38-in door opening, size not picked", 1.0, "${WalkBuilder.FROM} ${WalkBuilder.NO_PRICE}"))
-        assertTrue(WalkEstimate.applies(lines))
+        val lines = listOf(line(1, "New outlet", 4.0, both), line(2, "New switch", 2.0, WalkEstimate.FROM, cost = 3.0, hours = 1.0), line(3, "Labor: painting", 1.0, "${WalkEstimate.FROM} ${WalkEstimate.NO_HOURS}"),
+            line(4, "Lintel for 38-in door opening, size not picked", 1.0, "${WalkEstimate.FROM} ${WalkEstimate.NO_PRICE}"))
+        assertTrue(WalkEstimate.applies("", lines))
         val out = WalkEstimate.sort(listOf(ai("new outlet", qty = 2.0, cost = 5.0, hours = 1.0), ai("New switch", cost = 9.0, hours = 9.0), ai("Labor: painting", hours = 6.0),
             ai(lines[3].itemName, cost = 80.0), ai("Wire nuts", cost = 4.0)), lines)
         assertEquals(listOf("New outlet", "Labor: painting", "Wire nuts"), out.map { it.itemName })
@@ -46,7 +45,7 @@ class WalkEstimateTest {
         assertNull(out[2].fillsLineId)
         val done = WalkEstimate.fill(lines[0], out[0])
         assertEquals("New outlet", done.itemName); assertEquals(4.0, done.qty, 0.0); assertEquals(5.0, done.unitMaterialCost, 0.0); assertEquals(2.0, done.laborHours, 0.0)
-        assertEquals("${WalkBuilder.FROM} AI price, check it. AI hours.", done.verificationNote)
+        assertEquals("${WalkEstimate.FROM} AI price, check it. AI hours.", done.verificationNote)
         // a price he typed while the list was open isn't touched
         assertEquals(7.0, WalkEstimate.fill(lines[0].copy(unitMaterialCost = 7.0), out[0]).unitMaterialCost, 0.0)
         // filled once, a second estimate has nothing left to fill there
@@ -57,7 +56,7 @@ class WalkEstimateTest {
 
     @Test
     fun anotherNameForTheSameThingComesUnticked() {
-        val lines = listOf(line(1, "32-in x 80-in Prehung Interior Door, left hand", 1.0, WalkBuilder.FROM))
+        val lines = listOf(line(1, "32-in x 80-in Prehung Interior Door, left hand", 1.0, WalkEstimate.FROM))
         val out = WalkEstimate.sort(listOf(ai("Prehung Interior Door 32 x 80"), ai("Prehung Interior Door 30 x 80"), ai("Remove prehung interior door"), ai("Door casing")), lines)
         assertEquals(listOf(false, true, true, true), out.map { it.isIncluded })
         assertTrue("already on the quote" in out[0].verificationNote)

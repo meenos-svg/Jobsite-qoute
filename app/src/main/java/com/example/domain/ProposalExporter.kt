@@ -220,7 +220,7 @@ object ProposalExporter {
         }
         sb.appendLine("Client,${csvEscape(estimate.clientName)},Job Address,${csvEscape(estimate.jobAddress)}")
         sb.appendLine("Project Title,${csvEscape(estimate.projectTitle)},Proposal Date,$dateStr")
-        sb.appendLine("Project Description,${csvEscape(estimate.scopeNotes)}")
+        sb.appendLine("Project Description,${csvEscape(WalkNotes.forClient(estimate.scopeNotes))}")
         if (estimate.proposalScopeNarrative.isNotBlank()) {
             sb.appendLine("Detailed Scope of Work,${csvEscape(ScopeFreshness.forDisplay(estimate.proposalScopeNarrative, calculation.totalLaborHours))}")
         }
@@ -600,7 +600,7 @@ object ProposalExporter {
         val summarySubtitle = if (estimate.proposalScopeNarrative.isNotBlank()) {
             "Prepared in accordance with the Scope of Work and payment schedule detailed below."
         } else {
-            estimate.scopeNotes.ifBlank { "Complete residential construction scope per proposal schedule below." }
+            WalkNotes.forClient(estimate.scopeNotes).ifBlank { "Complete residential construction scope per proposal schedule below." }
         }
         val wrappedNotes = wrapText(summarySubtitle, bodyPaint, CONTENT_WIDTH - 24f).take(5)
         val summaryHeight = 76f + (wrappedNotes.size * 12f)

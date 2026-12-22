@@ -450,10 +450,11 @@ fun ClientProposalDocumentCard(
                             text = "Email: ${ProposalContact.orBlank(contact.email)}",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        if (!estimate?.scopeNotes.isNullOrBlank() && estimate.proposalScopeNarrative.isNullOrBlank()) {
+                        val clientNotes = com.example.domain.WalkNotes.forClient(estimate?.scopeNotes.orEmpty())
+                        if (clientNotes.isNotBlank() && estimate?.proposalScopeNarrative.isNullOrBlank()) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = estimate.scopeNotes,
+                                text = clientNotes,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

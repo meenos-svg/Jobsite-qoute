@@ -2735,18 +2735,21 @@ class JobSiteViewModel(
             }
         }
 
-        // Reword the client scope from the notes first (separately from building the line items). The one the
-        // walk-through wrote is left alone.
-        if (combinedNotes.isNotBlank() || current.scopeNotes.isNotBlank()) viewModelScope.launch {
-            val written = repository.getAllEstimatesSnapshot().firstOrNull { it.id == current.id }?.proposalScopeNarrative.orEmpty()
-            val walkScope = com.example.data.DeckPlanStore.loadWalkScope(current.id).trim()
-            if (walkScope.isNotBlank() && com.example.domain.ScopeFreshness.strip(written).trim() == walkScope) return@launch
+        // Reword the client scope from the notes first (separately from building the line items). On a walk-through quote
+        // a scope he wrote himself is left alone.
+        val walked = com.example.domain.WalkNotes.has(combinedNotes)
+        fun writeClientScope() = viewModelScope.launch {
+            val now = repository.getAllEstimatesSnapshot().firstOrNull { it.id == current.id } ?: return@launch
+            if (walked && !walkMayWriteScope(now)) return@launch
             generateDetailedProposalScope(
                 current.id,
                 extraNotes = listOf(jobNotesForAi(current.id, includeScopeNotes = false), extraAnswers.trim())
-                    .filter { it.isNotBlank() }.joinToString("\n\n")
+                    .filter { it.isNotBlank() }.joinToString("\n\n"),
+                onWritten = { if (walked) com.example.data.DeckPlanStore.saveWalkScope(current.id, it) }
             )
         }
+        // On a walk-through it waits until he has answered what's missing
+        if (!walked && (combinedNotes.isNotBlank() || current.scopeNotes.isNotBlank())) writeClientScope()
 
         viewModelScope.launch {
             val photosToSend = totalAvailablePhotos.coerceAtMost(8)
@@ -2769,14 +2772,14 @@ class JobSiteViewModel(
             try {
                 val priceBook = repository.getPriceBookSnapshot()
                 val onQuote = repository.getLineItemsSnapshot(current.id)
-                val fromWalk = com.example.domain.WalkEstimate.applies(onQuote)
+                val fromWalk = com.example.domain.WalkEstimate.applies(combinedNotes, onQuote)
                 if (fromWalk && !finalPass) {
                     // Ask what he forgot before building anything. If that doesn't work, build without it.
                     _scopeAiState.value = AiTaskState.Loading("Checking the walk-through for what's missing…")
                     var asks = emptyList<String>()
                     try {
                         aiService.extractScopeFromPhotosAndNotes(photoJpegBytes = photoBytes, projectTitle = current.projectTitle, scopeNotes = combinedNotes,
-                            photoCaptions = photoCaptions.take(photoBytes.size), onClarifyingQuestions = { asks = it }, existingLines = onQuote, questionsOnly = true)
+                            photoCaptions = photoCaptions.take(photoBytes.size), onClarifyingQuestions = { asks = it }, existingLines = onQuote, walkThrough = true, questionsOnly = true)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -2788,6 +2791,7 @@ class JobSiteViewModel(
                         return@launch
                     }
                 }
+                if (walked) writeClientScope()
                 _scopeAiState.value = AiTaskState.Loading(
                     if (photoBytes.isNotEmpty()) {
                         "Analyzing ${photoBytes.size} photo(s) (${totalKb} KB) with Gemini Flash…"
@@ -2806,7 +2810,8 @@ class JobSiteViewModel(
                     onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) },
                     onClarifyingQuestions = { clarifyingQuestions = it },
                     onAddOnSuggestions = { addOnSuggestions = it },
-                    existingLines = if (fromWalk) onQuote else emptyList()
+                    existingLines = if (fromWalk) onQuote else emptyList(),
+                    walkThrough = fromWalk
                 )
                 val existingLines = repository.getLineItemsSnapshot(current.id)
                 val built = buildStagedScopeItems(extracted = extracted, priceBook = priceBook)
@@ -3928,49 +3933,18 @@ class JobSiteViewModel(
             }
         )
         // Catch what the AI tends to skip (caps, guard posts, tall 4x4s, short rails)
-        if (pending.instruction != "Deck check" && pending.instruction != com.example.domain.WalkResult.INSTRUCTION) runDeckCheck(estimateId = current.id, auto = true)
+        if (pending.instruction != "Deck check") runDeckCheck(estimateId = current.id, auto = true)
     }
 
     // ---- Walk-through ----
 
     fun walkSheet(estimateId: Long): com.example.domain.WalkSheet {
         val store = com.example.data.DeckPlanStore
-        val saved = store.loadWalk(estimateId)
         _walkPhotoTags.value = estimateId to store.loadWalkPhotos(estimateId)
-        // A cost older than 14 days is stale, the same as a quote
-        val stale = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000
-        _ownWorkKinds.value = store.loadOwnKinds().map { if (it.costAt < stale) it.copy(cost = "") else it }
-        return saved.withIds().withDoors().also { if (it != saved) store.saveWalk(estimateId, it) }
+        return store.loadWalk(estimateId)
     }
 
-    fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) {
-        com.example.data.DeckPlanStore.saveWalk(estimateId, sheet)
-        // The unit and cost last typed for his own work come along to the next room
-        val typed = sheet.rooms.flatMap { it.own }.associateBy { it.name.trim().lowercase(Locale.US) }
-        val kinds = _ownWorkKinds.value
-        val next = kinds.map { k ->
-            val o = typed[k.name.lowercase(Locale.US)] ?: return@map k
-            if (o.cost.isBlank() || o.cost == k.cost) k.copy(unit = o.unit) else k.copy(unit = o.unit, cost = o.cost, costAt = System.currentTimeMillis())
-        }
-        if (next != kinds) setOwnKinds(next)
-    }
-
-    private val _ownWorkKinds = MutableStateFlow(emptyList<com.example.domain.WalkSheet.OwnKind>())
-    /** Kinds of work he named himself. */
-    val ownWorkKinds: StateFlow<List<com.example.domain.WalkSheet.OwnKind>> = _ownWorkKinds
-
-    private fun setOwnKinds(kinds: List<com.example.domain.WalkSheet.OwnKind>) {
-        com.example.data.DeckPlanStore.saveOwnKinds(kinds)
-        _ownWorkKinds.value = kinds
-    }
-
-    fun rememberOwnKind(name: String) {
-        val clean = name.trim()
-        if (clean.isBlank() || _ownWorkKinds.value.any { it.name.equals(clean, ignoreCase = true) }) return
-        setOwnKinds(listOf(com.example.domain.WalkSheet.OwnKind(clean)) + _ownWorkKinds.value)
-    }
-
-    fun forgetOwnKind(name: String) = setOwnKinds(_ownWorkKinds.value.filterNot { it.name == name })
+    fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) = com.example.data.DeckPlanStore.saveWalk(estimateId, sheet)
 
     /** Which room each photo is in, for the quote whose walk-through was opened last. */
     private val _walkPhotoTags = MutableStateFlow(0L to emptyMap<Long, com.example.domain.RoomPhotos.Tag>())
@@ -4034,45 +4008,30 @@ class JobSiteViewModel(
         }
     }
 
-    /** The scope and counts from the walk-through, against what's already on the quote. Changes nothing. */
-    suspend fun reviewWalk(estimateId: Long, sheet: com.example.domain.WalkSheet): com.example.domain.WalkResult {
-        val lines = repository.getLineItemsSnapshot(estimateId)
-        val book = repository.getPriceBookSnapshot()
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.domain.WalkBuilder.build(sheet, lines, book) }
-    }
-
     /**
-     * Puts the walk-through on the quote: its lines, its part of the scope notes, and the client's scope of work when
-     * there is none yet (or the last one came from the walk-through). A scope written by hand or by AI is left alone.
+     * Puts what he typed in the quote's scope notes. The client's scope of work isn't touched: his own notes can have
+     * hours and costs in them, so the AI Estimate rewords them for the client. Lines already there stay as they are.
      */
     fun addWalkToQuote(estimateId: Long, sheet: com.example.domain.WalkSheet, onNotes: (String) -> Unit) {
         if (!requireAdminPermission("add the walk-through to the quote")) return
         if (isQuoteLocked(estimateId)) return
         viewModelScope.launch {
-            val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == estimateId } ?: return@launch
-            val result = reviewWalk(estimateId, sheet)
-            val store = com.example.data.DeckPlanStore
-            // The quote checks work from the same plans
-            result.framePlan?.let { store.saveFrame(estimateId, it) }
-            result.roomPlan?.let { store.saveRooms(estimateId, it) }
-            result.doorPlan?.let { store.saveDoor(estimateId, it) }
-            result.floorPlan?.let { store.saveFloor(estimateId, it) }
-            if (result.hasLines) commitScopeModification(estimate, result.toPending(estimateId))
+            val pictures = walkPictureNotes(estimateId, sheet)
             val now = repository.getAllEstimatesSnapshot().firstOrNull { it.id == estimateId } ?: return@launch
-            val written = com.example.domain.ScopeFreshness.strip(now.proposalScopeNarrative).trim()
-            val ours = written.isBlank() || written == store.loadWalkScope(estimateId).trim()
-            val notes = com.example.domain.WalkNotes.put(now.scopeNotes, sheet, result, walkPictureNotes(estimateId, sheet))
+            val notes = com.example.domain.WalkNotes.put(now.scopeNotes, sheet, pictures)
             repository.updateEstimate(now.copy(
                 scopeNotes = notes,
-                proposalScopeNarrative = if (ours) com.example.domain.ScopeFreshness.stamp(result.scope, repository.getLineItemsSnapshot(estimateId)) else now.proposalScopeNarrative,
                 lastUpdatedByName = resolveCurrentUserDisplayLabel(), lastUpdatedByUid = resolveCurrentActorUid()
             ))
-            if (ours) store.saveWalkScope(estimateId, result.scope)
             onNotes(notes)
-            _snackbarEvents.tryEmit(
-                if (ours) "Walk-through is on the quote, scope of work written." else "Walk-through is on the quote. The scope of work you already had was left alone."
-            )
+            _snackbarEvents.tryEmit("Walk-through is in the quote's scope notes.")
         }
+    }
+
+    /** The client's scope of work is blank, or still the one that came from the walk-through. */
+    private fun walkMayWriteScope(e: EstimateEntity): Boolean {
+        val written = com.example.domain.ScopeFreshness.strip(e.proposalScopeNarrative).trim()
+        return written.isBlank() || written == com.example.data.DeckPlanStore.loadWalkScope(e.id).trim()
     }
 
     fun dismissPendingScopeModification() {
@@ -6413,7 +6372,7 @@ class JobSiteViewModel(
      * Reads the estimate and its line items fresh from the database, so it can run right after the
      * AI adds or updates lines ([estimateId] defaults to the open estimate).
      */
-    fun generateDetailedProposalScope(estimateId: Long? = null, extraNotes: String? = null) {
+    fun generateDetailedProposalScope(estimateId: Long? = null, extraNotes: String? = null, onWritten: (String) -> Unit = {}) {
         val state = uiState.value
         val targetId = estimateId ?: state.activeEstimate?.id ?: return
         // Written from the contractor's notes (not the line items) so the scope never turns into a parts list
@@ -6467,6 +6426,7 @@ class JobSiteViewModel(
                     )
                 )
                 _proposalScopeAiState.value = AiTaskState.Idle
+                onWritten(formatted)
                 _snackbarEvents.tryEmit("Client-ready scope of work rewritten for the proposal.")
             } catch (e: CancellationException) {
                 throw e
