@@ -54,7 +54,7 @@ class WalkThroughTest {
     fun blanksAreListedNotGuessed() {
         val r = WalkBuilder.build(WalkSheet(listOf(room("Kitchen", setOf(Task.FRAMING, Task.DRYWALL, Task.PAINT), F.WALL_FT to "a good stretch", F.DW_WALLS to yes, F.PT_WALLS to yes))))
         val all = r.needed.joinToString("\n")
-        listOf("room size", "wall height", "2x4 or 2x6", "can't read \"a good stretch\"", "tape and finish hours", "paint hours").forEach { assertTrue("$it in $all", all.contains(it)) }
+        listOf("room size", "wall height", "2x4 or 2x6", "can't read \"a good stretch\"", "hours to tape and finish", "hours to paint").forEach { assertTrue("$it in $all", all.contains(it)) }
         assertTrue(r.additions.all { it.itemName.startsWith("Labor: ") && WalkBuilder.NO_HOURS in it.verificationNote })
         assertNull(r.roomPlan); assertNull(r.framePlan)
     }
@@ -372,7 +372,7 @@ class WalkThroughTest {
         fun build(d: WalkSheet.Door) = WalkBuilder.build(WalkSheet(listOf(WalkSheet.Room("Living room", setOf(Task.OPENINGS), mapOf(F.HANG_HOURS.name to "4"), doors = listOf(d)))))
         val r = build(front)
         listOf("the door there now is 78 in tall, the new one is 80 in. New rough opening 38 x 82 1/2 in", "jack studs cut 81 in and a header 41 in long", "- Cribbing for the sill").forEach { assertTrue("$it in ${r.scope}", it in r.scope) }
-        listOf("load bearing or not", "reframe the opening hours").forEach { w -> assertTrue("$w in ${r.needed}", r.needed.any { w in it }) }
+        listOf("load bearing or not", "hours to open up or reframe the doorway").forEach { w -> assertTrue("$w in ${r.needed}", r.needed.any { w in it }) }
         assertFalse(r.scope.contains("electrical"))
         val names = r.additions.map { it.itemName }
         listOf("Stud", "Shim", "foam", "Drywall patch", "Door header, 41 in long, size not picked", "Cribbing for the door sill").forEach { w -> assertTrue("$w in $names", names.any { w in it }) }
@@ -402,6 +402,12 @@ class WalkThroughTest {
         val masonry = brick.additions.map { it.itemName }
         assertTrue(masonry.toString(), "Lintel for 38-in door opening, size not picked" in masonry && masonry.none { "Stud" in it || "header" in it || "Drywall" in it })
         assertTrue(brick.needed.any { "lintel size" in it } && "put in a new lintel" in brick.scope && brick.needed.none { "load bearing" in it })
+        // a bare number isn't a lintel
+        listOf("12", "12 in", "12 inches").forEach { t ->
+            val r12 = build(front.copy(above = "brick", header = t))
+            assertTrue(t, r12.needed.any { "lintel size: \"$t\"" in it } && r12.additions.any { "size not picked" in it.itemName })
+        }
+        listOf("4x4 steel angle", "8 in concrete, 48 long", "3 1/2 x 3 1/2 x 5/16").forEach { t -> assertEquals(t, front.copy(header = t).lintelPick()) }
         val unknown = build(front.copy(above = ""))
         assertTrue(unknown.needed.any { "wood framed or brick" in it } && unknown.additions.none { "Stud" in it.itemName || "Lintel" in it.itemName })
         // cut down to fit is a change order, not in this price

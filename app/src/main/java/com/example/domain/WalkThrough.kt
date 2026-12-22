@@ -67,6 +67,8 @@ data class WalkSheet(
         fun headerPick(): String = header.trim().ifBlank {
             when { above == BRICK -> ""; loadBearing == "no" -> "single 2x4 laid flat"; loadBearing != YES -> ""; room == YES -> "doubled 2x6"; room == "no" -> PACK; else -> "" }
         }
+        /** The lintel as he'd order it. Blank until it says more than a bare number. */
+        fun lintelPick(): String = header.trim().takeIf { h -> h.any(Char::isDigit) && (Regex("[a-z]{3,}", RegexOption.IGNORE_CASE).containsMatchIn(h.replace(Regex("inch(es)?|feet|foot", RegexOption.IGNORE_CASE), "")) || Regex("""\d\s*[xX]\s*\d""").containsMatchIn(h)) }.orEmpty()
         /** The opening has to get bigger for this door. */
         val grows: Boolean get() = widen || gotWider || (heightChanges && (heightIn() ?: 0) > (inches(nowHeight) ?: 0))
         val gotNarrower: Boolean get() = inches(nowWidth).let { it != null && (widthIn() ?: 999) < it }
@@ -174,16 +176,16 @@ data class WalkSheet(
     /** The built-in boxes. */
     enum class F(val label: String) {
         SIZE("Room size, L x W (ft)"), HEIGHT("Wall height (ft)"), DOORS("Doors in the room"), WINDOWS("Windows in the room"),
-        TEAR_WHAT("What comes out"), TEAR_HOURS("Tear-out hours"),
+        TEAR_WHAT("What comes out"), TEAR_HOURS("Hours to tear out"),
         WALL_FT("New wall (ft)"), WALL_OPENINGS("Openings in it"), STUD("Studs"), OUTSIDE("Outside wall"), BEARING("Bearing wall"),
-        FIX_STUDS("Studs to fix"), FIX_HOURS("Repair hours"),
-        DW_WALLS("Walls"), DW_CEILING("Ceiling"), DW_NEW_WALL("New wall, both sides"), DW_PATCH("Patches (sq ft)"), DW_HOURS("Tape and finish hours"),
-        PT_WALLS("Walls"), PT_CEILING("Ceiling"), PT_TRIM("Trim"), PT_HOURS("Paint hours"),
+        FIX_STUDS("Studs to fix"), FIX_HOURS("Hours to repair"),
+        DW_WALLS("New board, all walls"), DW_CEILING("New board, whole ceiling"), DW_NEW_WALL("New wall, both sides"), DW_PATCH("Patches (sq ft)"), DW_HOURS("Hours to tape and finish"),
+        PT_WALLS("Walls"), PT_CEILING("Ceiling"), PT_TRIM("Trim"), PT_HOURS("Hours to paint"),
         NEW_DOORS("New doors"), DOOR_WIDTH("Door width (in)"), DOOR_KIND("Door kind"), DOOR_WIDEN("Cut the opening wider"),
         /** Filled by Talk only; [Room.foldDoors] moves them onto the doors. */
         DOOR_HEIGHT("Door height (in)"), DOOR_SWING("Door swing"), DOOR_OPENS("Door opens"),
-        NEW_WINDOWS("New windows"), WINDOW_SIZE("Window W x H (in)"), HANG_HOURS("Hang and set hours"),
-        FLOOR_KIND("Floor"), FLOOR_BASE("New baseboard"), FLOOR_HOURS("Floor laying hours"),
+        NEW_WINDOWS("New windows"), WINDOW_SIZE("Window W x H (in)"), HANG_HOURS("Hours to hang doors and windows"),
+        FLOOR_KIND("Floor"), FLOOR_BASE("New baseboard"), FLOOR_HOURS("Hours to lay the floor"),
         PLASTER_SPOTS("Plaster spots to patch"), PLASTER_SQFT("About how many sq ft"), PLASTER_WITH("Patch plaster with")
     }
 
@@ -450,7 +452,7 @@ object WalkBuilder {
             }
             fun labor(kind: Labor, typed: String, whose: String) {
                 val h = WalkNumbers.number(typed)
-                if (h == null && typed.isNotBlank()) need("can't read \"$typed\" in ${kind.words} hours")
+                if (h == null && typed.isNotBlank()) need("can't read \"$typed\" in hours to ${kind.words}")
                 hours[kind] = (hours[kind] ?: 0.0) + (h ?: 0.0)
                 if (h == null) hoursMissing.getOrPut(kind) { mutableListOf() } += "${r.name} $whose"
             }
@@ -540,6 +542,7 @@ object WalkBuilder {
                 val parts = listOfNotNull("walls".takeIf { r.on(WalkSheet.F.DW_WALLS) }, "ceiling".takeIf { r.on(WalkSheet.F.DW_CEILING) },
                     "both sides of the new wall".takeIf { r.on(WalkSheet.F.DW_NEW_WALL) })
                 if (parts.isNotEmpty()) here += "Hang, tape and finish new drywall on " + join(parts)
+                if (typed > 0 && dwRoom) headsUp += "${r.name}: board is counted for the whole ${listOfNotNull("walls".takeIf { r.on(WalkSheet.F.DW_WALLS) }, "ceiling".takeIf { r.on(WalkSheet.F.DW_CEILING) }).joinToString(" and ")} plus ${n(typed)} sq ft of patches. If it's only patches, untick the new board."
                 if (typed > 0) here += "Patch and finish about ${n(typed)} sq ft of drywall"
                 labor(Labor.TAPE, WalkSheet.F.DW_HOURS)
             }
@@ -607,10 +610,10 @@ object WalkBuilder {
                                 }
                             }
                             WalkSheet.Door.BRICK -> {
-                                fixes += "Brick wall: hold up the brick above, cut the opening, put in a new lintel" + (if (d.header.isNotBlank()) " (${d.header.trim()})" else "") + ", patch and repoint, and fasten the door to the brick"
-                                if (d.header.isBlank()) need("lintel size, sized for the wall ($me)")
-                                val name = "Lintel for $rw-in".replace(".0-in", "-in") + " door opening, ${d.header.trim().ifBlank { "size not picked" }}"
-                                if (d.header.isNotBlank()) instead[name] = name.substringBefore(", ") + ", "
+                                fixes += "Brick wall: hold up the brick above, cut the opening, put in a new lintel" + (if (d.lintelPick().isNotBlank()) " (${d.lintelPick()})" else "") + ", patch and repoint, and fasten the door to the brick"
+                                if (d.lintelPick().isBlank()) need((if (d.header.isBlank()) "lintel size, sized for the wall" else "lintel size: \"${d.header.trim()}\" doesn't say enough, put what it is and its size") + " ($me)")
+                                val name = "Lintel for $rw-in".replace(".0-in", "-in") + " door opening, ${d.lintelPick().ifBlank { "size not picked" }}"
+                                if (d.lintelPick().isNotBlank()) instead[name] = name.substringBefore(", ") + ", "
                                 own += line("Masonry", name, 1.0, "each", 0.0, "$FROM $NO_PRICE")
                                 own += line("Masonry", "Brick patch and repointing at door opening", 1.0, "each", 0.0, "$FROM $NO_PRICE")
                                 headsUp += "${r.name}: brick wall at $me. Have the lintel sized for the wall, and hold up the brick before cutting."
@@ -712,7 +715,7 @@ object WalkBuilder {
 
         hours.forEach { (k, h) ->
             val missing = hoursMissing[k].orEmpty()
-            if (missing.isNotEmpty()) needed += "${missing.joinToString(", ")}: ${k.words} hours"
+            if (missing.isNotEmpty()) needed += "${missing.joinToString(", ")}: hours to ${k.words}"
             own += line(k.category, k.lineName, 1.0, "each", 0.0, FROM + if (missing.isNotEmpty()) " $NO_HOURS" else "", h)
         }
 
@@ -821,14 +824,14 @@ object WalkBuilder {
 
     /** Work the parts counts carry no hours for: the hours come from the boxes. */
     private enum class Labor(val words: String, val category: String, val lineName: String) {
-        TEAR("tear-out", "Demolition", "${LABOR}tear-out"),
-        FIX("framing repair", "Framing", "${LABOR}framing repair"),
+        TEAR("tear out", "Demolition", "${LABOR}tear-out"),
+        FIX("repair the framing", "Framing", "${LABOR}framing repair"),
         TAPE("tape and finish", "Drywall", "${LABOR}tape and finish drywall"),
         PAINT("paint", "Painting", "${LABOR}painting"),
-        HANG("hang and set", "Doors & Windows", "${LABOR}hang doors and set windows"),
-        OPENING("reframe the opening", "Framing", "${LABOR}reframe door openings"),
-        MOVE_ELECTRICAL("move electrical", "Electrical", "${LABOR}move electrical at door openings"),
-        FLOOR("floor laying", "Flooring", "${LABOR}lay flooring")
+        HANG("hang doors and windows", "Doors & Windows", "${LABOR}hang doors and set windows"),
+        OPENING("open up or reframe the doorway", "Framing", "${LABOR}reframe door openings"),
+        MOVE_ELECTRICAL("move the electrical", "Electrical", "${LABOR}move electrical at door openings"),
+        FLOOR("lay the floor", "Flooring", "${LABOR}lay flooring")
     }
 
     private fun join(p: List<String>) = if (p.size < 2) p.joinToString() else p.dropLast(1).joinToString(", ") + " and " + p.last()

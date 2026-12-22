@@ -90,7 +90,7 @@ internal fun LookList(r: WalkSheet.Room, sheet: WalkSheet, open: Boolean, onTogg
     }
     var name by remember { mutableStateOf("") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_look_name"), label = { Text("Something else to take out", maxLines = 1) }, singleLine = true,
+        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_look_name"), label = { Text("Something else to take out", maxLines = 2) }, singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
         Button({ val n = name.trim(); val l = r.look[n] ?: WalkSheet.Look(); onChange(r.marked(n, l.copy(remove = l.remove + 1))); name = "" }, enabled = name.isNotBlank(),
             modifier = Modifier.heightIn(min = 48.dp).testTag("walk_look_add")) { Text("Add") }
@@ -107,19 +107,34 @@ internal fun DoorList(doors: List<WalkSheet.Door>, sheet: WalkSheet, onJob: (Wal
         key(i, doors.size) {
             var tapped by remember { mutableIntStateOf(0) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (doors.size == 1) "New door" else "Door ${i + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(if (doors.size == 1) "Door" else "Door ${i + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 TextButton({ onChange(doors.toMutableList().also { it.add(i + 1, d) }) }, Modifier.testTag("walk_door_again_$i")) { Text("Another like it") }
                 IconButton({ onChange(doors.filterIndexed { j, _ -> j != i }) }) { Icon(Icons.Default.Close, contentDescription = "Remove door ${i + 1}") }
             }
+            Text("What's there now", style = MaterialTheme.typography.titleMedium)
+            Text("Leave blank if there's no door there.", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                key(tapped) { WalkBox("Width now (in)", d.nowWidth, Modifier.weight(1f), { WalkSheet.Door.inches(it) }) { put(d.copy(nowWidth = it)) } }
+                key(tapped) { WalkBox("Height now (in)", d.nowHeight, Modifier.weight(1f), { WalkSheet.Door.inches(it) }) { put(d.copy(nowHeight = it)) } }
+            }
+            HorizontalDivider()
+            Text("New door", style = MaterialTheme.typography.titleMedium)
+            if (d.kind.isBlank()) Text("Pick the kind first. Swing and rough opening depend on it.", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DoorPlan.Kind.entries.filter { it != DoorPlan.Kind.WINDOW }.forEach { k -> FilterChip(d.kind == k.word, { put(d.copy(kind = if (d.kind == k.word) "" else k.word)) }, label = { Text(k.label) }) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                key(tapped) { WalkBox("Width (32 or 2-8)", d.width, Modifier.weight(1f), { d.copy(width = it).widthIn() }) { put(d.copy(width = it)) } }
-                key(tapped) { WalkBox("Height (80 or 6-8)", d.height, Modifier.weight(1f), { d.copy(height = it).heightIn() }) { put(d.copy(height = it)) } }
+                key(tapped) { WalkBox("New width (in)", d.width, Modifier.weight(1f), { d.copy(width = it).widthIn() }) { put(d.copy(width = it)) } }
+                key(tapped) { WalkBox("New height (in)", d.height, Modifier.weight(1f), { d.copy(height = it).heightIn() }) { put(d.copy(height = it)) } }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("80" to "6-8 tall", "84" to "7-0 tall", "96" to "8-0 tall").forEach { (v, t) -> FilterChip(d.heightIn() == v.toInt(), { put(d.copy(height = v)); tapped++ }, label = { Text(t) }) }
+                listOf("80", "84", "96").forEach { v -> FilterChip(d.heightIn() == v.toInt(), { put(d.copy(height = v)); tapped++ }, label = { Text("$v in tall") }) }
+            }
+            // The size there now is easy to put in the new door's box
+            val low = d.heightIn()
+            if (low != null && low < WalkSheet.Door.STOCK_HEIGHT && d.nowHeight.isBlank()) {
+                Text("A new door $low in tall is a custom door. Stock is ${WalkSheet.Door.STOCK_HEIGHT}.", style = MaterialTheme.typography.bodySmall)
+                TextButton({ put(d.copy(nowHeight = d.height, height = "")); tapped++ }, Modifier.testTag("walk_that_is_now")) { Text("$low is the one there now") }
             }
             var math by remember { mutableStateOf(false) }
             val roughW = sheet.roughWidth(d)
@@ -145,11 +160,6 @@ internal fun DoorList(doors: List<WalkSheet.Door>, sheet: WalkSheet, onJob: (Wal
                 }
                 WalkBox("Taller by, this door", d.over, Modifier.fillMaxWidth(), { DoorRough.parse(it) }) { put(d.copy(over = it)) }
             }
-            Text("Replacing a door? Size of the one there now", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WalkBox("Width now", d.nowWidth, Modifier.weight(1f), { WalkSheet.Door.inches(it) }) { put(d.copy(nowWidth = it)) }
-                WalkBox("Height now", d.nowHeight, Modifier.weight(1f), { WalkSheet.Door.inches(it) }) { put(d.copy(nowHeight = it)) }
-            }
             val nowH = WalkSheet.Door.inches(d.nowHeight)
             val nowW = WalkSheet.Door.inches(d.nowWidth)
             val short = d.hinged && nowH != null && nowH in 60 until WalkSheet.Door.STOCK_HEIGHT
@@ -170,8 +180,8 @@ internal fun DoorList(doors: List<WalkSheet.Door>, sheet: WalkSheet, onJob: (Wal
                     Text(if (d.cut) "Back to a custom door" else "Other: cut the door down (custom work)")
                 }
                 if (d.cut) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WalkBox("Cut-down hours", d.cutHours, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(d.copy(cutHours = it)) }
-                    WalkBox("Cut-down price ($)", d.cutCost, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(d.copy(cutCost = it)) }
+                    WalkBox("Hours to cut it", d.cutHours, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(d.copy(cutHours = it)) }
+                    WalkBox("Price to cut it ($)", d.cutCost, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(d.copy(cutCost = it)) }
                 }
             } else FilterChip(d.widen, { put(d.copy(widen = !d.widen)) }, label = { Text("Expand the opening") })
             if (d.grows) {
@@ -198,10 +208,9 @@ internal fun DoorList(doors: List<WalkSheet.Door>, sheet: WalkSheet, onJob: (Wal
                     if (d.headerPick().isNotBlank()) Text("Header: ${d.headerPick()}." + if (d.loadBearing == WalkSheet.YES) " Check the size against code for the load above." else "", style = MaterialTheme.typography.bodySmall)
                 }
                 if (brick) Text("A brick wall gets a new lintel, not a wood header. Have it sized for the wall.", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WalkBox(if (brick) "Lintel size" else "Different header", d.header, Modifier.weight(1f), { it }) { put(d.copy(header = it)) }
-                    WalkBox(if (brick) "Opening hours" else "Framing hours", d.changeHours, Modifier.weight(1f), { WalkNumbers.number(it) }) { put(d.copy(changeHours = it)) }
-                }
+                WalkBox(if (brick) "Lintel: what it is, size and length" else "Different header", d.header, Modifier.fillMaxWidth(), { it }) { put(d.copy(header = it)) }
+                if (brick && d.header.isNotBlank() && d.lintelPick().isBlank()) Text("Say what it is too, like steel angle or concrete, with its size and length. Until then it stays on Still needed.", style = MaterialTheme.typography.bodySmall)
+                WalkBox(if (brick) "Hours to open up the wall" else "Hours to reframe the opening", d.changeHours, Modifier.fillMaxWidth(), { WalkNumbers.number(it) }) { put(d.copy(changeHours = it)) }
                 if (d.moveElectrical) WalkBox("Hours to move the electrical", d.electricalHours, Modifier.fillMaxWidth(), { WalkNumbers.number(it) }) { put(d.copy(electricalHours = it)) }
             } else if (d.heightChanges || d.gotNarrower) WalkBox("Hours to close the opening in", d.changeHours, Modifier.fillMaxWidth(), { WalkNumbers.number(it) }) { put(d.copy(changeHours = it)) }
             if (d.hinged) {

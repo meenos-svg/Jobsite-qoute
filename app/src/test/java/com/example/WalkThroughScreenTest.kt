@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -126,12 +129,12 @@ class WalkThroughScreenTest {
         rule.onNodeWithTag("walk_task_OPENINGS").performScrollTo().performClick()
         rule.onNodeWithTag("walk_add_door").performScrollTo().performClick()
         rule.onNodeWithText("Interior door").performScrollTo().performClick()
-        rule.onNodeWithText("6-8 tall").performScrollTo().performClick()
+        rule.onNodeWithText("80 in tall").performScrollTo().performClick()
         rule.onNodeWithTag("walk_swing_left").performScrollTo().performClick()
         rule.onNodeWithTag("walk_door_again_0").performScrollTo().performClick()
         assertEquals(List(2) { WalkSheet.Door("interior", "", "80", "left") }, saved.rooms[0].doors)
         // a 78 in door there now: yes is stock and more framing, no is custom
-        rule.onAllNodesWithTag("walk_box_Height now")[0].performScrollTo().performTextInput("78")
+        rule.onAllNodesWithTag("walk_box_Height now (in)")[0].performScrollTo().performTextInput("78")
         assertTrue(saved.rooms[0].doors[0].grows)
         rule.onNodeWithTag("walk_expand_no").performScrollTo().performClick()
         assertTrue(saved.rooms[0].doors[0].let { it.custom && it.height == "78" && !it.grows })
@@ -140,7 +143,45 @@ class WalkThroughScreenTest {
         rule.onNodeWithTag("walk_expand_yes").performScrollTo().performClick()
         assertTrue(saved.rooms[0].doors[0].let { it.height == "80" && it.grows })
         rule.onNodeWithTag("walk_wall_brick").performScrollTo().performClick()
-        rule.onNodeWithTag("walk_box_Lintel size").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("walk_box_Lintel: what it is, size and length").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("New outlet (3)").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun theSizeThereNowMovesOutOfTheNewDoor() {
+        var saved = WalkSheet(listOf(WalkSheet.Room("Living room", setOf(WalkSheet.Task.OPENINGS), doors = listOf(WalkSheet.Door("exterior", "32", "78")))))
+        rule.setContent { WalkThroughContent("", saved, { saved = it }, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {}) }
+        rule.onNodeWithTag("walk_that_is_now").performScrollTo().performClick()
+        assertEquals("78" to "", saved.rooms[0].doors[0].let { it.nowHeight to it.height })
+        rule.onNodeWithTag("walk_expand_yes").performScrollTo().performClick()
+        assertTrue(saved.rooms[0].doors[0].let { it.height == "80" && it.grows })
+    }
+
+    @Test
+    fun onlyPatchesTakesTheWholeWallsOff() {
+        var saved = WalkSheet(listOf(WalkSheet.Room("Living room", setOf(WalkSheet.Task.DRYWALL), mapOf(F.SIZE.name to "12x14", F.HEIGHT.name to "8", F.DW_WALLS.name to WalkSheet.YES, F.DW_PATCH.name to "40"))))
+        assertTrue(WalkBuilder.build(saved).headsUp.any { "only patches" in it })
+        rule.setContent { WalkThroughContent("", saved, { saved = it }, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {}) }
+        rule.onNodeWithTag("walk_only_patches").performScrollTo().performClick()
+        assertTrue(!saved.rooms[0].on(F.DW_WALLS) && saved.rooms[0][F.DW_PATCH] == "40")
+        assertTrue(WalkBuilder.build(saved).headsUp.none { "only patches" in it })
+    }
+
+    /** Phones with the display set large are about this narrow. */
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h891dp-xhdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun noBoxNameIsCutShort() {
+        fun door(wall: String) = WalkSheet.Door("exterior", "36", "80", nowWidth = "32", nowHeight = "78", above = wall, moveElectrical = true)
+        val sheet = WalkSheet(listOf(WalkSheet.Room("Living room", WalkSheet.Task.entries.toSet(), doors = listOf(door("framed"), door("brick"), door("brick").copy(width = "32", cut = true)),
+            look = mapOf("Outlets" to WalkSheet.Look(replace = 1)), own = listOf(WalkSheet.Own("Hearth"))))).with(WalkSheet.Job.HAUL, "Dumpster")
+        rule.setContent { com.example.ui.theme.JobSiteQuoteTheme { WalkThroughContent("", sheet, {}, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {}) } }
+        rule.onNodeWithTag("walk_look").performScrollTo().performClick()
+        val cut = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
+            val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
+            out.filter { t -> t.lineCount > 0 && (t.isLineEllipsized(t.lineCount - 1) || t.getLineEnd(t.lineCount - 1, true) < t.layoutInput.text.trimEnd().length) }.map { it.layoutInput.text.text }
+        }
+        assertEquals(emptyList<String>(), cut.distinct())
     }
 }
