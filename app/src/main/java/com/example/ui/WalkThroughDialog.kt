@@ -79,7 +79,7 @@ fun WalkThroughDialog(
     start: WalkSheet,
     onChange: (WalkSheet) -> Unit,
     review: suspend (WalkSheet) -> WalkResult,
-    onAdd: (WalkSheet) -> Unit,
+    onAdd: (WalkSheet, Boolean) -> Unit,
     onCopy: (String) -> Unit,
     onNotify: (String) -> Unit,
     onClose: () -> Unit,
@@ -112,7 +112,7 @@ internal fun WalkThroughContent(
     start: WalkSheet,
     onChange: (WalkSheet) -> Unit,
     review: suspend (WalkSheet) -> WalkResult,
-    onAdd: (WalkSheet) -> Unit,
+    onAdd: (WalkSheet, Boolean) -> Unit,
     onCopy: (String) -> Unit,
     onClose: () -> Unit,
     /** Opens the phone's voice typing and hands back what it heard. */
@@ -150,7 +150,7 @@ internal fun WalkThroughContent(
         }
         HorizontalDivider()
         if (reviewing) {
-            WalkReview(sheet, review, Modifier.weight(1f), onBack = { reviewing = false }, onAdd = { onAdd(sheet) }, onCopy = onCopy)
+            WalkReview(sheet, review, Modifier.weight(1f), onBack = { reviewing = false }, onAdd = { onAdd(sheet, it) }, onCopy = onCopy)
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 sheet.rooms.forEachIndexed { i, r ->
@@ -393,7 +393,7 @@ internal fun WalkBox(label: String, value: String, modifier: Modifier, read: (St
 }
 
 @Composable
-private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResult, modifier: Modifier, onBack: () -> Unit, onAdd: () -> Unit, onCopy: (String) -> Unit) {
+private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResult, modifier: Modifier, onBack: () -> Unit, onAdd: (estimate: Boolean) -> Unit, onCopy: (String) -> Unit) {
     var result by remember { mutableStateOf<WalkResult?>(null) }
     LaunchedEffect(sheet) { result = review(sheet) }
     val r = result
@@ -424,9 +424,11 @@ private fun WalkReview(sheet: WalkSheet, review: suspend (WalkSheet) -> WalkResu
             if (r.headsUp.isNotEmpty()) { head("Look at these"); r.headsUp.forEach { item(it) } }
         }
         HorizontalDivider()
+        val ready = r != null && (r.hasLines || r.scope.isNotBlank())
+        Button(onClick = { onAdd(true) }, enabled = ready, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp).heightIn(min = 48.dp).testTag("walk_to_estimate")) { Text("Put on the quote, then AI Estimate") }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Back to boxes") }
-            Button(onClick = onAdd, enabled = r != null && (r.hasLines || r.scope.isNotBlank()), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("walk_add_to_quote")) { Text("Put on the quote") }
+            OutlinedButton(onClick = { onAdd(false) }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("walk_add_to_quote")) { Text("Put on the quote") }
         }
     }
 }

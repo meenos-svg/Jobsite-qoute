@@ -2671,6 +2671,7 @@ class JobSiteViewModel(
         if (!requireAdminPermission("build the scope with AI")) return
         val state = uiState.value
         val current = state.activeEstimate ?: return
+        _walkQuestions.value = null
         val baseNotes = notesOverride ?: current.scopeNotes
         val galleryPhotos = state.projectPhotos
         val legacyPhotoPaths = current.photoPaths()
@@ -2708,7 +2709,10 @@ class JobSiteViewModel(
             }
         }.trim()
 
-        val photoCaptions = galleryPhotos.take(8).mapNotNull { photo ->
+        // A walk-through can have more pictures than get sent, so every room gets one before any gets two
+        val roomTags = com.example.data.DeckPlanStore.loadWalkPhotos(current.id)
+        val aiPhotos = if (roomTags.isEmpty()) galleryPhotos else com.example.domain.WalkEstimate.spread(galleryPhotos) { roomTags[it.id]?.roomId }
+        val photoCaptions = aiPhotos.take(8).mapNotNull { photo ->
             val tag = photo.photoCategory().label
             val cap = photo.caption.trim()
             val itemRef = photo.lineItemName.trim()
@@ -2720,8 +2724,12 @@ class JobSiteViewModel(
             }
         }
 
-        // Reword the client scope from the notes first (separately from building the line items)
-        if (combinedNotes.isNotBlank() || current.scopeNotes.isNotBlank()) {
+        // Reword the client scope from the notes first (separately from building the line items). The one the
+        // walk-through wrote is left alone.
+        if (combinedNotes.isNotBlank() || current.scopeNotes.isNotBlank()) viewModelScope.launch {
+            val written = repository.getAllEstimatesSnapshot().firstOrNull { it.id == current.id }?.proposalScopeNarrative.orEmpty()
+            val walkScope = com.example.data.DeckPlanStore.loadWalkScope(current.id).trim()
+            if (walkScope.isNotBlank() && com.example.domain.ScopeFreshness.strip(written).trim() == walkScope) return@launch
             generateDetailedProposalScope(
                 current.id,
                 extraNotes = listOf(jobNotesForAi(current.id, includeScopeNotes = false), extraAnswers.trim())
@@ -2736,7 +2744,7 @@ class JobSiteViewModel(
                 else "Analyzing field scope notes…"
             )
             val photoBytes = repository.loadCompressedGalleryPhotosForAi(
-                galleryPhotos = galleryPhotos,
+                galleryPhotos = aiPhotos,
                 legacyPaths = legacyPhotoPaths,
                 maxPhotos = 8
             )
@@ -2749,6 +2757,26 @@ class JobSiteViewModel(
             val totalKb = (photoBytes.sumOf { it.size } / 1024).coerceAtLeast(if (photoBytes.isEmpty()) 0 else 1)
             try {
                 val priceBook = repository.getPriceBookSnapshot()
+                val onQuote = repository.getLineItemsSnapshot(current.id)
+                val fromWalk = com.example.domain.WalkEstimate.applies(onQuote)
+                if (fromWalk && !finalPass) {
+                    // Ask what he forgot before building anything. If that doesn't work, build without it.
+                    _scopeAiState.value = AiTaskState.Loading("Checking the walk-through for what's missing…")
+                    var asks = emptyList<String>()
+                    try {
+                        aiService.extractScopeFromPhotosAndNotes(photoJpegBytes = photoBytes, projectTitle = current.projectTitle, scopeNotes = combinedNotes,
+                            photoCaptions = photoCaptions.take(photoBytes.size), onClarifyingQuestions = { asks = it }, existingLines = onQuote, questionsOnly = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Walk-through questions skipped: ${e.message}")
+                    }
+                    if (asks.isNotEmpty()) {
+                        _scopeAiState.value = AiTaskState.Idle
+                        _walkQuestions.value = com.example.domain.WalkQuestions(current.id, asks)
+                        return@launch
+                    }
+                }
                 _scopeAiState.value = AiTaskState.Loading(
                     if (photoBytes.isNotEmpty()) {
                         "Analyzing ${photoBytes.size} photo(s) (${totalKb} KB) with Gemini Flash…"
@@ -2766,17 +2794,21 @@ class JobSiteViewModel(
                     photoCaptions = photoCaptions.take(photoBytes.size),
                     onProgress = { status -> _scopeAiState.value = AiTaskState.Loading(status) },
                     onClarifyingQuestions = { clarifyingQuestions = it },
-                    onAddOnSuggestions = { addOnSuggestions = it }
+                    onAddOnSuggestions = { addOnSuggestions = it },
+                    existingLines = if (fromWalk) onQuote else emptyList()
                 )
-                if (extracted.isEmpty()) {
-                    _scopeAiState.value = AiTaskState.Error("No scope line items were detected. Try adding clearer notes or photos.")
+                val existingLines = repository.getLineItemsSnapshot(current.id)
+                val built = buildStagedScopeItems(extracted = extracted, priceBook = priceBook)
+                val sorted = if (fromWalk) com.example.domain.WalkEstimate.sort(built, existingLines) else built
+                if (sorted.isEmpty()) {
+                    _scopeAiState.value = if (fromWalk) AiTaskState.Idle else AiTaskState.Error("No scope line items were detected. Try adding clearer notes or photos.")
+                    if (fromWalk) _snackbarEvents.tryEmit("The AI found nothing to add to your walk-through.")
                     return@launch
                 }
 
                 _scopeAiState.value = AiTaskState.Loading("Matching against Company Price Book…")
-                val existingLines = repository.getLineItemsSnapshot(current.id)
                 val stagedItems = priceStagedItemsLocally(
-                    items = buildStagedScopeItems(extracted = extracted, priceBook = priceBook),
+                    items = sorted,
                     jobAddress = current.jobAddress
                 )
                 val targetTitle = current.projectTitle.ifBlank { current.clientName.ifBlank { "Active Estimate" } }
@@ -2797,8 +2829,9 @@ class JobSiteViewModel(
                     quickNoteIdsToMarkConverted = pendingNotes.map { it.id },
                     appendToScopeNotesText = null,
                     openEstimateTabOnCommit = true,
-                    clarifyingQuestions = if (finalPass) emptyList() else clarifyingQuestions,
-                    addOnSuggestions = addOnSuggestions
+                    clarifyingQuestions = if (finalPass || fromWalk) emptyList() else clarifyingQuestions,
+                    addOnSuggestions = addOnSuggestions,
+                    addOnly = fromWalk
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -3153,6 +3186,25 @@ class JobSiteViewModel(
         generateScopeFromPhotosAndNotes(extraAnswers = answersText, finalPass = true)
     }
 
+    private val _walkQuestions = MutableStateFlow<com.example.domain.WalkQuestions?>(null)
+    /** What the AI wants to know before it builds on the walk-through. */
+    val walkQuestions: StateFlow<com.example.domain.WalkQuestions?> = _walkQuestions
+    fun dismissWalkQuestions() { _walkQuestions.value = null }
+
+    /** Saves the answers (skipped ones go under still needed) and builds the estimate. */
+    fun answerWalkQuestions(answers: List<Pair<String, String>>) {
+        if (!requireAdminPermission("build the scope with AI")) return
+        val asked = _walkQuestions.value ?: return
+        _walkQuestions.value = null
+        if (uiState.value.activeEstimate?.id != asked.estimateId) return
+        viewModelScope.launch {
+            val now = repository.getAllEstimatesSnapshot().firstOrNull { it.id == asked.estimateId } ?: return@launch
+            val notes = com.example.domain.WalkEstimate.putAnswers(now.scopeNotes, answers)
+            repository.updateEstimate(now.copy(scopeNotes = notes, lastUpdatedByName = resolveCurrentUserDisplayLabel(), lastUpdatedByUid = resolveCurrentActorUid()))
+            generateScopeFromPhotosAndNotes(notesOverride = notes, finalPass = true)
+        }
+    }
+
     /** One-tap AI Estimate: saves the job description as the scope notes and runs the takeoff on it. */
     fun generateAiEstimate(description: String) {
         if (!requireAdminPermission("build the scope with AI")) return
@@ -3162,8 +3214,9 @@ class JobSiteViewModel(
             val actorName = resolveCurrentUserDisplayLabel()
             val actorUid = resolveCurrentActorUid()
             viewModelScope.launch {
+                val now = repository.getAllEstimatesSnapshot().firstOrNull { it.id == current.id } ?: current
                 repository.updateEstimate(
-                    current.copy(scopeNotes = cleaned, lastUpdatedByName = actorName, lastUpdatedByUid = actorUid)
+                    now.copy(scopeNotes = cleaned, lastUpdatedByName = actorName, lastUpdatedByUid = actorUid)
                 )
             }
         }
@@ -3263,10 +3316,14 @@ class JobSiteViewModel(
 
             // Add priced items that aren't in the Price Book yet (with their Lowe's #) so future estimates match them
             val newPriceBookLinks = if (session.saveNewItemsToPriceBook) {
-                savePricedItemsToPriceBook(includedItems)
+                savePricedItemsToPriceBook(includedItems.filter { it.fillsLineId == null })
             } else emptyMap()
 
-            val entities = includedItems.map { staged ->
+            // These fill blanks on lines already there. A line deleted since then stays deleted.
+            if (!useReplace) includedItems.filter { it.fillsLineId != null }.forEach { s ->
+                existingLines.firstOrNull { it.id == s.fillsLineId }?.let { repository.updateLineItem(com.example.domain.WalkEstimate.fill(it, s)) }
+            }
+            val entities = includedItems.filter { useReplace || it.fillsLineId == null }.map { staged ->
                 EstimateLineItemEntity(
                     estimateId = targetId,
                     category = staged.category.ifBlank { "General" },
@@ -3330,7 +3387,8 @@ class JobSiteViewModel(
             val verb = if (useReplace) "Replaced estimate with" else "Compiled"
             val formattedMat = EstimateCalculator.formatCurrency(summary.totalMaterialCost)
             _snackbarEvents.tryEmit(
-                "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}."
+                if (session.addOnly) "Added ${entities.size}, filled in ${includedItems.count { it.fillsLineId != null }} from your walk-through."
+                else "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}."
             )
             runDeckCheck(estimateId = targetId, auto = true)
         }

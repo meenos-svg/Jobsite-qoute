@@ -1958,10 +1958,13 @@ fun EstimateTabScreen(
                 note = { photo, note -> viewModel.noteRoomPhoto(walkId, photo, note) }
             ),
             review = { viewModel.reviewWalk(walkId, it) },
-            onAdd = { sheet ->
+            onAdd = { sheet, estimate ->
                 showWalkThrough = false
                 viewModel.renameRoomPhotos(walkId, sheet)
-                viewModel.addWalkToQuote(walkId, sheet) { notes -> if (activeEstimate.id == walkId) scopeNotes = notes }
+                viewModel.addWalkToQuote(walkId, sheet) { notes ->
+                    if (activeEstimate.id == walkId) scopeNotes = notes
+                    if (estimate) viewModel.generateAiEstimate(notes)
+                }
             },
             onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)); viewModel.notifyMessage("Scope copied.") },
             onNotify = { viewModel.notifyMessage(it) },

@@ -29,7 +29,9 @@ data class StagedScopeReviewItem(
     /** Labor-only lines (demo, install, haul-away) are expected to have no material cost. */
     val isLaborOnly: Boolean = false,
     /** Lowe's Item # found by the live price lookup or a supplier list (may not be in the Price Book yet). */
-    val lowesItemNumber: String? = null
+    val lowesItemNumber: String? = null,
+    /** Set when this fills the blank price or hours on a line already on the quote, instead of adding one. */
+    val fillsLineId: Long? = null
 )
 
 /** Where a staged item's unit price came from, shown on the review card. */
@@ -56,7 +58,9 @@ data class PendingScopeReviewSession(
     /** Optional upgrades the AI suggests; each can be added to the list with one tap. */
     val addOnSuggestions: List<com.example.data.AddOnSuggestion> = emptyList(),
     /** When true, priced items not yet in the Price Book are added to it (with their Lowe's #) on commit. */
-    val saveNewItemsToPriceBook: Boolean = true
+    val saveNewItemsToPriceBook: Boolean = true,
+    /** The list only adds to what's on the quote, so replacing the quote with it isn't offered. */
+    val addOnly: Boolean = false
 )
 
 data class CalculatedStagedScopeItem(

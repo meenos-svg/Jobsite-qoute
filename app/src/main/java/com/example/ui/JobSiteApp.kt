@@ -185,6 +185,11 @@ fun JobSiteApp(
         return
     }
 
+    val walkQuestions by viewModel.walkQuestions.collectAsState()
+    walkQuestions?.takeIf { it.estimateId == state.activeEstimate?.id }?.let { asked ->
+        WalkQuestionsDialog(asked.questions, onBuild = viewModel::answerWalkQuestions, onClose = viewModel::dismissWalkQuestions)
+    }
+
     if (showBusinessSettings) {
         BusinessSettingsScreen(
             settings = state.settings,

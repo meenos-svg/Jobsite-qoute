@@ -395,7 +395,7 @@ data class WalkResult(
 object WalkBuilder {
     const val NO_PRICE = "NO PRICE YET."
     const val NO_HOURS = "NO HOURS YET."
-    private const val FROM = "From the walk-through."
+    const val FROM = "From the walk-through."
 
     private fun n(v: Double) = DeckPlan.n(v)
 

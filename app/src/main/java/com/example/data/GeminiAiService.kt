@@ -765,7 +765,11 @@ class GeminiAiService {
         photoCaptions: List<String> = emptyList(),
         onProgress: (String) -> Unit = {},
         onClarifyingQuestions: (List<String>) -> Unit = {},
-        onAddOnSuggestions: (List<AddOnSuggestion>) -> Unit = {}
+        onAddOnSuggestions: (List<AddOnSuggestion>) -> Unit = {},
+        /** A walk-through quote's own lines: their counts stand and nothing on them is listed again. */
+        existingLines: List<com.example.data.EstimateLineItemEntity> = emptyList(),
+        /** Only ask what's missing; builds no list. */
+        questionsOnly: Boolean = false
     ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
         // Show the AI the Price Book items that fit this job, not just the first ones in the book. The phone AI reads
         // a shorter list so its answer stays quick.
@@ -775,7 +779,8 @@ class GeminiAiService {
             limit = if (LocalAi.isOn) 40 else 80
         )
         val jobText = listOf(projectTitle, scopeNotes, photoCaptions.joinToString(" ")).joinToString(" ")
-        val maxLineItems = com.example.domain.EstimatingRules.maxLineItemsFor(jobText)
+        val maxLineItems = com.example.domain.EstimatingRules.maxLineItemsFor(jobText) +
+            existingLines.count { com.example.domain.WalkEstimate.needsPrice(it) || com.example.domain.WalkEstimate.needsHours(it) }
         val promptText = buildString {
             appendLine("You are a senior residential construction estimator performing a fast field walkthrough takeoff.")
             appendLine("Analyze the attached jobsite photos and field notes and return a practical JSON scope of 5 to $maxLineItems line items.")
@@ -797,6 +802,20 @@ class GeminiAiService {
             appendLine(com.example.domain.EstimatingRules.promptBlock(jobText))
             if (priceBook.isNotEmpty()) {
                 appendLine("- Check the Company Price Book below FIRST for every material. When a listed item fits, use that item: copy its exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`, use its item_name as the line's item_name, and use its unit. Only write a new item of your own when nothing listed fits, and leave `matched_lowes_item_number` empty for it. Never skip a needed item because it is not in the Price Book.")
+            }
+            if (existingLines.isNotEmpty()) {
+                appendLine("ALREADY ON THE QUOTE (item_name | quantity | what it still needs). The contractor walked the job and counted these himself. These rules override every rule above:")
+                appendLine("- His counts are final. Do NOT list these items again, under the same name or another name, split them up, or list their labor again.")
+                appendLine("- Only exception: for each line marked NEEDS, return one item with EXACTLY the same item_name, quantity and unit, and fill in only what it needs (labor_hours is the total for that quantity).")
+                appendLine("- Otherwise return only what is still missing to finish the work described in the notes: materials, fasteners, disposal, protection, trades.")
+                appendLine("- Anything under \"Still needed\" in the notes is not known. Do not guess it, and do not add a line that depends on it.")
+                appendLine(com.example.domain.WalkEstimate.promptBlock(existingLines))
+            }
+            if (questionsOnly) {
+                appendLine("THIS TIME ONLY ASK. Return line_items and add_on_suggestions as empty arrays. In clarifying_questions, ask up to 5 things the contractor most likely forgot on the walk-through, the ones that change the materials or the work the most.")
+                appendLine("- Compare the rooms, the photos and the notes with what this kind of work normally takes. Use \"Still needed\" too.")
+                appendLine("- One thing per question, under 15 words, plain jobsite words, and name the room. Never ask about prices or labor hours, or anything the notes already answer or say was skipped.")
+                appendLine("- Return an empty clarifying_questions array if nothing important is missing.")
             }
             if (projectTitle.isNotBlank()) {
                 appendLine("Project Title: $projectTitle")
@@ -944,9 +963,10 @@ class GeminiAiService {
             }
 
             val root = JSONObject(jsonString)
+            onClarifyingQuestions(parseClarifyingQuestions(root))
+            if (questionsOnly) return@withContext emptyList()
             val array = root.optJSONArray("line_items")
                 ?: throw IllegalStateException("Missing line_items array in Gemini JSON response.")
-            onClarifyingQuestions(parseClarifyingQuestions(root))
             onAddOnSuggestions(parseAddOnSuggestions(root))
 
             buildList {

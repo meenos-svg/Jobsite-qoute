@@ -38,7 +38,7 @@ class WalkThroughScreenTest {
         var saved = WalkSheet()
         var added: WalkSheet? = null
         rule.setContent {
-            WalkThroughContent("Smith", WalkSheet(), { saved = it }, { WalkBuilder.build(it) }, { added = it }, {}, {}, {})
+            WalkThroughContent("Smith", WalkSheet(), { saved = it }, { WalkBuilder.build(it) }, { s, _ -> added = s }, {}, {}, {})
         }
         rule.onNodeWithTag("walk_review").assertIsNotEnabled()
         rule.onNodeWithTag("walk_add_Bathroom").performScrollTo().performClick()
@@ -61,7 +61,7 @@ class WalkThroughScreenTest {
     fun talkingFillsBoxesAndUndoPutsThemBack() {
         var saved = WalkSheet()
         rule.setContent {
-            WalkThroughContent("", WalkSheet(), { saved = it }, { WalkBuilder.build(it) }, {}, {}, {}, listen = { it("kitchen is 12 by 14") })
+            WalkThroughContent("", WalkSheet(), { saved = it }, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, listen = { it("kitchen is 12 by 14") })
         }
         rule.onNodeWithTag("walk_add_Kitchen").performScrollTo().performClick()
         rule.onNodeWithTag("walk_box_${F.SIZE.label}").performScrollTo().performTextInput("9x9")
@@ -82,7 +82,7 @@ class WalkThroughScreenTest {
         val tags = mapOf(1L to RoomPhotos.Tag(kitchen.id, "Kitchen"), 2L to RoomPhotos.Tag(hall.id, "Hall"))
         val filed = mutableListOf<Pair<List<Long>, String?>>()
         val photos = WalkPhotos(all, tags, file = { p, r -> filed += p.map { it.id } to r?.name })
-        rule.setContent { WalkThroughContent("", sheet, {}, { WalkBuilder.build(it) }, {}, {}, {}, {}, photos = photos) }
+        rule.setContent { WalkThroughContent("", sheet, {}, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {}, photos = photos) }
         rule.onNodeWithTag("walk_photo_1").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("walk_photo_2").assertDoesNotExist()
         rule.onNodeWithText("1 picture").performScrollTo().assertIsDisplayed()
@@ -98,7 +98,7 @@ class WalkThroughScreenTest {
         var saved = WalkSheet()
         rule.setContent {
             var kinds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptyList<WalkSheet.OwnKind>()) }
-            WalkThroughContent("", WalkSheet().addRoom("Living room"), { saved = it }, { WalkBuilder.build(it) }, {}, {}, {}, {},
+            WalkThroughContent("", WalkSheet().addRoom("Living room"), { saved = it }, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {},
                 ownWork = OwnWork(kinds, { kinds = kinds + WalkSheet.OwnKind(it) }, { n -> kinds = kinds.filterNot { it.name == n } }))
         }
         rule.onNodeWithTag("walk_own_name").performScrollTo().performTextInput("Crown molding")
@@ -118,7 +118,7 @@ class WalkThroughScreenTest {
     @Test
     fun lookingAtEverythingAndADoorByTapping() {
         var saved = WalkSheet()
-        rule.setContent { WalkThroughContent("", WalkSheet().addRoom("Living room"), { saved = it }, { WalkBuilder.build(it) }, {}, {}, {}, {}) }
+        rule.setContent { WalkThroughContent("", WalkSheet().addRoom("Living room"), { saved = it }, { WalkBuilder.build(it) }, { _, _ -> }, {}, {}, {}) }
         rule.onNodeWithTag("walk_look").performScrollTo().performClick()
         repeat(3) { rule.onNodeWithTag("walk_replace_Outlets").performScrollTo().performClick() }
         rule.onNodeWithTag("walk_ok_Lights").performScrollTo().performClick()
