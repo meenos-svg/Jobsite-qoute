@@ -237,7 +237,8 @@ object DeckChecker {
         val hasGuardPosts = lines.any { isGuardPost(it) }
         if (takeoff == null && balusters > 0 && !hasGuardPosts) {
             val guardFt = balusters / 1.05 * facts.balusterSpacingIn / 12.0
-            val guardPosts = ceil(guardFt / facts.guardPostSpacingFt).toInt()
+            // one run laid out in his rail sections (fewest the longest allows, cut equal), a post at each end
+            val guardPosts = RailLayout.bays(guardFt, facts.railSectionsFt.ifEmpty { DeckFacts.DEFAULT.railSectionsFt }).size + 1
             val boards = ceil(guardPosts / 2.0).toInt()
             val (postCost, postSku) = priceLumber(priceBook, 4, 10, 18.00)
             additions += ProposedScopeAddition(
@@ -633,7 +634,9 @@ object DeckChecker {
             val boardsNeed = ceil(t.guardPosts / 2.0)
             val (postCost, postSku) = priceLumber(priceBook, 4, 10, 18.0)
             val guardWhy = "${fmt(t.guardFt)} ft of guard (open deck and landing edges past the stairs, both sides of each flight), " +
-                "posts ${fmt(rr.postSpacingFt)} ft apart: ${t.guardPosts} guard posts, 2 per 10-ft board."
+                (if (plan.railing == DeckFacts.Railing.WOOD && facts.railSectionsFt.isNotEmpty())
+                    "rails in ${facts.railSectionsFt.joinToString(" and ")} ft sections, fewest per side, cut equal, a post at every corner and section end"
+                    else "posts ${fmt(rr.postSpacingFt)} ft apart") + ": ${t.guardPosts} guard posts, 2 per 10-ft board."
             val haveBoards = guardLines.sumOf { if (it.unit.lowercase(Locale.US).startsWith("board")) it.qty else it.qty / 2.0 }
             ensure(additions, updates, guardLines, haveBoards, boardsNeed,
                 "4-in x 4-in x 10-ft Ground-Contact PT Lumber for Guard Posts", "Framing", "board", postCost, 1.5, guardWhy, sku = postSku)

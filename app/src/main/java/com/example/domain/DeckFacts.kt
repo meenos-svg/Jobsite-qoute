@@ -22,11 +22,10 @@ data class DeckFacts(
     val base6: String = "ABU66Z",
     val cap4: String = "LPC4Z",
     val base4: String = "ABU44Z",
-    /** Guard posts go this far apart along the railing (rails that aren't laid out from [railSectionsFt]). */
-    val guardPostSpacingFt: Double = 5.0,
     /**
      * Phillip's wood rail sections (21 Dec): stock 6 ft and 8 ft. A run gets the fewest sections the longest allows,
-     * all cut equal so it looks intended ([RailLayout]). Empty = spread posts evenly at [guardPostSpacingFt].
+     * all cut equal so it looks intended ([RailLayout]); wood guard posts come from this, never from a fixed spacing
+     * (Phillip 22 Dec: the old 5 ft guard post spacing "is incorrect regardless"; it had no source).
      */
     val railSectionsFt: List<Int> = listOf(6, 8),
     /** Phillip uses 6x6 for every structural (load) post. 4 = 4x4 where it's short enough ([max4x4PostFt]). */
@@ -92,7 +91,8 @@ data class DeckFacts(
     )
 
     enum class Railing(val word: String, val label: String, val builtIn: RailRule) {
-        WOOD("wood", "Wood balusters", RailRule(5.0, true, true, 0, 0.0, "")),
+        // wood: posts follow the rail sections (DeckFacts.railSectionsFt); 8.0 = the longest section, a post at least that often
+        WOOD("wood", "Wood balusters", RailRule(8.0, true, true, 0, 0.0, "")),
         CABLE("cable", "Cable", RailRule(4.0, false, false, 11, 0.0, "1/8-in Stainless Steel Cable Railing (ft)")),
         GLASS("glass", "Glass panels", RailRule(5.0, false, false, 0, 5.0, "Tempered Glass Railing Panel")),
         ALUMINUM("aluminum", "Aluminum kit", RailRule(6.0, false, false, 0, 6.0, "Aluminum Railing Section Kit"));
@@ -151,7 +151,7 @@ data class DeckFacts(
             connector("sixbysix", "base", '6', "6x6 base") { f.copy(base6 = it) }
             connector("fourbyfour", "cap", '4', "4x4 cap") { f.copy(cap4 = it) }
             connector("fourbyfour", "base", '4', "4x4 base") { f.copy(base4 = it) }
-            card("guardpost", "spacing")?.let { c -> feet(c.text)?.takeIf { it in 2.0..8.0 }?.let { f = f.copy(guardPostSpacingFt = it); names += "guard post spacing" } }
+            // "guardpost spacing" (the old 5 ft card) is not read: wood guard posts follow the rail sections
             card("guardpost", "railsections")?.let { c ->
                 val ls = Regex("""\d+""").findAll(c.text).mapNotNull { it.value.toIntOrNull() }.filter { it in 2..20 }.distinct().sorted().toList()
                 if (ls.isNotEmpty()) { f = f.copy(railSectionsFt = ls); names += "rail sections" }
@@ -192,8 +192,8 @@ data class DeckFacts(
                 card(t, "sectionwidth")?.let { c -> feet(c.text)?.takeIf { it in 2.0..10.0 && r.sectionFt > 0 }?.let { r = r.copy(sectionFt = it); names += "${rt.word} section width" } }
                 f = f.copy(railing = f.railing + (rt to r))
             }
-            // the wood rail's post spacing is the guard post spacing card
-            f = f.copy(railing = f.railing + (Railing.WOOD to f.railing(Railing.WOOD).copy(postSpacingFt = f.guardPostSpacingFt)))
+            // wood rail posts are at most one (longest) rail section apart
+            f = f.copy(railing = f.railing + (Railing.WOOD to f.railing(Railing.WOOD).copy(postSpacingFt = f.railSectionsFt.maxOrNull()?.toDouble() ?: 8.0)))
             return f.copy(fromVeraxNames = names)
         }
 
@@ -208,7 +208,6 @@ data class DeckFacts(
                 "6x6 base" to Card("sixbysix", "base", f.base6),
                 "4x4 cap" to Card("fourbyfour", "cap", f.cap4),
                 "4x4 base" to Card("fourbyfour", "base", f.base4),
-                "guard post spacing" to Card("guardpost", "spacing", "${n(f.guardPostSpacingFt)} feet"),
                 "rail sections" to Card("guardpost", "railsections", f.railSectionsFt.joinToString(", ") + " ft"),
                 "structural post size" to Card("deckpost", "size", "${f.structuralPost}x${f.structuralPost}"),
                 "baluster gap" to Card("baluster", "gap", "${n(f.balusterGapIn)} inches"),
