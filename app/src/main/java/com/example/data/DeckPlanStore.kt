@@ -64,6 +64,16 @@ object DeckPlanStore {
         prefs?.edit()?.apply { if (plan == null) remove("siding_$estimateId") else putString("siding_$estimateId", plan.encode()) }?.apply()
     }
 
+    /** Walk-through notes, saved as they're typed, and the scope text last written from them. */
+    fun loadWalk(estimateId: Long): com.example.domain.WalkSheet = com.example.domain.WalkSheet.parse(prefs?.getString("walk_$estimateId", null).orEmpty())
+    fun saveWalk(estimateId: Long, sheet: com.example.domain.WalkSheet) {
+        prefs?.edit()?.putString("walk_$estimateId", sheet.encode())?.apply()
+    }
+    fun loadWalkScope(estimateId: Long): String = prefs?.getString("walkscope_$estimateId", null).orEmpty()
+    fun saveWalkScope(estimateId: Long, scope: String) {
+        prefs?.edit()?.putString("walkscope_$estimateId", scope)?.apply()
+    }
+
     /** Room lists for drywall and paint jobs, the same way. */
     fun loadRooms(estimateId: Long): com.example.domain.RoomPlan? =
         prefs?.getString("rooms_$estimateId", null)?.let { com.example.domain.RoomPlan.parse(it) }
