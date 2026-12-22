@@ -66,7 +66,7 @@ data class WalkSheet(
         var name = base
         var n = 2
         while (name.lowercase(Locale.US) in taken) name = "$base ${n++}"
-        val extras = if (base.startsWith("Bath", ignoreCase = true)) listOf("Tub or shower", "Toilet", "Vanity", "Exhaust fan").map { Extra(it) } else emptyList()
+        val extras = if (base.contains("bath", ignoreCase = true)) listOf("Tub or shower", "Toilet", "Vanity", "Exhaust fan").map { Extra(it) } else emptyList()
         return copy(rooms = rooms + Room(name, extras = extras))
     }
 
@@ -127,8 +127,19 @@ object WalkNumbers {
             (tens.getValue(m.groupValues[1]) + (ones[m.groupValues[2]] ?: 0)).toString()
         }
         t = Regex("""\b(${ones.keys.joinToString("|")})\b""").replace(t) { ones.getValue(it.value).toString() }
-        return Regex("""\b(\d+)\s+(?:and\s+)?(?:a\s+half|half|1/2)\b""").replace(t, "$1.5")
+        // "fours", "sixes", "sixteens": how lumber and spacing get said
+        t = Regex("""\b(${ones.keys.drop(1).joinToString("|")})e?s\b""").replace(t) { ones.getValue(it.groupValues[1]).toString() }
+        t = Regex("""\b(\d+)\s+(?:and\s+)?(?:a\s+half|half|1/2)\b""").replace(t, "$1.5")
+        return ABOUT.replace(t, "")
     }
+
+    /** "bout 12", "12ish", "12 or so": the number is still the one that was said. */
+    private val ABOUT = Regex("""(?:\b|')(?:about|bout|roughly|around|approx(?:imately)?\.?|maybe|like|probably|somewhere\s+around|right\s+at|close\s+to)\s+(?=(?:a\s+)?\d)|~\s*(?=\d)|(?<=\d)\s*-?ish\b|\s+(?:or\s+so|give\s+or\s+take)\b""")
+
+    /** True when a number was given as "about", so the window can say to measure it. */
+    fun saidAbout(text: String): Boolean = ABOUT.containsMatchIn(text.lowercase(Locale.US).let { t ->
+        Regex("""\b(${(ones.keys + tens.keys).joinToString("|")})""").replace(t) { "1" }
+    })
 
     private const val NUM = """(\d+(?:\.\d+)?)"""
 
