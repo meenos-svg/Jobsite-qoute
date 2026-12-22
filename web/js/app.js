@@ -158,8 +158,9 @@ function renderJobs(params) {
   const rows = list.map((e) => {
     const { co } = estimateTotals(e);
     const days = daysUntilExpiry(e, expiresMs(e));
-    return `<tr class="click" data-href="#/job/${e.localId}">
-      <td><strong>${esc(title(e))}</strong>${flagBadges(e)}<div class="muted small">${esc(e.clientName || '')}${e.jobAddress ? ' · ' + esc(e.jobAddress) : ''}</div></td>
+    const outdated = folder === 'Expired' || (folder === 'Sent' && expiresMs(e) <= Date.now());
+    return `<tr class="click${outdated ? ' outdated' : ''}" data-href="#/job/${e.localId}">
+      <td>${outdated ? '<span class="stamp">Outdated</span>' : ''}<strong>${esc(title(e))}</strong>${flagBadges(e)}<div class="muted small">${esc(e.clientName || '')}${e.jobAddress ? ' · ' + esc(e.jobAddress) : ''}</div></td>
       <td>${statusBadge(e)}${days != null ? `<div class="muted small">${days} day${days === 1 ? '' : 's'} left</div>` : ''}</td>
       ${S.isAdmin ? `<td class="num">${formatMoney(co.revisedContractTotal)}</td>` : ''}
       <td class="num muted">${fmtDate(updatedMs(e))}</td></tr>`;

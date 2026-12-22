@@ -131,7 +131,7 @@ fun EstimateSwitcherSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Expired = sent quotes that passed their valid-for days (archived but still marked Sent)
     val expiredSummaries = remember(allArchivedSummaries) {
-        allArchivedSummaries.filter { it.estimate.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
+        allArchivedSummaries.filter { it.estimate.isOutdatedQuote() }
     }
     val archivedSummaries = remember(allArchivedSummaries) {
         allArchivedSummaries.filter { it.estimate.estimateStatus() != EstimateStatus.PROPOSAL_SENT }
@@ -535,7 +535,7 @@ fun EstimateSwitcherSheet(
 }
 
 @Composable
-private fun EstimateSwitcherCard(
+internal fun EstimateSwitcherCard(
     summary: EstimateListSummary,
     isActive: Boolean,
     isAdmin: Boolean,
@@ -582,6 +582,7 @@ private fun EstimateSwitcherCard(
                 onDismiss()
             }
             .testTag("switcher_job_card_${est.id}")
+            .staleStamp(est.isOutdatedQuote())
     ) {
         Column(
             modifier = Modifier

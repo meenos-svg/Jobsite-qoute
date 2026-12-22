@@ -161,6 +161,10 @@ data class EstimateEntity(
     fun isStaleQuote(nowMs: Long = System.currentTimeMillis()): Boolean =
         estimateStatus() == EstimateStatus.PROPOSAL_SENT && nowMs >= expiresAtMs
 
+    /** Gets the OUTDATED stamp: past its 14 days, or already in the Expired folder (archived while still marked sent). */
+    fun isOutdatedQuote(nowMs: Long = System.currentTimeMillis()): Boolean =
+        estimateStatus() == EstimateStatus.PROPOSAL_SENT && (isArchived || isStaleQuote(nowMs))
+
     /** The day the P&L counts this job: when it was won, or when it was written if it isn't won yet. */
     val pnlDateMs: Long
         get() = approvedAtMs?.takeIf { it > 0L && estimateStatus().isApprovedOrWon } ?: createdAt
