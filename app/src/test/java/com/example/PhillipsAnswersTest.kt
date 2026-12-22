@@ -19,6 +19,7 @@ import com.example.data.SettingsStore
 import com.example.domain.ChangeOrderClock
 import com.example.domain.OldPrices
 import com.example.domain.PnlStatusFilter
+import com.example.domain.PriceBookMatcher
 import com.example.domain.PnlTimeframeFilter
 import com.example.domain.ProfitLossCalculator
 import com.example.domain.WalkEstimate
@@ -174,6 +175,26 @@ class PhillipsAnswersTest {
         assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(0.0, now - 15 * day)), now).map { it.line.id })
         val guess = bookItem(4.0, now - 15 * day).copy(sourceNote = "AI Estimate • ${OldPrices.AI_GUESS_NOTE}")
         assertEquals("AI guess, never looked up", OldPrices.find(lines, listOf(guess), now).first().why)
+    }
+
+    @Test
+    fun aChangedItemNumberStopsPullingTheOldItemsPrice() = runBlocking {
+        val book = listOf(bookItem(6.0), bookItem(9.0).copy(lowes_item_number = "00142891", itemName = "Cedar post"))
+        assertEquals("00142891", PriceBookMatcher.itemNumberToSave(" Lowe's #142891 ", "100", book))
+        assertEquals("5550123", PriceBookMatcher.itemNumberToSave("5550123", "100", book))
+        assertNull(PriceBookMatcher.itemNumberToSave("", "100", book))
+        assertEquals("CUSTOM-4F2A", PriceBookMatcher.itemNumberToSave("", "CUSTOM-4F2A", book))
+
+        // Same name as the old item and no price yet: it still must not take item 100's price or number back
+        repo.updateLineItem(line(10, 1, cost = 0.0, sku = "5550123"))
+        repo.applyPriceBookUpdatesToDrafts(book)
+        assertEquals(0.0, price(1), 0.0)
+        assertEquals("5550123", repo.getLineItemsSnapshot(1).single().matchedSkuCode)
+
+        repo.updateLineItem(line(10, 1, cost = 4.0, sku = "142891"))
+        repo.applyPriceBookUpdatesToDrafts(book)
+        assertEquals(9.0, price(1), 0.0)
+        assertEquals("00142891", repo.getLineItemsSnapshot(1).single().matchedSkuCode)
     }
 
     @Test

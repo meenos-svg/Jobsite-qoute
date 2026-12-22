@@ -351,6 +351,18 @@ export function daysUntilExpiry(est, expiresMs, nowMs = Date.now()) {
   return Math.ceil(remaining / DAY_MS);
 }
 
+const normalizeNumber = (raw) => String(raw || '').trim().replace(/^lowe'?s\s*#?\s*/i, '').replace(/^#+/, '').trim()
+  .replace(/[/.\s]+/g, '-').replace(/[^A-Za-z0-9_-]/g, '').replace(/^-+|-+$/g, '').slice(0, 80);
+const numberKey = (id) => (/^\d+$/.test(id) ? id.replace(/^0+/, '') : id.toUpperCase());
+
+/** Port of PriceBookMatcher.itemNumberToSave: the Price Book's own spelling of a typed number; blank keeps a CUSTOM code. */
+export function itemNumberToSave(typed, current, priceBook) {
+  const number = normalizeNumber(typed);
+  if (!number) return /^CUSTOM-/i.test(current || '') ? current : '';
+  const ids = priceBook.map((p) => p.lowes_item_number || '');
+  return ids.find((id) => id === number) || ids.find((id) => id && numberKey(id) === numberKey(number)) || number;
+}
+
 const LABOR_ANYWHERE = /\b(labor|installation|demo|demolition|removal|tear[- ]?(out|off)|haul(ing)?([- ]?(off|away))?|clean[- ]?up|disposal)\b/i;
 const LABOR_FIRST = /^\s*(install|remove|demolish|tear|hang|tape|finish|paint|lay|move|relocate|reframe|frame|repair|patch|prep|protect|clean|sand|set up|reset|replace)\b/i;
 const LABOR_UNITS = ['hr', 'hrs', 'hour', 'hours', 'day', 'days'];

@@ -10,7 +10,7 @@ import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
-  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice,
+  D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice, itemNumberToSave,
 } from './calc.js';
 
 const app = initializeApp(firebaseConfig);
@@ -895,6 +895,7 @@ function itemForm(e, item) {
     title: item ? 'Edit line item' : 'Add line item',
     fields: [
       { name: 'itemName', label: 'Item / work description', value: item?.itemName || '' },
+      { name: 'matchedSkuCode', label: 'SKU / item number (shown on the estimate)', value: item ? clientItemNumber(item) : '' },
       { name: 'category', label: 'Category', value: item?.category || 'General' },
       { name: 'qty', label: 'Quantity', type: 'number', step: 'any', value: item?.qty ?? 1 },
       { name: 'unit', label: 'Unit', value: item?.unit || 'each' },
@@ -914,8 +915,10 @@ function itemForm(e, item) {
     }] : [],
     onSubmit: async (v) => {
       if (!v.itemName.trim()) throw new Error('Enter a description.');
+      const typed = v.matchedSkuCode.trim();
+      const number = itemNumberToSave(typed, item?.matchedSkuCode, typed ? await priceBook() : []);
       const sortOrder = Math.min(10000, list.reduce((m, x) => Math.max(m, x.sortOrder || 0), 0) + 1);
-      const { item: saved, estPatch } = await writer.saveLineItem(e, item, { ...v, sortOrder });
+      const { item: saved, estPatch } = await writer.saveLineItem(e, item, { ...v, matchedSkuCode: number, sortOrder });
       S.lineItems[e.localId] = item ? list.map((x) => (x._id === item._id ? saved : x)) : [...list, saved];
       patchEstimate(e, estPatch); toast(item ? 'Line item saved.' : 'Line item added.');
     },

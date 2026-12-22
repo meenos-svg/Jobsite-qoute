@@ -1,7 +1,7 @@
 // Office web app — writes. Each write uses exactly the fields the Firestore rules allow and bumps
 // clientUpdatedAtMs so the phone apps pick the change up (newest timestamp wins on the phones).
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 const EPOCH_2024_MS = 1704067200000;
@@ -125,10 +125,11 @@ export function makeWriter(db, ctx) {
         laborHours: Math.min(100000, Math.max(0, Number(fields.laborHours) || 0)),
         hiddenInClientProposal: !!fields.hiddenInClientProposal,
       };
+      const number = String(fields.matchedSkuCode || '').trim().slice(0, 80);
       let saved;
       if (item) {
-        await updateDoc(doc(db, ...companyPath(), 'estimates', est._id, 'lineItems', item._id), { ...clean, ...actor() });
-        saved = { ...item, ...clean };
+        await updateDoc(doc(db, ...companyPath(), 'estimates', est._id, 'lineItems', item._id), { ...clean, matchedSkuCode: number || deleteField(), ...actor() });
+        saved = { ...item, ...clean, matchedSkuCode: number || null };
       } else {
         const localId = newLocalId();
         const docId = `li_${localId}`;
@@ -137,6 +138,7 @@ export function makeWriter(db, ctx) {
           estimateLocalId: est.localId,
           localId,
           ...clean,
+          ...(number ? { matchedSkuCode: number } : {}),
           confidence: 'medium',
           needsVerification: false,
           verificationNote: '',

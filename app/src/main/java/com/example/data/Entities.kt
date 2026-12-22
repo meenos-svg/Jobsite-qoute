@@ -575,6 +575,12 @@ object PriceBookIdNormalizer {
         return if (cleaned.length <= MAX_LENGTH) cleaned else cleaned.take(MAX_LENGTH)
     }
 
+    /** The same store item, even when one side dropped the leading zeros ("142891" and "00142891"). */
+    fun sameNumber(a: String?, b: String?): Boolean {
+        fun key(raw: String?) = normalize(raw).uppercase(Locale.US).let { id -> if (id.all { it.isDigit() }) id.trimStart('0') else id }
+        return key(a).isNotEmpty() && key(a) == key(b)
+    }
+
     fun isCustomId(id: String?): Boolean =
         id?.trim()?.startsWith(CUSTOM_PREFIX, ignoreCase = true) == true
 
