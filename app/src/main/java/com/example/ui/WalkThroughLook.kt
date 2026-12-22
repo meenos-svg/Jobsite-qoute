@@ -90,7 +90,7 @@ internal fun LookList(r: WalkSheet.Room, sheet: WalkSheet, open: Boolean, onTogg
     }
     var name by remember { mutableStateOf("") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_look_name"), label = { Text("Something else to take out", maxLines = 1) }, singleLine = true,
+        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_look_name"), label = { Text("Something else to take out", maxLines = 2) }, singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
         Button({ val n = name.trim(); val l = r.look[n] ?: WalkSheet.Look(); onChange(r.marked(n, l.copy(remove = l.remove + 1))); name = "" }, enabled = name.isNotBlank(),
             modifier = Modifier.heightIn(min = 48.dp).testTag("walk_look_add")) { Text("Add") }

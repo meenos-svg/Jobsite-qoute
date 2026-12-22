@@ -236,7 +236,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
                 }
                 if (on) Column(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (t) {
-                        Task.TEAR_OUT -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.TEAR_WHAT, ::words); box(F.TEAR_HOURS, number) }
+                        Task.TEAR_OUT -> { Row { box(F.TEAR_WHAT, ::words) }; Row { box(F.TEAR_HOURS, number) } }
                         Task.FRAMING -> {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.WALL_FT, feet); box(F.WALL_OPENINGS, count) }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { pick(F.STUD, listOf("2x4" to "2x4", "2x6" to "2x6")); chip(F.OUTSIDE); chip(F.BEARING) }
@@ -244,7 +244,13 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
                         }
                         Task.DRYWALL -> {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chip(F.DW_WALLS); chip(F.DW_CEILING); chip(F.DW_NEW_WALL) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.DW_PATCH, number); box(F.DW_HOURS, number) }
+                            Row { box(F.DW_PATCH, number) }
+                            val whole = r.on(F.DW_WALLS) || r.on(F.DW_CEILING)
+                            if (whole && (WalkNumbers.number(r[F.DW_PATCH]) ?: 0.0) > 0) {
+                                Text("Counting new board on the whole ${listOfNotNull("walls".takeIf { r.on(F.DW_WALLS) }, "ceiling".takeIf { r.on(F.DW_CEILING) }).joinToString(" and ")}, plus the patches.", style = MaterialTheme.typography.bodySmall)
+                                TextButton({ onChange(r.with(F.DW_WALLS, "").with(F.DW_CEILING, "")) }, Modifier.testTag("walk_only_patches")) { Text("It's only patches") }
+                            }
+                            Row { box(F.DW_HOURS, number) }
                         }
                         Task.PAINT -> {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chip(F.PT_WALLS); chip(F.PT_CEILING); chip(F.PT_TRIM) }
@@ -310,7 +316,7 @@ private fun OwnWorkList(r: WalkSheet.Room, work: OwnWork, onChange: (WalkSheet.R
         work.remember(clean); name = ""
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_own_name"), label = { Text("Not on the list? Name it", maxLines = 1) }, singleLine = true,
+        OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_own_name"), label = { Text("Not on the list? Name it", maxLines = 2) }, singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
         Button(onClick = ::add, enabled = name.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp).testTag("walk_own_add")) { Text("Add") }
     }
@@ -386,7 +392,7 @@ internal fun WalkBox(label: String, value: String, modifier: Modifier, read: (St
     var text by remember { mutableStateOf(value) }
     val bad = text.isNotBlank() && read(text) == null
     OutlinedTextField(
-        value = text, onValueChange = { text = it; onChange(it) }, label = { Text(label, maxLines = 1) }, isError = bad, singleLine = true,
+        value = text, onValueChange = { text = it; onChange(it) }, label = { Text(label, maxLines = 2) }, isError = bad, singleLine = true,
         supportingText = if (bad) { { Text("Can't read this") } } else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text), modifier = modifier.testTag("walk_box_$label")
     )

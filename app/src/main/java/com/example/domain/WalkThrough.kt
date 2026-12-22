@@ -179,7 +179,7 @@ data class WalkSheet(
         TEAR_WHAT("What comes out"), TEAR_HOURS("Hours to tear out"),
         WALL_FT("New wall (ft)"), WALL_OPENINGS("Openings in it"), STUD("Studs"), OUTSIDE("Outside wall"), BEARING("Bearing wall"),
         FIX_STUDS("Studs to fix"), FIX_HOURS("Hours to repair"),
-        DW_WALLS("Walls"), DW_CEILING("Ceiling"), DW_NEW_WALL("New wall, both sides"), DW_PATCH("Patches (sq ft)"), DW_HOURS("Hours to tape and finish"),
+        DW_WALLS("New board, all walls"), DW_CEILING("New board, whole ceiling"), DW_NEW_WALL("New wall, both sides"), DW_PATCH("Patches (sq ft)"), DW_HOURS("Hours to tape and finish"),
         PT_WALLS("Walls"), PT_CEILING("Ceiling"), PT_TRIM("Trim"), PT_HOURS("Hours to paint"),
         NEW_DOORS("New doors"), DOOR_WIDTH("Door width (in)"), DOOR_KIND("Door kind"), DOOR_WIDEN("Cut the opening wider"),
         /** Filled by Talk only; [Room.foldDoors] moves them onto the doors. */
@@ -542,6 +542,7 @@ object WalkBuilder {
                 val parts = listOfNotNull("walls".takeIf { r.on(WalkSheet.F.DW_WALLS) }, "ceiling".takeIf { r.on(WalkSheet.F.DW_CEILING) },
                     "both sides of the new wall".takeIf { r.on(WalkSheet.F.DW_NEW_WALL) })
                 if (parts.isNotEmpty()) here += "Hang, tape and finish new drywall on " + join(parts)
+                if (typed > 0 && dwRoom) headsUp += "${r.name}: board is counted for the whole ${listOfNotNull("walls".takeIf { r.on(WalkSheet.F.DW_WALLS) }, "ceiling".takeIf { r.on(WalkSheet.F.DW_CEILING) }).joinToString(" and ")} plus ${n(typed)} sq ft of patches. If it's only patches, untick the new board."
                 if (typed > 0) here += "Patch and finish about ${n(typed)} sq ft of drywall"
                 labor(Labor.TAPE, WalkSheet.F.DW_HOURS)
             }
