@@ -129,6 +129,10 @@ data class EstimateEntity(
     val hasLockedApprovedScope: Boolean
         get() = approvedScopeJson.isNotBlank()
 
+    /** Closed-out and sent quotes are locked, so a Price Book change must not move their prices. */
+    val takesPriceBookUpdates: Boolean
+        get() = !isClosedOut && estimateStatus() != EstimateStatus.PROPOSAL_SENT
+
     /** Only quotes sent to a client expire (drafts never do). */
     fun isExpiredPending(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (isArchived || estimateStatus() != EstimateStatus.PROPOSAL_SENT) return false

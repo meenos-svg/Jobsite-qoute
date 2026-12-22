@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.room.withTransaction
+import com.example.domain.PriceBookMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -638,6 +639,26 @@ class JobSiteRepository(
     suspend fun updateLineItem(item: EstimateLineItemEntity) {
         estimateDao.updateLineItem(item)
         unsentLines.markChanged(listOf(item.id))
+    }
+
+    /**
+     * Carries new Price Book costs onto a quote's linked or unpriced lines. Closed-out and sent quotes are locked,
+     * so they keep the prices they have.
+     */
+    suspend fun applyPriceBookUpdates(estimateId: Long, updatedBookItems: List<PriceBookItemEntity>) {
+        val estimate = estimateDao.getEstimateById(estimateId) ?: return
+        if (!estimate.takesPriceBookUpdates) return
+        for (line in getLineItemsSnapshot(estimateId)) {
+            val match = PriceBookMatcher.findBestMatch(
+                itemName = line.itemName,
+                category = line.category,
+                skuHint = line.matchedSkuCode,
+                priceBook = updatedBookItems
+            )
+            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || line.matchedSkuCode == match.lowes_item_number)) {
+                updateLineItem(line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number))
+            }
+        }
     }
 
     suspend fun getEstimateIdForLineItem(itemId: Long): Long? = estimateDao.getEstimateIdForLineItem(itemId)

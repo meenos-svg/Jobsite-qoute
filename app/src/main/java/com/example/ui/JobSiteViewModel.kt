@@ -1924,6 +1924,7 @@ class JobSiteViewModel(
         mode: TemplateApplyMode = TemplateApplyMode.APPEND_TO_CURRENT
     ) {
         if (!requireAdminPermission("apply templates to the scope")) return
+        if (mode != TemplateApplyMode.CREATE_NEW_ESTIMATE && isClosedOutLocked(uiState.value.activeEstimate?.id)) return
         viewModelScope.launch {
             val loaded = repository.getTemplateWithItems(templateId)
             if (loaded == null) {
@@ -3183,6 +3184,7 @@ class JobSiteViewModel(
     fun commitStagedScopeReview() {
         if (!requireAdminPermission("add AI scope items")) return
         val session = _pendingScopeReview.value ?: return
+        if (isClosedOutLocked(session.targetEstimateId)) return
         val includedItems = session.items.filter { it.isIncluded }
         if (includedItems.isEmpty()) {
             _snackbarEvents.tryEmit("Select at least 1 material item to compile into the estimate.")
@@ -3292,6 +3294,7 @@ class JobSiteViewModel(
     ) {
         if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
+        if (isClosedOutLocked(current.id)) return
         viewModelScope.launch {
             val priceBook = repository.getPriceBookSnapshot()
             val match = if (unitCost <= 0.0) {
@@ -3335,6 +3338,7 @@ class JobSiteViewModel(
     ) {
         if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
+        if (isClosedOutLocked(current.id)) return
         val cleanQty = qty.takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
         val cleanCategory = ConstructionCategories.normalizeCategory(item.category)
         val cleanUnit = item.unit.trim().ifBlank { "each" }
@@ -3383,6 +3387,7 @@ class JobSiteViewModel(
     ) {
         if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
+        if (isClosedOutLocked(current.id)) return
         val cleanName = itemName.trim()
         if (cleanName.isBlank()) return
         val cleanCategory = ConstructionCategories.normalizeCategory(category)
@@ -3497,6 +3502,7 @@ class JobSiteViewModel(
     ) {
         if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
+        if (isClosedOutLocked(current.id)) return
         val cleanName = result.itemName.trim()
         if (cleanName.isBlank()) return
         val cleanCategory = ConstructionCategories.normalizeCategory(result.category)
@@ -3712,6 +3718,7 @@ class JobSiteViewModel(
         if (!requireAdminPermission("modify quote scope with AI")) return
         val pending = _pendingScopeModification.value ?: return
         val current = uiState.value.activeEstimate ?: return
+        if (isClosedOutLocked(current.id)) return
         if (pending.estimateId != current.id) {
             _pendingScopeModification.value = null
             return
@@ -3932,6 +3939,7 @@ class JobSiteViewModel(
         laborHours: Double = item.laborHours
     ) {
         if (!requireAdminPermission("edit scope line items")) return
+        if (isClosedOutLocked(item.estimateId)) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
@@ -3953,6 +3961,7 @@ class JobSiteViewModel(
      */
     fun combineIntoLineItem(existing: EstimateLineItemEntity, addQty: Double, addLaborHours: Double) {
         if (!requireAdminPermission("edit scope line items")) return
+        if (isClosedOutLocked(existing.estimateId)) return
         val cleanQty = addQty.takeIf { !it.isNaN() && it > 0.0 } ?: return
         val cleanLabor = addLaborHours.takeIf { !it.isNaN() && it > 0.0 } ?: 0.0
         val actorName = resolveCurrentUserDisplayLabel()
@@ -3977,6 +3986,7 @@ class JobSiteViewModel(
 
     fun updateLineItemDetails(updated: EstimateLineItemEntity) {
         if (!requireAdminPermission("edit scope line items")) return
+        if (isClosedOutLocked(updated.estimateId)) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
@@ -3991,6 +4001,7 @@ class JobSiteViewModel(
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
             val estId = repository.getEstimateIdForLineItem(itemId)
+            if (isClosedOutLocked(estId)) return@launch
             val removedItem = estId?.let { id ->
                 repository.getLineItemsSnapshot(id).firstOrNull { it.id == itemId }
             }
@@ -4010,6 +4021,7 @@ class JobSiteViewModel(
     /** Re-inserts a deleted line item with its original id, so attached photos stay linked and cloud sync re-uploads it. */
     fun restoreLineItem(item: EstimateLineItemEntity) {
         if (!requireAdminPermission("restore scope line items")) return
+        if (isClosedOutLocked(item.estimateId)) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
@@ -4987,6 +4999,14 @@ class JobSiteViewModel(
         return true
     }
 
+    /** Closed out = nothing changes the quote's lines until an admin reopens it, whichever screen the change comes from. */
+    private fun isClosedOutLocked(estimateId: Long?): Boolean {
+        val estimate = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }?.estimate
+        if (estimate?.isClosedOut != true) return false
+        _snackbarEvents.tryEmit("This quote is closed out. Reopen it to change its items.")
+        return true
+    }
+
     private fun resolveCurrentUserDisplayLabel(): String {
         val memberName = uiState.value.cloudSyncState.teamMembers
             .firstOrNull { !currentUserId.isNullOrBlank() && it.userId == currentUserId }
@@ -5678,6 +5698,7 @@ class JobSiteViewModel(
             applyScannedReceiptToPriceBook()
             return
         }
+        if (isClosedOutLocked(activeEst.id)) return
         val stateSnapshot = uiState.value
         val companyLabel = stateSnapshot.cloudSyncState.companyName
             .ifBlank { stateSnapshot.settings.contractorCompany }
@@ -5959,6 +5980,7 @@ class JobSiteViewModel(
             applyScannedBarcodeToPriceBook(draft, scanAnother)
             return
         }
+        if (isClosedOutLocked(activeEst.id)) return
         viewModelScope.launch {
             val savedItem = upsertScannedDraftIntoPriceBook(draft)
             val qty = draft.qty.coerceAtLeast(1.0)
@@ -6457,23 +6479,7 @@ class JobSiteViewModel(
 
     private suspend fun propagatePriceBookUpdatesToActiveEstimate(updatedBookItems: List<PriceBookItemEntity>) {
         val activeEst = uiState.value.activeEstimate ?: return
-        val lines = repository.getLineItemsSnapshot(activeEst.id)
-        for (line in lines) {
-            val match = PriceBookMatcher.findBestMatch(
-                itemName = line.itemName,
-                category = line.category,
-                skuHint = line.matchedSkuCode,
-                priceBook = updatedBookItems
-            )
-            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || line.matchedSkuCode == match.lowes_item_number)) {
-                repository.updateLineItem(
-                    line.copy(
-                        unitMaterialCost = match.unitCost,
-                        matchedSkuCode = match.lowes_item_number
-                    )
-                )
-            }
-        }
+        repository.applyPriceBookUpdates(activeEst.id, updatedBookItems)
     }
 
     private fun computePriceBookSyncSummary(
