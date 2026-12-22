@@ -283,7 +283,7 @@ data class JobSiteUiState(
     val barcodeLookupAiState: AiTaskState = AiTaskState.Idle,
     val barcodeLookupSources: List<GroundingSource> = emptyList(),
     val proposalGroupedView: Boolean = false,
-    val pnlStatusFilter: PnlStatusFilter = PnlStatusFilter.ALL,
+    val pnlStatusFilter: PnlStatusFilter = PnlStatusFilter.APPROVED_WON,
     val pnlTimeframeFilter: PnlTimeframeFilter = PnlTimeframeFilter.ALL_TIME,
     val pnlCostBasis: PnlCostBasis = PnlCostBasis.QUOTED,
     val pnlHealthBandFilter: MarginHealthBand? = null,
@@ -420,7 +420,7 @@ class JobSiteViewModel(
     private val _barcodeLookupAiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
     private val _barcodeLookupSources = MutableStateFlow<List<GroundingSource>>(emptyList())
     private val _proposalGrouped = MutableStateFlow(false)
-    private val _pnlStatusFilter = MutableStateFlow(PnlStatusFilter.ALL)
+    private val _pnlStatusFilter = MutableStateFlow(PnlStatusFilter.APPROVED_WON)
     private val _pnlTimeframeFilter = MutableStateFlow(PnlTimeframeFilter.ALL_TIME)
     private val _pnlCostBasis = MutableStateFlow(PnlCostBasis.QUOTED)
     private val _pnlHealthBandFilter = MutableStateFlow<MarginHealthBand?>(null)

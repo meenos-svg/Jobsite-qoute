@@ -261,7 +261,7 @@ object HelpTopics {
     // --- P&L ---
     val ProfitLoss = HelpTopic(
         "profit_loss", "Profit & loss",
-        "Revenue, costs and profit across your saved estimates. Sales tax is left out because it passes through to the state. Only admins can see this."
+        "Revenue, costs and profit on the jobs you've won. Tap All Estimates or Pending to see the rest. Sales tax is left out because it passes through to the state. Only admins can see this."
     )
     val MarginHealth = HelpTopic(
         "margin_health", "Profit margins",

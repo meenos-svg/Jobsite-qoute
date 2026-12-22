@@ -478,7 +478,7 @@ function barChart(monthly) {
 
 function renderPnl(params) {
   if (!S.isAdmin) return '<div class="card center muted">The P&amp;L is for admins only.</div>';
-  const statusFilter = params.get('status') || 'ALL';
+  const statusFilter = params.get('status') || 'APPROVED_WON';
   const timeframe = params.get('time') || 'ALL_TIME';
   const pnl = calculatePnl(S.estimates.map(jobBundle), S.settings, { statusFilter, timeframe, crewCostPerHour: S.crewCostPerHour });
   const sel = (name, opts, val) => `<select data-filter="${name}">${opts.map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
