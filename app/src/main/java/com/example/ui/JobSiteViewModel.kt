@@ -2132,7 +2132,9 @@ class JobSiteViewModel(
         lineItemName: String = "",
         tempFileToDelete: File? = null,
         targetEstimateId: Long? = null,
-        onSaved: ((List<ProjectPhotoEntity>) -> Unit)? = null
+        onSaved: ((List<ProjectPhotoEntity>) -> Unit)? = null,
+        /** Runs once the photos are on the phone (before upload) with how many couldn't be read. */
+        onImported: ((failed: Int) -> Unit)? = null
     ) {
         val resolvedEstimateId = targetEstimateId ?: uiState.value.activeEstimate?.id ?: return
         if (uris.isEmpty()) {
@@ -2140,6 +2142,7 @@ class JobSiteViewModel(
             return
         }
         viewModelScope.launch {
+            var unreported = onImported
             try {
                 val uploaderName = resolveCurrentUserDisplayLabel()
                 val uploaderUid = resolveCurrentActorUid()
@@ -2153,8 +2156,10 @@ class JobSiteViewModel(
                     uploadedByName = uploaderName,
                     uploadedByUid = uploaderUid
                 )
+                if (saved.isNotEmpty()) onSaved?.invoke(saved)
+                unreported = null
+                onImported?.invoke(uris.size - saved.size)
                 if (saved.isNotEmpty()) {
-                    onSaved?.invoke(saved)
                     val targetDesc = if (lineItemName.isNotBlank()) {
                         "\"${lineItemName.trim()}\""
                     } else {
@@ -2194,6 +2199,7 @@ class JobSiteViewModel(
                     _snackbarEvents.tryEmit("Could not read selected image(s).")
                 }
             } finally {
+                unreported?.invoke(uris.size)
                 runCatching { tempFileToDelete?.delete() }
             }
         }
@@ -2205,14 +2211,17 @@ class JobSiteViewModel(
         newCaption: String
     ) {
         viewModelScope.launch {
-            val updated = photo.copy(
-                category = newCategory.wireValue,
-                caption = newCaption.trim()
-            )
-            repository.updateProjectPhoto(updated)
-            cloudSyncCoordinator?.updateJobPhotoNow(updated)
+            recaptionPhoto(photo, newCaption, newCategory)
             _snackbarEvents.tryEmit("Updated photo note (${newCategory.label}).")
         }
+    }
+
+    /** Saves on top of the photo as it is now, so an upload that finished in the meantime isn't undone. */
+    private suspend fun recaptionPhoto(photo: ProjectPhotoEntity, caption: String, category: ProjectPhotoCategory? = null) {
+        val now = repository.getProjectPhoto(photo.id) ?: photo
+        val updated = now.copy(category = category?.wireValue ?: now.category, caption = caption.trim())
+        repository.updateProjectPhoto(updated)
+        cloudSyncCoordinator?.updateJobPhotoNow(updated)
     }
 
     fun retryProjectPhotoUpload(photo: ProjectPhotoEntity) {
@@ -3859,9 +3868,65 @@ class JobSiteViewModel(
 
     // ---- Walk-through ----
 
-    fun walkSheet(estimateId: Long): com.example.domain.WalkSheet = com.example.data.DeckPlanStore.loadWalk(estimateId)
+    fun walkSheet(estimateId: Long): com.example.domain.WalkSheet {
+        val store = com.example.data.DeckPlanStore
+        val saved = store.loadWalk(estimateId)
+        _walkPhotoTags.value = estimateId to store.loadWalkPhotos(estimateId)
+        return saved.withIds().also { if (it != saved) store.saveWalk(estimateId, it) }
+    }
 
     fun saveWalkSheet(estimateId: Long, sheet: com.example.domain.WalkSheet) = com.example.data.DeckPlanStore.saveWalk(estimateId, sheet)
+
+    /** Which room each photo is in, for the quote whose walk-through was opened last. */
+    private val _walkPhotoTags = MutableStateFlow(0L to emptyMap<Long, com.example.domain.RoomPhotos.Tag>())
+    val walkPhotoTags: StateFlow<Pair<Long, Map<Long, com.example.domain.RoomPhotos.Tag>>> = _walkPhotoTags
+
+    private fun tagWalkPhotos(estimateId: Long, change: (Map<Long, com.example.domain.RoomPhotos.Tag>) -> Map<Long, com.example.domain.RoomPhotos.Tag>) {
+        val store = com.example.data.DeckPlanStore
+        val tags = change(store.loadWalkPhotos(estimateId))
+        store.saveWalkPhotos(estimateId, tags)
+        if (_walkPhotoTags.value.first == estimateId) _walkPhotoTags.value = estimateId to tags
+    }
+
+    /** New pictures for one room: into the quote's gallery with the room's name on them. [onImported] gets how many couldn't be read. */
+    fun addRoomPhotos(estimateId: Long, room: com.example.domain.WalkSheet.Room, uris: List<Uri>, tempFile: File?, onImported: (Int) -> Unit) =
+        addProjectGalleryPhotos(
+            uris = uris, category = ProjectPhotoCategory.BEFORE, caption = room.name.trim(), tempFileToDelete = tempFile, targetEstimateId = estimateId,
+            onSaved = { saved -> tagWalkPhotos(estimateId) { it + saved.associate { p -> p.id to com.example.domain.RoomPhotos.Tag(room.id, room.name.trim()) } } },
+            onImported = onImported
+        )
+
+    /** Files pictures already on the quote under [room], or takes them out of their room when it's null. */
+    fun filePhotosInRoom(estimateId: Long, photos: List<ProjectPhotoEntity>, room: com.example.domain.WalkSheet.Room?) {
+        val before = com.example.data.DeckPlanStore.loadWalkPhotos(estimateId)
+        val name = room?.name?.trim().orEmpty()
+        tagWalkPhotos(estimateId) { tags ->
+            if (room == null) tags - photos.map { it.id }.toSet() else tags + photos.associate { it.id to com.example.domain.RoomPhotos.Tag(room.id, name) }
+        }
+        viewModelScope.launch {
+            photos.forEach { p -> recaptionPhoto(p, com.example.domain.RoomPhotos.caption(name, com.example.domain.RoomPhotos.note(p.caption, before[p.id]?.label))) }
+        }
+    }
+
+    /** The note on one picture; the room's name stays in front of it. */
+    fun noteRoomPhoto(estimateId: Long, photo: ProjectPhotoEntity, note: String) {
+        val label = com.example.data.DeckPlanStore.loadWalkPhotos(estimateId)[photo.id]?.label.orEmpty()
+        viewModelScope.launch { recaptionPhoto(photo, com.example.domain.RoomPhotos.caption(label, note)) }
+    }
+
+    /** After rooms were renamed, puts the new names on their pictures. */
+    fun renameRoomPhotos(estimateId: Long, sheet: com.example.domain.WalkSheet) {
+        val names = sheet.rooms.associate { it.id to it.name.trim() }
+        val old = com.example.data.DeckPlanStore.loadWalkPhotos(estimateId).filter { (_, t) -> names[t.roomId].let { !it.isNullOrBlank() && it != t.label } }
+        if (old.isEmpty()) return
+        tagWalkPhotos(estimateId) { tags -> tags.mapValues { (id, t) -> if (id in old) t.copy(label = names.getValue(t.roomId)) else t } }
+        viewModelScope.launch {
+            old.forEach { (id, t) ->
+                val p = repository.getProjectPhoto(id) ?: return@forEach
+                recaptionPhoto(p, com.example.domain.RoomPhotos.caption(names.getValue(t.roomId), com.example.domain.RoomPhotos.note(p.caption, t.label)))
+            }
+        }
+    }
 
     /** The scope and counts from the walk-through, against what's already on the quote. Changes nothing. */
     suspend fun reviewWalk(estimateId: Long, sheet: com.example.domain.WalkSheet): com.example.domain.WalkResult {

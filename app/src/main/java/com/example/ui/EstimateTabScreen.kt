@@ -1943,18 +1943,27 @@ fun EstimateTabScreen(
         // Held for as long as the window is open, so typing can't land on another quote
         val walkId = remember { activeEstimate.id }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val roomTags by viewModel.walkPhotoTags.collectAsState()
         WalkThroughDialog(
             title = listOf(activeEstimate.clientName, activeEstimate.jobAddress).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { activeEstimate.projectTitle },
             start = remember { viewModel.walkSheet(walkId) },
             onChange = { viewModel.saveWalkSheet(walkId, it) },
+            photos = WalkPhotos(
+                all = state.projectPhotos.filter { it.estimateId == walkId },
+                tags = if (roomTags.first == walkId) roomTags.second else emptyMap(),
+                add = { room, uris, file, done -> viewModel.addRoomPhotos(walkId, room, uris, file, done) },
+                file = { list, room -> viewModel.filePhotosInRoom(walkId, list, room) },
+                note = { photo, note -> viewModel.noteRoomPhoto(walkId, photo, note) }
+            ),
             review = { viewModel.reviewWalk(walkId, it) },
             onAdd = { sheet ->
                 showWalkThrough = false
+                viewModel.renameRoomPhotos(walkId, sheet)
                 viewModel.addWalkToQuote(walkId, sheet) { notes -> if (activeEstimate.id == walkId) scopeNotes = notes }
             },
             onCopy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)); viewModel.notifyMessage("Scope copied.") },
             onNotify = { viewModel.notifyMessage(it) },
-            onClose = { showWalkThrough = false }
+            onClose = { showWalkThrough = false; viewModel.renameRoomPhotos(walkId, viewModel.walkSheet(walkId)) }
         )
     }
 

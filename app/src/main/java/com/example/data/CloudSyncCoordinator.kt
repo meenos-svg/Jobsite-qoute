@@ -555,7 +555,11 @@ class CloudSyncCoordinator(
                 PhotoSyncStatus.STORAGE_PENDING.wireValue
         }
 
+        // A note typed while the picture was uploading wins over the one it started with
+        val typed = localRepository.getProjectPhoto(photo.id) ?: photo
         val updatedPhoto = photo.copy(
+            caption = typed.caption,
+            category = typed.category,
             remotePhotoId = docId,
             storagePath = uploadOutcome.storagePath,
             downloadUrl = uploadOutcome.downloadUrl.orEmpty(),
@@ -565,7 +569,7 @@ class CloudSyncCoordinator(
 
         val fsRes = cloudRepository.upsertJobPhoto(currentUserId, companyId, updatedPhoto)
         if (fsRes.isFailure) {
-            val failedLocal = updatedPhoto.copy(syncStatus = PhotoSyncStatus.ERROR.wireValue)
+            val failedLocal = (localRepository.getProjectPhoto(photo.id) ?: updatedPhoto).copy(syncStatus = PhotoSyncStatus.ERROR.wireValue)
             localRepository.updateProjectPhoto(failedLocal)
             val err = fsRes.exceptionOrNull()!!
             reportPushFailure(err)
@@ -580,7 +584,9 @@ class CloudSyncCoordinator(
     suspend fun updateJobPhotoNow(photo: ProjectPhotoEntity): Result<Unit> = syncMutex.withLock {
         if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
         val docId = CloudDocIds.jobPhotoDocId(photo.remotePhotoId, photo.id)
-        val target = if (photo.remotePhotoId.isBlank()) photo.copy(remotePhotoId = docId) else photo
+        // An upload may have finished while this waited its turn; keep the link it saved
+        val latest = (localRepository.getProjectPhoto(photo.id) ?: photo).copy(caption = photo.caption, category = photo.category)
+        val target = if (latest.remotePhotoId.isBlank()) latest.copy(remotePhotoId = docId) else latest
         val res = cloudRepository.upsertJobPhoto(currentUserId, companyId, target)
         if (res.isFailure) {
             val err = res.exceptionOrNull()!!

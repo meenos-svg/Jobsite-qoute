@@ -5,6 +5,7 @@ import com.example.data.PriceBookItemEntity
 import com.example.domain.DeckCheckResult
 import com.example.domain.RoomPlan
 import com.example.domain.RoomTakeoff
+import com.example.domain.RoomPhotos
 import com.example.domain.WalkBuilder
 import com.example.domain.WalkNotes
 import com.example.domain.WalkNumbers
@@ -48,9 +49,9 @@ class WalkThroughTest {
 
     @Test
     fun blanksAreListedNotGuessed() {
-        val r = WalkBuilder.build(WalkSheet(listOf(room("Kitchen", setOf(Task.FRAMING, Task.DRYWALL, Task.PAINT), F.WALL_FT to "about ten", F.DW_WALLS to yes, F.PT_WALLS to yes))))
+        val r = WalkBuilder.build(WalkSheet(listOf(room("Kitchen", setOf(Task.FRAMING, Task.DRYWALL, Task.PAINT), F.WALL_FT to "a good stretch", F.DW_WALLS to yes, F.PT_WALLS to yes))))
         val all = r.needed.joinToString("\n")
-        listOf("room size", "wall height", "2x4 or 2x6", "can't read \"about ten\"", "tape and finish hours", "paint hours").forEach { assertTrue("$it in $all", all.contains(it)) }
+        listOf("room size", "wall height", "2x4 or 2x6", "can't read \"a good stretch\"", "tape and finish hours", "paint hours").forEach { assertTrue("$it in $all", all.contains(it)) }
         assertTrue(r.additions.all { it.itemName.startsWith("Labor: ") && WalkBuilder.NO_HOURS in it.verificationNote })
         assertNull(r.roomPlan); assertNull(r.framePlan)
     }
@@ -100,7 +101,8 @@ class WalkThroughTest {
         assertEquals(12.5, WalkNumbers.feet("twelve and a half feet")!!, 0.001); assertEquals(22.0, WalkNumbers.feet("twenty two")!!, 0.0)
         assertEquals(12.0 to 14.0, WalkNumbers.size("twelve by fourteen")); assertEquals(12.0 to 14.5, WalkNumbers.size("12’ × 14’6”"))
         assertEquals(36 to 60, WalkNumbers.inches("36 x 60 in"))
-        listOf("1214", "about 12", "12x", "big").forEach { assertNull(it, WalkNumbers.size(it)) }
+        assertEquals(12.0, WalkNumbers.feet("bout 12'")!!, 0.0); assertEquals(12.0 to 14.0, WalkNumbers.size("12ish x 14"))
+        listOf("1214", "12x", "big", "12 or 14").forEach { assertNull(it, WalkNumbers.size(it)) }
         assertNull(WalkNumbers.count("2.5")); assertEquals(1200.0, WalkNumbers.number("\$1,200")!!, 0.0)
     }
 
@@ -171,5 +173,121 @@ class WalkThroughTest {
         assertEquals("", say("use 4 by 8 sheets in the garage").sheet.rooms.last()[F.SIZE])
         val r = say("kitchen 12 by 14", "actually it's 12 by 15")
         assertEquals("12 x 15", r.sheet.rooms.single()[F.SIZE]); assertTrue(r.filled.single().contains("12 x 14 changed to 12 x 15"))
+    }
+
+    // ---- how it really gets said ----
+
+    /** One line of talk in an open room, and the boxes it should fill (nothing more). */
+    private fun check(said: String, want: Map<F, String>, tasks: Set<Task>? = null, asks: String? = null, spacing: String = "") {
+        val r = WalkTalk.fill(WalkSheet().addRoom("Bedroom"), 0, said)
+        val b = r.sheet.rooms.first()
+        val got = b.boxes.mapKeys { F.valueOf(it.key) }
+        assertEquals("\"$said\" asks ${r.asks}", want, got)
+        if (tasks != null) assertEquals(said, tasks, b.tasks)
+        assertEquals(said, spacing, r.sheet[WalkSheet.Job.SPACING])
+        if (asks == null) assertEquals("\"$said\"", emptyList<String>(), r.asks.filterNot { it.startsWith("You said") })
+        else assertTrue("\"$said\" -> ${r.asks}", r.asks.any { it.contains(asks) })
+        assertEquals(said, b.notes)
+    }
+
+    @Test
+    fun jobsiteTalkForFraming() {
+        val f = setOf(Task.FRAMING)
+        check("bout 12 foot, 2 bys, 16 center", mapOf(F.WALL_FT to "12"), f, asks = "2x4 or 2x6", spacing = "16")
+        check("bout twelve foot two bys sixteen center", mapOf(F.WALL_FT to "12"), f, asks = "2x4 or 2x6", spacing = "16")
+        check("frame me up a 12 foot wall two by fours 16 on center", mapOf(F.WALL_FT to "12", F.STUD to "2x4"), f, spacing = "16")
+        check("wall's gotta be framed, 10 foot wall, to buy sixes, 24 OC", mapOf(F.WALL_FT to "10", F.STUD to "2x6"), f, spacing = "24")
+        check("frame a wall 14 foot long 8 foot tall 1 opening 2 by force", mapOf(F.WALL_FT to "14", F.HEIGHT to "8", F.WALL_OPENINGS to "1", F.STUD to "2x4"), f)
+        check("need to frame a wall 10 foot 6 long", mapOf(F.WALL_FT to "10.5"), f)
+        check("sister 4 studs", mapOf(F.FIX_STUDS to "4"), f)
+        check("12 foot wall", emptyMap(), emptySet(), asks = "how long or how high")
+    }
+
+    @Test
+    fun jobsiteTalkForDrywallAndPaint() {
+        val y = yes
+        check("rock the walls and the lid", mapOf(F.DW_WALLS to y, F.DW_CEILING to y), setOf(Task.DRYWALL))
+        check("hang sheet rock on the lid", mapOf(F.DW_CEILING to y), setOf(Task.DRYWALL))
+        check("rock and paint the walls", mapOf(F.DW_WALLS to y, F.PT_WALLS to y), setOf(Task.DRYWALL, Task.PAINT))
+        check("walls and lid need rock", mapOf(F.DW_WALLS to y, F.DW_CEILING to y), setOf(Task.DRYWALL))
+        check("pain the walls no trim", mapOf(F.PT_WALLS to y), setOf(Task.PAINT))
+        check("ain't doing the ceiling just rock the walls", mapOf(F.DW_WALLS to y), setOf(Task.DRYWALL))
+        check("use 5/8 rock on the lid 4 by 12 sheets", mapOf(F.DW_CEILING to y), setOf(Task.DRYWALL))
+        check("40 square feet of patch, 6 hours taping", mapOf(F.DW_PATCH to "40", F.DW_HOURS to "6"), setOf(Task.DRYWALL))
+        check("two by four wall, twelve foot, sheetrock both sides", mapOf(F.STUD to "2x4", F.WALL_FT to "12", F.DW_NEW_WALL to y), setOf(Task.FRAMING, Task.DRYWALL))
+        check("mud and tape 12 hours", mapOf(F.DW_HOURS to "12"), setOf(Task.DRYWALL))
+        check("trim's gotta get painted", mapOf(F.PT_TRIM to y), setOf(Task.PAINT))
+        check("two days of taping", emptyMap(), asks = "how many hours")
+    }
+
+    @Test
+    fun jobsiteTalkForSizes() {
+        check("12 buy 14 ate foot lid", mapOf(F.SIZE to "12 x 14", F.HEIGHT to "8"))
+        check("bout 12 by 14, 8 footers for walls", mapOf(F.SIZE to "12 x 14"), asks = "8 foot")
+        check("twelve by fourteen by eight", mapOf(F.SIZE to "12 x 14", F.HEIGHT to "8"))
+        check("the room's 14 foot 6 by 11 foot 3", mapOf(F.SIZE to "14.5 x 11.25"))
+        check("ceiling's 7 foot 6", mapOf(F.HEIGHT to "7.5"))
+        check("12 by 14 foot 2 windows", mapOf(F.SIZE to "12 x 14", F.WINDOWS to "2"))
+        check("tub is 30 by 60", emptyMap(), asks = "in the notes")
+        check("15 6 by 20", emptyMap(), asks = "feet and inches")
+        check("there's a 3 foot by 3 foot hole in the rock", emptyMap(), asks = "how many sq ft of patch")
+        check("window's 3 foot by 5 foot", mapOf(F.WINDOW_SIZE to "36x60"))
+        check("replace 2 windows 36 by 48", mapOf(F.WINDOW_SIZE to "36x48", F.NEW_WINDOWS to "2"))
+        check("12 14", emptyMap(), asks = "is that the room, 12 x 14?")
+        check("10 or 12 foot ceilings", emptyMap(), asks = "which one")
+        check("12 and change by 14", emptyMap(), asks = "exact number")
+        check("12 by 14 no make that 12 by 16", mapOf(F.SIZE to "12 x 16"))
+        check("8 foot no wait 9 foot ceilings", mapOf(F.HEIGHT to "9"))
+        val r = WalkTalk.fill(WalkSheet().addRoom("Room"), 0, "it's bout 12 by 14")
+        assertTrue(r.asks.toString(), r.asks.single().contains("Measure it"))
+    }
+
+    @Test
+    fun jobsiteTalkForDoorsFloorsAndTearOut() {
+        check("hang 2 2-8 doors", mapOf(F.NEW_DOORS to "2", F.DOOR_WIDTH to "32"), setOf(Task.OPENINGS))
+        check("slap in a three oh exterior door", mapOf(F.NEW_DOORS to "1", F.DOOR_WIDTH to "36", F.DOOR_KIND to "exterior"), setOf(Task.OPENINGS))
+        check("needs a couple new windows", mapOf(F.NEW_WINDOWS to "2"), setOf(Task.OPENINGS))
+        check("got a few windows", emptyMap(), emptySet(), asks = "How many windows")
+        check("yank the old carpet and put down vinyl plank", mapOf(F.TEAR_WHAT to "old carpet", F.FLOOR_KIND to "lvp"), setOf(Task.TEAR_OUT, Task.FLOOR))
+        check("rip up carpet lay hardwood", mapOf(F.TEAR_WHAT to "carpet", F.FLOOR_KIND to "hardwood"), setOf(Task.TEAR_OUT, Task.FLOOR))
+        check("need a door 36 inch wide", mapOf(F.NEW_DOORS to "1", F.DOOR_WIDTH to "36"), setOf(Task.OPENINGS))
+        check("gut it", emptyMap(), setOf(Task.TEAR_OUT), asks = "What all comes out")
+        check("tare out the rock", mapOf(F.TEAR_WHAT to "drywall"), setOf(Task.TEAR_OUT))
+        val m = say("master bath bout 8 by 10 gut it. half bath 5 by 5, paint the walls")
+        assertEquals(listOf("Master bath", "Half bath"), m.sheet.rooms.map { it.name })
+        assertEquals("8 x 10", m.sheet.rooms[0][F.SIZE]); assertEquals("5 x 5", m.sheet.rooms[1][F.SIZE])
+    }
+
+    @Test
+    fun properAndBrokenEnglishFillTheSameBoxes() {
+        listOf(
+            "Frame a new wall that is 12 feet long and 8 feet high, with 2x4 studs at 16 inches on center and 1 opening." to "wall bout 12 foot, 8 foot tall, two by fours, 16 center, 1 opening",
+            "The room is 12 feet by 14 feet with 9 foot ceilings." to "12 by 14 9 foot lid",
+            "Please hang new drywall on the walls and the ceiling." to "rock the walls n lid",
+            "Remove the old carpet and install vinyl plank flooring." to "yank old carpet, put down vinyl",
+            "Install 2 new 32 inch interior doors." to "slap in 2 2-8 interior doors",
+            "Paint the walls and the trim. Do not paint the ceiling." to "paint walls n trim, ain't doing no lid"
+        ).forEach { (proper, broken) ->
+            fun hear(t: String) = WalkTalk.fill(WalkSheet().addRoom("Bedroom"), 0, t).let { r ->
+                r.sheet.rooms.single().let { Triple(it.tasks, it.boxes.mapValues { (_, v) -> v.removePrefix("the ") }, r.sheet[WalkSheet.Job.SPACING]) } }
+            assertTrue(proper, hear(proper).second.isNotEmpty())
+            assertEquals("$proper / $broken", hear(proper), hear(broken))
+        }
+    }
+
+    @Test
+    fun roomPicturesKeepTheirNoteWhenTheRoomIsRenamed() {
+        assertEquals("Kitchen: rot under the window", RoomPhotos.caption("Kitchen", " rot under the window "))
+        assertEquals("Kitchen", RoomPhotos.caption("Kitchen", ""))
+        assertEquals("rot", RoomPhotos.note("Kitchen: rot", "Kitchen"))
+        assertEquals("", RoomPhotos.note("Kitchen", "Kitchen"))
+        assertEquals("Bedroom 2: rot", RoomPhotos.note("Bedroom 2: rot", "Bedroom"))
+        assertEquals("rot", RoomPhotos.note("rot", null))
+        val tags = mapOf(4L to RoomPhotos.Tag("a", "Hall, up"), 9L to RoomPhotos.Tag("b", ""))
+        assertEquals(tags, RoomPhotos.parse(RoomPhotos.encode(tags)))
+        assertTrue(RoomPhotos.parse("").isEmpty())
+        val old = WalkSheet.parse("room\tHall\nroom\tDen").withIds()
+        assertEquals(2, old.rooms.map { it.id }.filter { it.isNotBlank() }.toSet().size)
+        assertEquals(old, WalkSheet.parse(old.encode()).withIds())
     }
 }

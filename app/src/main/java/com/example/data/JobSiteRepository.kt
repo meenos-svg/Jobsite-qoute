@@ -179,6 +179,8 @@ class JobSiteRepository(
     suspend fun getAllProjectPhotosSnapshot(): List<ProjectPhotoEntity> =
         projectPhotoDao.getAllPhotosSnapshot()
 
+    suspend fun getProjectPhoto(id: Long): ProjectPhotoEntity? = projectPhotoDao.getPhotoById(id)
+
     suspend fun getProjectPhotoByRemoteId(remotePhotoId: String): ProjectPhotoEntity? =
         projectPhotoDao.getPhotoByRemoteId(remotePhotoId)
 

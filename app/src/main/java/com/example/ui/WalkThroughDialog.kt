@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.ProjectPhotoEntity
 import com.example.domain.DeckPlan
 import com.example.domain.DoorPlan
 import com.example.domain.FloorPlan
@@ -79,7 +80,8 @@ fun WalkThroughDialog(
     onAdd: (WalkSheet) -> Unit,
     onCopy: (String) -> Unit,
     onNotify: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    photos: WalkPhotos
 ) {
     var heard by remember { mutableStateOf<(String) -> Unit>({}) }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -96,7 +98,7 @@ fun WalkThroughDialog(
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            WalkThroughContent(title, start, onChange, review, onAdd, onCopy, onClose, listen, Modifier.systemBarsPadding().imePadding())
+            WalkThroughContent(title, start, onChange, review, onAdd, onCopy, onClose, listen, Modifier.systemBarsPadding().imePadding(), photos)
         }
     }
 }
@@ -112,7 +114,8 @@ internal fun WalkThroughContent(
     onClose: () -> Unit,
     /** Opens the phone's voice typing and hands back what it heard. */
     listen: ((String) -> Unit) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    photos: WalkPhotos = WalkPhotos()
 ) {
     var sheet by remember { mutableStateOf(start) }
     var open by remember { mutableIntStateOf(if (start.rooms.isEmpty()) -1 else 0) }
@@ -121,10 +124,11 @@ internal fun WalkThroughContent(
     // Boxes keep their own text while you type; a new number here makes them read the sheet again
     var reload by remember { mutableIntStateOf(0) }
     fun set(s: WalkSheet) { sheet = s; onChange(s) }
+    val camera = rememberRoomCamera(photos) { sheet }
     fun heard(text: String) {
         val r = WalkTalk.fill(sheet, open, text)
         val at = r.sheet.rooms.getOrNull(r.room)?.name.orEmpty()
-        talked = Talked(sheet, if (r.filled.isEmpty()) "No box matched. What you said is in the notes for $at." else r.filled.joinToString("\n"))
+        talked = Talked(sheet, if (r.filled.isEmpty()) "No box matched. What you said is in the notes for $at." else r.filled.joinToString("\n"), r.asks)
         set(r.sheet); open = r.room; reload++
     }
 
@@ -145,7 +149,8 @@ internal fun WalkThroughContent(
                     // keyed by place and count, so removing a room doesn't leave its half-typed text in the next one
                     androidx.compose.runtime.key(i, sheet.rooms.size, reload) {
                         RoomCard(r, open == i, onToggle = { open = if (open == i) -1 else i }, onChange = { set(sheet.withRoom(i, it)) },
-                            onRemove = { set(sheet.copy(rooms = sheet.rooms.filterIndexed { j, _ -> j != i })); open = -1 })
+                            onRemove = { set(sheet.copy(rooms = sheet.rooms.filterIndexed { j, _ -> j != i })); open = -1 },
+                            pictures = photos.inRoom(r)) { RoomPictures(r, sheet, photos, camera) }
                     }
                 }
                 AddRoom(first = sheet.rooms.isEmpty()) { kind -> set(sheet.addRoom(kind)); open = sheet.rooms.lastIndex }
@@ -154,7 +159,10 @@ internal fun WalkThroughContent(
             HorizontalDivider()
             talked?.let { t ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.filled, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).heightIn(max = 140.dp).verticalScroll(rememberScrollState()).testTag("walk_filled"))
+                    Column(Modifier.weight(1f).heightIn(max = 180.dp).verticalScroll(rememberScrollState()).testTag("walk_filled")) {
+                        t.asks.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }
+                        Text(t.filled, style = MaterialTheme.typography.bodySmall)
+                    }
                     TextButton(onClick = { set(t.before); if (open !in t.before.rooms.indices) open = t.before.rooms.lastIndex; reload++; talked = null }) { Text("Undo") }
                     TextButton(onClick = { talked = null }) { Text("OK") }
                 }
@@ -180,7 +188,8 @@ private fun AddRoom(first: Boolean, onAdd: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onChange: (WalkSheet.Room) -> Unit, onRemove: () -> Unit) {
+private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onChange: (WalkSheet.Room) -> Unit, onRemove: () -> Unit,
+    pictures: List<ProjectPhotoEntity>, pictureStrip: @Composable () -> Unit) {
     var sure by remember { mutableStateOf(false) }
     @Composable fun RowScope.box(f: F, read: (String) -> Any?) = WalkBox(f.label, r[f], Modifier.weight(1f), read) { onChange(r.with(f, it)) }
     @Composable fun chip(f: F) = FilterChip(r.on(f), { onChange(r.toggle(f)) }, label = { Text(f.label) })
@@ -197,13 +206,15 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, onToggle: () -> Unit, onC
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (!open) Text(listOfNotNull(r[F.SIZE].ifBlank { null }, r.tasks.joinToString(", ") { it.label }.ifBlank { null }).joinToString(" • ").ifBlank { "Nothing yet" },
+                    if (!open) Text(listOfNotNull(r[F.SIZE].ifBlank { null }, r.tasks.joinToString(", ") { it.label }.ifBlank { null },
+                        if (pictures.isEmpty()) null else if (pictures.size == 1) "1 picture" else "${pictures.size} pictures").joinToString(" • ").ifBlank { "Nothing yet" },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(if (open) "Close" else "Open", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
             if (!open) return@Column
             WalkBox("Name", r.name, Modifier.fillMaxWidth(), ::words) { onChange(r.copy(name = it)) }
+            pictureStrip()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.SIZE) { WalkNumbers.size(it) }; box(F.HEIGHT, feet) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { box(F.DOORS, count); box(F.WINDOWS, count) }
 
@@ -296,7 +307,7 @@ private fun JobCard(sheet: WalkSheet, onChange: (WalkSheet) -> Unit) {
 }
 
 /** What the last talk filled in, and the sheet from before it for Undo. */
-private class Talked(val before: WalkSheet, val filled: String)
+private class Talked(val before: WalkSheet, val filled: String, val asks: List<String>)
 
 /** One box. [read] returns null when what's typed can't be used; the box says so and keeps the text. */
 @Composable
