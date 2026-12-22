@@ -69,7 +69,6 @@ import com.example.R
 import com.example.data.EstimateEntity
 import com.example.data.GlobalSettings
 import com.example.domain.ClientNotes
-import com.example.domain.ClientProposalRow
 import com.example.domain.EstimateCalculation
 import com.example.domain.EstimateCalculator
 import com.example.domain.JobChangeOrdersSummary
@@ -124,7 +123,7 @@ fun ProposalPreviewToolbarCard(
                         text = if (summaryTotalMode) {
                             "Shows scope narrative, grouped category subtotals, payment schedule & grand total — hides unit prices & quantities."
                         } else {
-                            "Shows item names, quantities, units & approved Change Orders — hides labor hours, hourly rates & markups."
+                            "Shows each section's cost, item numbers, quantities & approved Change Orders. Labor is one lump per section; hourly rates & markups stay hidden."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -271,7 +270,7 @@ fun ProposalPreviewToolbarCard(
 /**
  * Pure, spotless client-facing proposal document card.
  * Strictly excludes internal admin controls, edit buttons, margin badges, profit percentages,
- * labor hours, hourly labor rates, and material/labor cost splits.
+ * and hourly labor rates. Prices show per section only, never next to an item.
  */
 @Composable
 fun ClientProposalDocumentCard(
@@ -462,6 +461,11 @@ fun ClientProposalDocumentCard(
                     }
                 }
 
+                // Cost by section, up top with the summary (Summary Total mode lists the same totals in its own table below)
+                if (!showSummaryTotal && calculation.lines.isNotEmpty()) {
+                    ClientSectionCosts(calculation)
+                }
+
                 // Project Description / Detailed Scope of Work Narrative (pure read-only — NO inline edit button)
                 val detailedScope = com.example.domain.ScopeFreshness.forDisplay(
                     estimate?.proposalScopeNarrative.orEmpty(),
@@ -549,7 +553,7 @@ fun ClientProposalDocumentCard(
                             }
                         }
                     } else {
-                        // ITEMIZED SCOPE MODE: name, qty, labor hours & labor $ (marked up), line total — never cost, hourly rate or markup %
+                        // ITEMIZED SCOPE MODE: per section, each item's number and qty, then one materials lump and one labor lump — never an item's price, cost, hourly rate or markup %
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -565,125 +569,91 @@ fun ClientProposalDocumentCard(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "LINE TOTAL",
+                                text = "PRICE",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.End
                             )
                         }
 
-                        calculation.clientProposalRows.forEach { row ->
-                            when (row) {
-                                is ClientProposalRow.ItemizedRow -> {
-                                    val line = row.line
-                                    val i = line.item
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                        calculation.clientSections.forEach { section ->
+                            val group = section.group
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = group.category,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = EstimateCalculator.formatCurrency(group.clientGroupTotal),
+                                    style = MonoNumberMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                            section.visibleLines.forEach { line ->
+                                val i = line.item
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(text = i.itemName, style = MaterialTheme.typography.bodyMedium)
+                                        i.clientItemNumber?.let { number ->
                                             Text(
-                                                text = i.itemName,
-                                                style = MaterialTheme.typography.titleSmall
+                                                text = "Item # $number",
+                                                style = MonoNumberSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.testTag("proposal_line_item_number_${i.id}")
                                             )
+                                        }
+                                        Text(
+                                            text = "${line.billedQty} ${i.unit}",
+                                            style = MonoNumberSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (i.needsVerification) {
                                             Text(
-                                                text = buildString {
-                                                    append(i.category)
-                                                    if (i.needsVerification) append(" • Subject to site verification")
-                                                },
+                                                text = "Subject to site verification",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            Text(
-                                                text = "${line.billedQty} ${i.unit} • Materials " +
-                                                    EstimateCalculator.formatCurrency(line.clientMaterialTotal),
-                                                style = MonoNumberSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = "Labor ${EstimateCalculator.formatDecimal(i.laborHours)} hrs • " +
-                                                    EstimateCalculator.formatCurrency(line.clientLaborTotal),
-                                                style = MonoNumberSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.testTag("proposal_line_labor_${i.id}")
-                                            )
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = EstimateCalculator.formatCurrency(line.clientLineTotal),
-                                            style = MonoNumberMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.End
-                                        )
-                                    }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                                is ClientProposalRow.GroupedRollupRow -> {
-                                    val group = row.group
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "${group.category} (Grouped Scope)",
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                                                )
-                                                Text(
-                                                    text = "Complete category scope package",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    text = "Labor ${EstimateCalculator.formatDecimal(group.totalLaborHours)} hrs • " +
-                                                        EstimateCalculator.formatCurrency(group.clientLaborTotal),
-                                                    style = MonoNumberSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = EstimateCalculator.formatCurrency(group.clientGroupTotal),
-                                                style = MonoNumberMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
                                         }
                                     }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp)
-                                .testTag("proposal_labor_total_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Labor total",
-                                    style = MaterialTheme.typography.titleSmall
+                            if (section.hiddenCount > 0) {
+                                ClientAmountRow(
+                                    title = "${group.category} (Grouped Scope)",
+                                    detail = "1 package",
+                                    amount = ""
                                 )
-                                Text(
-                                    text = "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs • included above",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            if (group.clientMaterialTotal.signum() > 0) {
+                                ClientAmountRow(
+                                    title = "Materials for this section",
+                                    detail = null,
+                                    amount = EstimateCalculator.formatCurrency(group.clientMaterialTotal)
                                 )
                             }
-                            Text(
-                                text = EstimateCalculator.formatCurrency(calculation.clientLaborTotal),
-                                style = MonoNumberMedium.copy(fontWeight = FontWeight.SemiBold)
-                            )
+                            if (section.hasLabor) {
+                                ClientAmountRow(
+                                    title = "Labor for this section",
+                                    detail = "${EstimateCalculator.formatDecimal(group.totalLaborHours)} hrs",
+                                    amount = EstimateCalculator.formatCurrency(group.clientLaborTotal),
+                                    modifier = Modifier.testTag("proposal_section_labor_${group.category}")
+                                )
+                            }
                         }
                     }
                 }
@@ -1237,6 +1207,52 @@ private fun ClientFormattedScopeNarrative(narrative: String) {
                 }
             }
         }
+    }
+}
+
+/** "COST BY SECTION": what each section of the job costs, with its materials and labor. Adds up to the pre-tax subtotal. */
+@Composable
+private fun ClientSectionCosts(calculation: EstimateCalculation) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.testTag("proposal_section_costs")
+    ) {
+        Text(
+            text = "COST BY SECTION",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        calculation.categoryGroups.forEach { g ->
+            ClientAmountRow(
+                title = g.category,
+                detail = "Materials ${EstimateCalculator.formatCurrency(g.clientMaterialTotal)} • " +
+                    "Labor ${EstimateCalculator.formatCurrency(g.clientLaborTotal)}",
+                amount = EstimateCalculator.formatCurrency(g.clientGroupTotal)
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        ClientAmountRow(
+            title = "Subtotal before tax",
+            detail = null,
+            amount = EstimateCalculator.formatCurrency(calculation.subtotalBeforeTax)
+        )
+    }
+}
+
+@Composable
+private fun ClientAmountRow(title: String, detail: String?, amount: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            if (detail != null) {
+                Text(text = detail, style = MonoNumberSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(text = amount, style = MonoNumberMedium.copy(fontWeight = FontWeight.SemiBold))
     }
 }
 

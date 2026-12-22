@@ -82,7 +82,6 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.EstimateStatus
-import com.example.domain.ClientProposalRow
 import com.example.domain.EstimateCalculator
 import com.example.domain.ProposalExporter
 import com.example.ui.theme.MonoNumberLarge
@@ -306,7 +305,7 @@ fun ProposalTabScreen(
                         showClientPreviewDialog = true
                     }
                 },
-                onExportCsv = {
+                onExportCsv = guarded {
                     val slug = (estimate?.projectTitle ?: "jobsite_quote")
                         .lowercase()
                         .replace(Regex("[^a-z0-9]+"), "_")

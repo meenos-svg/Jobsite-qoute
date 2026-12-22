@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   D, toNum, computeBilledQty, calculateEstimate, summarizeChangeOrders, paymentSchedule,
   folderFor, daysUntilExpiry, calculatePnl, settingsFromCompany,
-  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours,
+  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice,
 } from '../js/calc.js';
 
 const money = (v) => toNum(v).toFixed(2);
@@ -32,6 +32,31 @@ test('estimate totals match EstimateCalculatorTest', () => {
   // client rows add up exactly to the pre-tax subtotal
   const clientSum = r.lines.reduce((a, l) => a + l.clientLineTotal, 0n);
   assert.equal(clientSum, r.subtotalBeforeTax);
+});
+
+test('sections lump labor and add up to the subtotal, hidden items included', () => {
+  const items = [
+    { category: 'Framing', itemName: '2x4x8 Stud', qty: 12, wastePct: 10, unitMaterialCost: 4, laborHours: 2, matchedSkuCode: '00006014' },
+    { category: 'Framing', itemName: 'Nails', qty: 1, wastePct: 0, unitMaterialCost: 50, laborHours: 1, hiddenInClientProposal: true },
+    { category: ' ', itemName: 'Cleanup', qty: 1, wastePct: 0, unitMaterialCost: 0, laborHours: 3 },
+  ];
+  const r = calculateEstimate(items, { hourlyLaborRate: 100, emergencyRateMultiplier: 1, materialMarkupPct: 10, laborMarkupPct: 20, taxRatePct: 10, taxMaterialsOnly: true });
+  assert.deepEqual(r.sections.map((s) => s.category), ['Framing', 'General']);
+  const [framing, general] = r.sections;
+  assert.equal(framing.laborHours, 3);
+  assert.equal(money(framing.clientLaborTotal), '360.00');
+  assert.equal(framing.visibleLines.length, 1);
+  assert.equal(framing.hiddenCount, 1);
+  assert.equal(money(framing.clientMaterialTotal), '116.60');
+  assert.equal(money(general.clientTotal), '360.00');
+  r.sections.forEach((s) => assert.equal(s.clientMaterialTotal + s.clientLaborTotal, s.clientTotal));
+  assert.equal(framing.clientTotal + general.clientTotal, r.subtotalBeforeTax);
+});
+
+test('client item number skips our own codes', () => {
+  assert.equal(clientItemNumber({ matchedSkuCode: ' 00006014 ' }), '00006014');
+  assert.equal(clientItemNumber({ matchedSkuCode: 'CUSTOM-4F2A' }), '');
+  assert.equal(clientItemNumber({}), '');
 });
 
 test('emergency multiplier', () => {
@@ -160,8 +185,22 @@ test('old and missing prices are found; labor-only lines are fine', () => {
   const now = 1_800_000_000_000;
   const book = [{ lowes_item_number: 'A', unit_price: 5, lastUpdatedMs: now - 15 * 86400000 }, { lowes_item_number: 'B', unit_price: 5, lastUpdatedMs: now }];
   const lines = [{ id: 1, unitMaterialCost: 5, matchedSkuCode: 'A' }, { id: 2, unitMaterialCost: 5, matchedSkuCode: 'B' },
-    { id: 3, unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
+    { id: 3, itemName: 'Labor: painting', unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
   assert.deepEqual(oldPriceLines(lines, book, now).map((o) => o.line.id), [1, 4]);
+});
+
+test('a forgotten $ is caught even when the line has labor', () => {
+  const why = (itemName, x = {}) => missingPrice({ itemName, unit: 'each', unitMaterialCost: 0, laborHours: 4, ...x });
+  assert.equal(why('32x80 Steel Entry Door'), 'labor only, no material price');
+  assert.equal(why('32x80 Steel Entry Door', { laborHours: 0 }), 'no price');
+  assert.equal(why('32x80 Steel Entry Door', { unitMaterialCost: 279 }), '');
+  assert.equal(why('Labor: hang doors and set windows'), '');
+  assert.equal(why('Tape and finish'), '');
+  assert.equal(why('Selective Bathroom Demolition & Debris Haul-Off'), '');
+  assert.equal(why('Crew', { unit: 'hours' }), '');
+  // An item number or the walk-through's own note says it has something to buy, whatever the name says
+  assert.equal(why('Paint, 5 gal', { matchedSkuCode: '00012345' }), 'labor only, no material price');
+  assert.equal(why('Replace smoke detector', { verificationNote: 'From the walk-through. NO PRICE YET.' }), 'labor only, no material price');
 });
 
 test('hours clocked onto a change order fill in its labor', () => {

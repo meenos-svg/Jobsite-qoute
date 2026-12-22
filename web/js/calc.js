@@ -154,6 +154,12 @@ const NON_TAXABLE = [
 ];
 export const isNonTaxable = (name) => NON_TAXABLE.some((r) => r.test(String(name || '').toLowerCase()));
 
+/** Store SKU / item number for the client's copy. Our own CUSTOM-XXXX codes mean nothing in a store, so they stay off. */
+export const clientItemNumber = (item) => {
+  const id = String(item?.matchedSkuCode || '').trim();
+  return /^custom-/i.test(id) ? '' : id;
+};
+
 /** Port of EstimateCalculator.calculate. Items use the Firestore line item fields. */
 export function calculateEstimate(items, settings) {
   const hourlyRate = round(mul(D(Math.max(0, settings.hourlyLaborRate)), D(settings.emergencyRateMultiplier)), 2);
@@ -221,18 +227,33 @@ export function calculateEstimate(items, settings) {
     }
   }
 
-  const visible = lines.filter((l) => !l.item.hiddenInClientProposal);
-  const hiddenGroups = {};
-  lines.filter((l) => l.item.hiddenInClientProposal).forEach((l) => {
+  // One section per category. Client prices are per section only, one materials lump and one labor lump, hidden items included
+  const byCategory = new Map();
+  lines.forEach((l) => {
     const cat = (l.item.category || '').trim() || 'General';
-    hiddenGroups[cat] = hiddenGroups[cat] || { category: cat, itemCount: 0, clientGroupTotal: 0n };
-    hiddenGroups[cat].itemCount += 1;
-    hiddenGroups[cat].clientGroupTotal += l.clientLineTotal;
+    if (!byCategory.has(cat)) byCategory.set(cat, []);
+    byCategory.get(cat).push(l);
+  });
+  const sum = (ls, f) => ls.reduce((a, l) => a + l[f], 0n);
+  const sections = [...byCategory].map(([category, ls]) => {
+    const visibleLines = ls.filter((l) => !l.item.hiddenInClientProposal);
+    return {
+      category,
+      lines: ls,
+      visibleLines,
+      hiddenCount: ls.length - visibleLines.length,
+      laborHours: ls.reduce((a, l) => a + safeNonNeg(l.item.laborHours), 0),
+      materialCost: sum(ls, 'lineMaterialCost'),
+      laborCost: sum(ls, 'lineLaborCost'),
+      clientMaterialTotal: sum(ls, 'clientMaterialTotal'),
+      clientLaborTotal: sum(ls, 'clientLaborTotal'),
+      clientTotal: sum(ls, 'clientLineTotal'),
+    };
   });
 
   return {
     lines,
-    clientRows: [...visible.map((l) => ({ type: 'item', line: l })), ...Object.values(hiddenGroups).map((g) => ({ type: 'group', group: g }))],
+    sections,
     totalLaborHours: totalHours,
     effectiveHourlyRate: hourlyRate,
     materialSubtotal: materialSub,
@@ -330,14 +351,28 @@ export function daysUntilExpiry(est, expiresMs, nowMs = Date.now()) {
   return Math.ceil(remaining / DAY_MS);
 }
 
-/** Port of OldPrices: lines with no price or labor at all, and lines tied to a Price Book item older than 14 days. */
+const LABOR_ANYWHERE = /\b(labor|installation|demo|demolition|removal|tear[- ]?(out|off)|haul(ing)?([- ]?(off|away))?|clean[- ]?up|disposal)\b/i;
+const LABOR_FIRST = /^\s*(install|remove|demolish|tear|hang|tape|finish|paint|lay|move|relocate|reframe|frame|repair|patch|prep|protect|clean|sand|set up|reset|replace)\b/i;
+const LABOR_UNITS = ['hr', 'hrs', 'hour', 'hours', 'day', 'days'];
+
+/** Port of OldPrices.missing: why a $0 line looks like a forgotten price, or '' when it's priced or plain labor. */
+export function missingPrice(line) {
+  if (Number(line.unitMaterialCost) > 0) return '';
+  if (!(Number(line.laborHours) > 0)) return 'no price';
+  const name = String(line.itemName || '');
+  const labor = !String(line.matchedSkuCode || '').trim() && !String(line.verificationNote || '').includes('NO PRICE YET.')
+    && (LABOR_UNITS.includes(String(line.unit || '').trim().toLowerCase()) || LABOR_ANYWHERE.test(name) || LABOR_FIRST.test(name));
+  return labor ? '' : 'labor only, no material price';
+}
+
+/** Port of OldPrices: lines with a missing price, and lines tied to a Price Book item older than 14 days. */
 export function oldPriceLines(lines, priceBook, nowMs = Date.now()) {
   const old = new Map(priceBook
     .filter((p) => p.unit_price > 0 && nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS)
     .map((p) => [p.lowes_item_number, p]));
   return lines.flatMap((line) => {
     const cost = Number(line.unitMaterialCost) || 0;
-    if (cost <= 0) return Number(line.laborHours) > 0 ? [] : [{ line, why: 'no price' }];
+    if (cost <= 0) return missingPrice(line) ? [{ line, why: missingPrice(line), missing: true }] : [];
     const item = old.get(line.matchedSkuCode);
     // A price typed on the line itself isn't the Price Book's, so that item's age doesn't matter
     if (!item || Math.abs(item.unit_price - cost) >= 0.005) return [];

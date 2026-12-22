@@ -142,6 +142,7 @@ import com.example.data.ScopeStatus
 import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
+import com.example.domain.OldPrices
 import com.example.domain.ProjectPhotoGalleryOrganizer
 import com.example.domain.TemplateApplyMode
 import com.example.domain.WeatherDelaySeverity
@@ -512,7 +513,8 @@ fun EstimateTabScreen(
                                     onClick = onJumpToPriceBook
                                 )
 
-                                if (state.calculation.unpricedCount > 0) {
+                                val noPrice = remember(state.lineItems) { state.lineItems.filter { OldPrices.missing(it) != null }.map { it.itemName } }
+                                if (noPrice.isNotEmpty()) {
                                     Surface(
                                         onClick = onJumpToPriceBook,
                                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -531,7 +533,8 @@ fun EstimateTabScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
-                                                text = "${state.calculation.unpricedCount} item(s) have $0 unit cost. Tap to refresh prices in Price Book.",
+                                                text = "No price on ${noPrice.take(3).joinToString(", ")}${if (noPrice.size > 3) " and ${noPrice.size - 3} more" else ""}. " +
+                                                    "Type it on the item, or tap to look it up in the Price Book.",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 modifier = Modifier.weight(1f)
@@ -2628,9 +2631,9 @@ private fun EditableLineItemCard(
                             container = MaterialTheme.colorScheme.secondaryContainer,
                             content = MaterialTheme.colorScheme.onSecondaryContainer
                         )
-                        if (item.unitMaterialCost <= 0.0) {
+                        if (OldPrices.missing(item) != null) {
                             StatusChip(
-                                text = "Unpriced",
+                                text = "No price",
                                 container = MaterialTheme.colorScheme.errorContainer,
                                 content = MaterialTheme.colorScheme.onErrorContainer
                             )

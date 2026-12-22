@@ -21,6 +21,7 @@ import com.example.domain.OldPrices
 import com.example.domain.PnlStatusFilter
 import com.example.domain.PnlTimeframeFilter
 import com.example.domain.ProfitLossCalculator
+import com.example.domain.WalkBuilder
 import android.os.Looper
 import com.example.data.GeminiAiService
 import com.example.data.PriceLookupRequest
@@ -164,7 +165,7 @@ class PhillipsAnswersTest {
     @Test
     fun oldAndMissingPricesAreFound() {
         val now = System.currentTimeMillis()
-        val lines = listOf(line(1, 1), line(2, 1, cost = 0.0, hours = 0.0), line(3, 1, cost = 0.0, hours = 2.0), line(4, 1, sku = null))
+        val lines = listOf(line(1, 1), line(2, 1, cost = 0.0, hours = 0.0), line(3, 1, cost = 0.0, hours = 2.0, sku = null).copy(itemName = "Labor: painting"), line(4, 1, sku = null))
         assertEquals(listOf(1L, 2L), OldPrices.find(lines, listOf(bookItem(4.0, now - 15 * day)), now).map { it.line.id })
         assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(4.0, now)), now).map { it.line.id })
         // Says what's wrong; a price typed on the line, or a Price Book item with no price, doesn't flag it
@@ -173,6 +174,46 @@ class PhillipsAnswersTest {
         assertEquals(listOf(2L), OldPrices.find(lines, listOf(bookItem(0.0, now - 15 * day)), now).map { it.line.id })
         val guess = bookItem(4.0, now - 15 * day).copy(sourceNote = "AI Estimate • ${OldPrices.AI_GUESS_NOTE}")
         assertEquals("AI guess, never looked up", OldPrices.find(lines, listOf(guess), now).first().why)
+    }
+
+    @Test
+    fun aForgottenPriceIsCaughtEvenWhenTheLineHasLabor() {
+        fun flag(name: String, hours: Double = 4.0, cost: Double = 0.0, sku: String? = null, unit: String = "each", note: String = "") =
+            OldPrices.missing(line(1, 1, cost = cost, hours = hours, sku = sku).copy(itemName = name, unit = unit, verificationNote = note))
+        val door = flag("32x80 Steel Entry Door")!!
+        assertEquals("labor only, no material price", door.why)
+        assertFalse("could be labor, so no paid lookup puts a price on it", door.canLookUp)
+        assertEquals("no price", flag("32x80 Steel Entry Door", hours = 0.0)!!.why)
+        assertNull(flag("32x80 Steel Entry Door", cost = 279.0))
+        listOf("Labor: hang doors and set windows", "Tape and finish", "Selective Bathroom Demolition & Debris Haul-Off").forEach { assertNull(it, flag(it)) }
+        assertNull(flag("Crew", unit = "hours"))
+        // An item number or the walk-through's own note says it has something to buy, whatever the name says
+        assertTrue(flag("Paint, 5 gal", sku = "00012345")!!.canLookUp)
+        assertTrue(flag("Replace smoke detector", note = "${WalkBuilder.FROM} ${WalkBuilder.NO_PRICE}")!!.canLookUp)
+    }
+
+    @Test
+    fun sharingASentQuoteStillWarnsAboutAMissingPriceButNotAnOldOne() = runBlocking {
+        val now = System.currentTimeMillis()
+        val vm = JobSiteViewModel(repo, GeminiAiService())
+        suspend fun settle(done: suspend () -> Boolean) = withTimeout(10_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(20) }
+        }
+        repo.upsertPriceBookItems(listOf(bookItem(4.0, now - 15 * day)))
+        repo.updateEstimateStatus(1, EstimateStatus.PROPOSAL_SENT)
+        var shared = 0
+        vm.checkPricesThenSend(1) { shared++ }
+        settle { shared == 1 }
+        assertNull(vm.oldPriceWarning.value)
+        repo.updateLineItem(line(10, 1, cost = 0.0, hours = 0.0).copy(itemName = "Custom door"))
+        vm.checkPricesThenSend(1) { shared++ }
+        settle { vm.oldPriceWarning.value != null }
+        val warning = vm.oldPriceWarning.value!!
+        assertEquals(listOf("Custom door: no price"), warning.missing)
+        assertFalse("a sent quote is locked, so nothing to refresh", warning.canRefresh)
+        assertEquals(1, shared)
+        vm.sendWithOldPrices()
+        assertEquals(2, shared)
     }
 
     @Test
@@ -193,7 +234,7 @@ class PhillipsAnswersTest {
         // An old price on the quote asks first, and Send anyway sends it
         vm.updateEstimateStatus(2, EstimateStatus.PROPOSAL_SENT)
         settle { vm.oldPriceWarning.value != null }
-        assertEquals(1, vm.oldPriceWarning.value!!.items.size)
+        assertEquals(1, vm.oldPriceWarning.value!!.old.size)
         assertEquals(EstimateStatus.DRAFT, status(2))
         vm.sendWithOldPrices()
         settle { status(2) == EstimateStatus.PROPOSAL_SENT }

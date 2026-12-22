@@ -65,7 +65,9 @@ import com.example.R
 import com.example.data.AiItemLookupResult
 import com.example.data.ConstructionCategories
 import com.example.data.PriceBookItemEntity
+import com.example.data.EstimateLineItemEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.OldPrices
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
 import java.util.Locale
@@ -592,11 +594,19 @@ fun AddLineItemBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val noPrice = customName.isNotBlank() && OldPrices.missing(
+                            EstimateLineItemEntity(
+                                estimateId = 0, category = customCategory, itemName = customName, qty = 1.0, unit = customUnit, wastePct = 0.0,
+                                unitMaterialCost = customCostText.toDoubleOrNull() ?: 0.0, laborHours = customLaborText.toDoubleOrNull() ?: 0.0
+                            )
+                        ) != null
                         OutlinedTextField(
                             value = customCostText,
                             onValueChange = { customCostText = it },
                             label = { Text("Material Cost ($)") },
-                            supportingText = { Text("Per unit, before markup") },
+                            supportingText = {
+                                if (noPrice) Text("No price yet, goes on at \$0", color = MaterialTheme.colorScheme.error) else Text("Per unit, before markup")
+                            },
                             placeholder = { Text("0.00") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

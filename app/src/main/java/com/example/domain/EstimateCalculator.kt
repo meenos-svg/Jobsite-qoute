@@ -30,17 +30,27 @@ data class CategoryGroupSummary(
     val groupTotal: BigDecimal,
     val clientGroupTotal: BigDecimal = groupTotal,
     val clientLaborTotal: BigDecimal = BigDecimal.ZERO
-)
+) {
+    /** Client price of the section's materials; adds up with [clientLaborTotal] to [clientGroupTotal]. */
+    val clientMaterialTotal: BigDecimal get() = clientGroupTotal.subtract(clientLaborTotal)
+}
 
-sealed interface ClientProposalRow {
-    data class ItemizedRow(val line: CalculatedLineItem) : ClientProposalRow
-    data class GroupedRollupRow(val group: CategoryGroupSummary) : ClientProposalRow
+/**
+ * One section (category) of the client's itemized estimate. Prices are per section only (one materials lump and
+ * one labor lump, hidden items included): an item number next to its own price would give away the markup.
+ */
+data class ClientSection(
+    val group: CategoryGroupSummary,
+    val visibleLines: List<CalculatedLineItem>,
+    val hiddenCount: Int
+) {
+    val hasLabor: Boolean get() = group.totalLaborHours > 0.0 || group.clientLaborTotal.signum() > 0
 }
 
 data class EstimateCalculation(
     val lines: List<CalculatedLineItem>,
     val categoryGroups: List<CategoryGroupSummary>,
-    val clientProposalRows: List<ClientProposalRow> = emptyList(),
+    val clientSections: List<ClientSection> = emptyList(),
     val hiddenLineCount: Int = 0,
     val visibleLineCount: Int = 0,
     val verificationItems: List<EstimateLineItemEntity>,
@@ -220,43 +230,26 @@ object EstimateCalculator {
                 )
             }
 
-        val visibleLines = calculatedLines.filter { !it.item.hiddenInClientProposal }
-        val hiddenLines = calculatedLines.filter { it.item.hiddenInClientProposal }
-        val hiddenRollups = hiddenLines
-            .groupBy { it.item.category.ifBlank { "General" } }
-            .map { (cat, linesInCat) ->
-                val gMat = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.lineMaterialCost) }
-                    .setScale(2, RoundingMode.HALF_UP)
-                val gLab = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.lineLaborCost) }
-                    .setScale(2, RoundingMode.HALF_UP)
-                val gClient = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLineTotal) }
-                    .setScale(2, RoundingMode.HALF_UP)
-                val gClientLabor = linesInCat.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
-                    .setScale(2, RoundingMode.HALF_UP)
-                ClientProposalRow.GroupedRollupRow(
-                    CategoryGroupSummary(
-                        category = cat,
-                        itemCount = linesInCat.size,
-                        totalLaborHours = linesInCat.sumOf { safeNonNegative(it.item.laborHours) },
-                        materialSubtotal = gMat,
-                        laborSubtotal = gLab,
-                        groupTotal = gMat.add(gLab).setScale(2, RoundingMode.HALF_UP),
-                        clientGroupTotal = gClient,
-                        clientLaborTotal = gClientLabor
-                    )
-                )
-            }
-        val clientRows: List<ClientProposalRow> =
-            visibleLines.map { ClientProposalRow.ItemizedRow(it) } + hiddenRollups
+        val sections = groups.map { group ->
+            val (hidden, visible) = calculatedLines
+                .filter { it.item.category.ifBlank { "General" } == group.category }
+                .partition { it.item.hiddenInClientProposal }
+            ClientSection(
+                group = group,
+                visibleLines = visible,
+                hiddenCount = hidden.size
+            )
+        }
+        val hiddenCount = calculatedLines.count { it.item.hiddenInClientProposal }
 
         val verifications = items.filter { it.needsVerification }
 
         return EstimateCalculation(
             lines = calculatedLines,
             categoryGroups = groups,
-            clientProposalRows = clientRows,
-            hiddenLineCount = hiddenLines.size,
-            visibleLineCount = visibleLines.size,
+            clientSections = sections,
+            hiddenLineCount = hiddenCount,
+            visibleLineCount = calculatedLines.size - hiddenCount,
             verificationItems = verifications,
             totalLaborHours = totalHours,
             effectiveHourlyRate = hourlyRate,
