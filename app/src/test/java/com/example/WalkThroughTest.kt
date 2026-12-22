@@ -449,6 +449,19 @@ class WalkThroughTest {
     }
 
     @Test
+    fun plasterPatchesByRoom() {
+        fun room(name: String, vararg b: Pair<F, String>) = WalkSheet.Room(name, boxes = b.associate { it.first.name to it.second })
+        val s = WalkSheet(listOf(room("Living room", F.PLASTER_SPOTS to "4", F.PLASTER_SQFT to "30", F.PLASTER_WITH to "Durabond"),
+            room("Hall", F.PLASTER_SQFT to "10", F.PLASTER_WITH to "Durabond"), room("Kitchen", F.PLASTER_SPOTS to "2", F.PLASTER_WITH to "Mortar"), room("Bath", F.PLASTER_WITH to "Easy Sand 90")))
+        assertEquals(s, WalkSheet.parse(s.encode()))
+        val r = WalkBuilder.build(s)
+        assertTrue(r.scope, "- Patch loose and missing plaster: 4 spots, about 30 sq ft, with Durabond" in r.scope)
+        val lines = r.additions.filter { "Plaster" in it.itemName }
+        assertEquals(listOf("Plaster patch, Durabond" to 40.0, "Plaster patch, Mortar (by the spot)" to 2.0), lines.map { it.itemName to it.qty })
+        assertTrue(lines.all { it.unitMaterialCost == 0.0 } && "Bath: how much plaster to patch" in r.needed)
+    }
+
+    @Test
     fun roughOpeningsFollowHisRule() {
         // 32 + 1/8 each side + 3/4 each side + 1/4
         assertEquals("34", DoorRough.tape(DoorRough.width(32))); assertEquals("82 1/2", DoorRough.tape(DoorRough.height(80)))

@@ -183,7 +183,8 @@ data class WalkSheet(
         /** Filled by Talk only; [Room.foldDoors] moves them onto the doors. */
         DOOR_HEIGHT("Door height (in)"), DOOR_SWING("Door swing"), DOOR_OPENS("Door opens"),
         NEW_WINDOWS("New windows"), WINDOW_SIZE("Window W x H (in)"), HANG_HOURS("Hang and set hours"),
-        FLOOR_KIND("Floor"), FLOOR_BASE("New baseboard"), FLOOR_HOURS("Floor laying hours")
+        FLOOR_KIND("Floor"), FLOOR_BASE("New baseboard"), FLOOR_HOURS("Floor laying hours"),
+        PLASTER_SPOTS("Plaster spots to patch"), PLASTER_SQFT("About how many sq ft"), PLASTER_WITH("Patch plaster with")
     }
 
     /** Whole-job boxes. */
@@ -266,6 +267,8 @@ data class WalkSheet(
             "Lights" to "light", "Gas stove or heater" to "gas stove or heater", "Baseboard heater" to "baseboard heater", "Thermostat" to "thermostat", "Window trim" to "window trim",
             "Threshold" to "threshold", "Loose pipe or wire" to "loose pipe or wire")
         val ELECTRICAL = setOf("outlet", "outlet cover", "switch", "switch cover", "smoke detector", "light", "baseboard heater", "thermostat")
+        /** What he patches plaster with. */
+        val PLASTER = listOf("Mortar", "Durabond", "Easy Sand 90")
         fun one(thing: String): String = THINGS[thing] ?: thing.trim().lowercase(Locale.US)
         fun newLine(thing: String) = "New ${one(thing)}"
         fun removeLine(thing: String) = "Remove ${one(thing)}"
@@ -428,6 +431,8 @@ object WalkBuilder {
         }.toMap()
         val ownCosts = ownOn.groupBy(::ownKey).mapValues { (_, g) -> g.mapNotNull { WalkNumbers.number(it.cost) }.distinct() }
         val ownLines = mutableListOf<ProposedScopeAddition>()
+        /** Plaster patches: with what, counted how, how much. */
+        val plaster = mutableListOf<Triple<String, String, Double>>()
 
         sheet.rooms.forEach { r ->
             val here = mutableListOf<String>()
@@ -472,6 +477,15 @@ object WalkBuilder {
                 if (l.missing > 0) here += "Install ${some(l.missing, thing)} (missing)"
                 if (l.replace > 0) here += "Replace ${some(l.replace, thing)}"
                 if (l.remove > 0) here += "Remove ${some(l.remove, thing)}"
+            }
+            if (listOf(WalkSheet.F.PLASTER_SPOTS, WalkSheet.F.PLASTER_SQFT, WalkSheet.F.PLASTER_WITH).any { r[it].isNotBlank() }) {
+                val spots = read(WalkSheet.F.PLASTER_SPOTS) { WalkNumbers.count(it) }?.takeIf { it > 0 }
+                val area = read(WalkSheet.F.PLASTER_SQFT) { WalkNumbers.number(it) }?.takeIf { it > 0 }
+                val with = r[WalkSheet.F.PLASTER_WITH]
+                here += "Patch loose and missing plaster" + listOfNotNull(spots?.let { "$it spot${if (it == 1) "" else "s"}" }, area?.let { "about ${n(it)} sq ft" }).joinToString(", ").let { if (it.isBlank()) "" else ": $it" } + if (with.isBlank()) "" else ", with $with"
+                if (with.isBlank()) need("what to patch the plaster with")
+                if (spots == null && area == null) need("how much plaster to patch")
+                else plaster += Triple(with, if (area != null) "sq ft" else "spot", area ?: spots!!.toDouble())
             }
             if (r.look.isNotEmpty()) WalkSheet.THINGS.keys.filter { it !in r.look }.let { if (it.isNotEmpty()) headsUp += "${r.name}: not looked at yet: ${it.joinToString(", ").lowercase(Locale.US)}." }
             val gas = r.look.any { (k, l) -> l.fix > 0 && GAS.containsMatchIn(k) } || r.own.any { it.on && GAS.containsMatchIn(it.name + " " + it.details) } ||
@@ -700,6 +714,13 @@ object WalkBuilder {
             val missing = hoursMissing[k].orEmpty()
             if (missing.isNotEmpty()) needed += "${missing.joinToString(", ")}: ${k.words} hours"
             own += line(k.category, k.lineName, 1.0, "each", 0.0, FROM + if (missing.isNotEmpty()) " $NO_HOURS" else "", h)
+        }
+
+        plaster.groupBy { it.first to it.second }.forEach { (k, g) ->
+            val name = "Plaster patch, ${k.first.ifBlank { "material not picked" }}"
+            // picking the material later renames the line instead of adding a second one
+            if (k.first.isNotBlank()) instead[name] = "Plaster patch, material not picked"
+            own += line("Drywall", name + if (k.second == "spot") " (by the spot)" else "", g.sumOf { it.third }, if (k.second == "spot") "each" else "sq ft", 0.0, "$FROM $NO_PRICE $NO_HOURS")
         }
 
         sheet.lookLines().forEach { (name, count) ->

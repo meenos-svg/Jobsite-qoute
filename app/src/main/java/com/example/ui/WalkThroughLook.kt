@@ -77,6 +77,17 @@ internal fun LookList(r: WalkSheet.Room, sheet: WalkSheet, open: Boolean, onTogg
             FilterChip(l.remove > 0, { put(l.copy(remove = l.remove + 1)) }, label = { Text(label("Remove", l.remove)) }, modifier = Modifier.testTag("walk_remove_$thing"))
         }
     }
+    Text("Plaster falling off", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        WalkBox("Spots", r[WalkSheet.F.PLASTER_SPOTS], Modifier.weight(1f), { WalkNumbers.count(it) }) { onChange(r.with(WalkSheet.F.PLASTER_SPOTS, it)) }
+        WalkBox("About how many sq ft", r[WalkSheet.F.PLASTER_SQFT], Modifier.weight(1f), { WalkNumbers.number(it) }) { onChange(r.with(WalkSheet.F.PLASTER_SQFT, it)) }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        WalkSheet.PLASTER.forEach { m ->
+            val on = r[WalkSheet.F.PLASTER_WITH] == m
+            FilterChip(on, { onChange(r.with(WalkSheet.F.PLASTER_WITH, if (on) "" else m)) }, label = { Text(m) }, modifier = Modifier.testTag("walk_plaster_$m"))
+        }
+    }
     var name by remember { mutableStateOf("") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(name, { name = it }, Modifier.weight(1f).testTag("walk_look_name"), label = { Text("Something else to take out", maxLines = 1) }, singleLine = true,
