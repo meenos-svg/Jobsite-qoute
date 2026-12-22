@@ -34,7 +34,7 @@ const S = {
 // ---------------- helpers ----------------
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // The walk-through typed on the phone can have hours and costs in it, so it's left out of what the client sees
-const clientScope = (e) => e.proposalScopeNarrative || String(e.scopeNotes || '').replace(/--- Walk-through ---[\s\S]*?--- End of walk-through ---/, '').trim();
+const forClient = (e) => e && { ...e, scopeNotes: String(e.scopeNotes || '').replace(/--- Walk-through ---[\s\S]*?--- End of walk-through ---/, '').trim() };
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 const tsMs = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : 0);
 const updatedMs = (e) => e.clientUpdatedAtMs || tsMs(e.updatedAt) || tsMs(e.createdAt);
@@ -406,7 +406,7 @@ function companyHeader() {
 }
 
 function renderProposal(id) {
-  const e = S.estimates.find((x) => String(x.localId) === String(id));
+  const e = forClient(S.estimates.find((x) => String(x.localId) === String(id)));
   if (!e || !S.isAdmin) return '<div class="card center muted">Not available.</div>';
   const { calc, co } = estimateTotals(e);
   const total = co.approved.length ? co.revisedContractTotal : calc.grandTotal;
@@ -423,7 +423,7 @@ function renderProposal(id) {
         <div class="grow"><div class="muted small">PREPARED FOR</div><strong>${esc(e.clientName || 'Client')}</strong><div>${esc(e.jobAddress || '')}</div></div>
         <div class="grow"><div class="muted small">PROJECT</div><strong>${esc(e.projectTitle || 'Project')}</strong></div>
       </div>
-      ${clientScope(e) ? `<h3>Scope of work</h3><div class="pre">${esc(clientScope(e))}</div>` : ''}
+      ${e.proposalScopeNarrative || e.scopeNotes ? `<h3>Scope of work</h3><div class="pre">${esc(e.proposalScopeNarrative || e.scopeNotes)}</div>` : ''}
       <h3>Pricing</h3>
       <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Price</th></tr></thead><tbody>${rows}
         <tr><td colspan="2">Sales tax</td><td class="num">${formatMoney(calc.taxAmount)}</td></tr>
