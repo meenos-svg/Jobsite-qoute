@@ -493,7 +493,7 @@ fun PriceBookTabScreen(
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (oldOnQuote > 0) "Refresh $oldOnQuote old price(s) on open quote" else stringResource(R.string.pricebook_batch_refresh),
+                                text = if (oldOnQuote > 0) "Look up $oldOnQuote item(s) on open quote" else stringResource(R.string.pricebook_batch_refresh),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

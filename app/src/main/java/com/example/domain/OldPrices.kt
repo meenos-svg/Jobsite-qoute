@@ -22,7 +22,11 @@ object OldPrices {
     /** Work with nothing to buy: it has hours, no store item number, and its name or unit says labor. */
     private fun isLaborOnly(line: EstimateLineItemEntity): Boolean =
         line.laborHours > 0.0 && line.matchedSkuCode.isNullOrBlank() && WalkEstimate.NO_PRICE !in line.verificationNote &&
-            (line.unit.trim().lowercase() in LABOR_UNITS || LABOR_ANYWHERE.containsMatchIn(line.itemName) || LABOR_FIRST.containsMatchIn(line.itemName))
+            readsLikeLabor(line.itemName, line.unit)
+
+    /** The name or unit says it's work, not something from a store. */
+    fun readsLikeLabor(name: String, unit: String): Boolean =
+        unit.trim().lowercase() in LABOR_UNITS || LABOR_ANYWHERE.containsMatchIn(name) || LABOR_FIRST.containsMatchIn(name)
 
     /** The $ somebody forgot: a line at $0 that isn't plain labor. Null when the line is fine. */
     fun missing(line: EstimateLineItemEntity): Flag? = when {
