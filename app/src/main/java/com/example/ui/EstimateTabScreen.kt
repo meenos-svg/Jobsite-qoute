@@ -247,6 +247,16 @@ fun EstimateTabScreen(
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var showRefineQuote by rememberSaveable { mutableStateOf(false) }
     val deckCheck by viewModel.deckCheck.collectAsState()
+    val lowesFind by viewModel.lowesFind.collectAsState()
+    lowesFind?.let { find ->
+        LowesFindDialog(
+            itemName = find.itemName,
+            result = find.result,
+            onUse = { viewModel.useLowesItem(find.line, it) },
+            onRetry = { viewModel.closeLowesFind(); viewModel.findLowesNumber(find.line) },
+            onClose = { viewModel.closeLowesFind() }
+        )
+    }
     var laborPunchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var laborPunchNew by remember { mutableStateOf(false) }
     val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()

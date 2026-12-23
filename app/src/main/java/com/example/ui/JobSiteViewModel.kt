@@ -69,6 +69,8 @@ import com.example.domain.ActiveMarginHealthCalculator
 import com.example.domain.ActiveMarginHealthSummary
 import com.example.domain.ActiveMarginSort
 import com.example.domain.BarcodeMaterialParser
+import com.example.domain.LowesCandidate
+import com.example.domain.LowesFind
 import com.example.domain.ChangeOrderCalculator
 import com.example.domain.ChangeOrderClock
 import com.example.domain.ClientMetricsCalculator
@@ -421,6 +423,13 @@ class JobSiteViewModel(
     /** Result of the rules-based deck check (no AI), shown in the Deck check window when not null. */
     private val _deckCheck = MutableStateFlow<com.example.domain.DeckCheckResult?>(null)
     val deckCheck: StateFlow<com.example.domain.DeckCheckResult?> = _deckCheck.asStateFlow()
+
+    /** A "Find at Lowe's" search: still running while [result] is null. */
+    data class LowesFindUi(val line: EstimateLineItemEntity, val itemName: String, val result: LowesFind?)
+
+    private val _lowesFind = MutableStateFlow<LowesFindUi?>(null)
+    val lowesFind: StateFlow<LowesFindUi?> = _lowesFind.asStateFlow()
+    private var lowesFindJob: Job? = null
     private val _pendingReceipt = MutableStateFlow<ReceiptScanOutcome?>(null)
     private val _receiptSyncStatus = MutableStateFlow<ReceiptSyncStatus>(ReceiptSyncStatus.Ready)
     private val _pendingCsvImport = MutableStateFlow<PendingCsvImportState?>(null)
@@ -5214,7 +5223,7 @@ class JobSiteViewModel(
     /** "Find at Lowe's" on one line of a draft: looks up its Lowe's Item # and price. */
     fun findLowesNumber(line: EstimateLineItemEntity) {
         if (isQuoteLocked(line.estimateId)) return
-        if (batchRefreshJob?.isActive == true) {
+        if (batchRefreshJob?.isActive == true || _lowesFind.value?.result == null && _lowesFind.value != null) {
             _snackbarEvents.tryEmit("Already looking up prices. Try again when it's done.")
             return
         }
@@ -5222,23 +5231,51 @@ class JobSiteViewModel(
             _snackbarEvents.tryEmit("No signal. Try again when you have one.")
             return
         }
+        val name = StoreNumbers.productName(line.itemName)
+        _lowesFind.value = LowesFindUi(line, name, null)
+        lowesFindJob = viewModelScope.launch {
+            val settings = uiState.value.settings
+            val found = aiService.findAtLowes(name, line.unit, settings.cleanZipCode, settings.formattedCityStateZip)
+            val sure = found.sure
+            if (sure != null) {
+                useLowesItem(line, sure)
+            } else {
+                _lowesFind.value = LowesFindUi(line, name, found)
+            }
+        }
+    }
+
+    /** Puts a found Lowe's item on the line, its Price Book item and the other drafts that use it. */
+    fun useLowesItem(line: EstimateLineItemEntity, item: LowesCandidate) {
+        _lowesFind.value = null
         viewModelScope.launch {
-            _snackbarEvents.tryEmit("Looking for ${StoreNumbers.productName(line.itemName)} at Lowe's…")
-            _lastBatchRefresh.value = null
-            lookUpPrices(listOf(line))
-            batchRefreshJob?.join()
-            val found = _lastBatchRefresh.value?.results?.firstOrNull()
-            val number = found?.discoveredLowesItemNumber.orEmpty()
             // The line may have been changed or deleted during the search
             val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
-            if (number.isNotBlank() && now.clientItemNumber == null) {
-                repository.updateLineItem(now.copy(matchedSkuCode = number, unitMaterialCost = found?.unitCost?.takeIf { it > 0.0 } ?: now.unitMaterialCost))
+            if (now.clientItemNumber != null || isQuoteLocked(line.estimateId)) return@launch
+            val ownId = PriceBookIdNormalizer.normalize(now.matchedSkuCode.orEmpty())
+            val priceBook = repository.getPriceBookSnapshot()
+            var number = item.itemNumber
+            if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
+                val found = PriceLookupResult(ownId, StoreNumbers.productName(now.itemName), item.price, item.title, now.unit, null, item.itemNumber)
+                val changes = StoreNumbers.refreshed(listOf(found), emptyMap(), priceBook, System.currentTimeMillis())
+                number = changes.renumbered[ownId] ?: number
+                repository.upsertPriceBookItems(changes.save)
+                repository.renumberPriceBookItems(changes.renumbered)
+                propagatePriceBookUpdatesToDrafts(changes.save)
+                runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(changes.save) }
             }
+            val fresh = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
+            repository.updateLineItem(fresh.copy(matchedSkuCode = number, unitMaterialCost = item.price.takeIf { it > 0.0 } ?: fresh.unitMaterialCost))
             _snackbarEvents.tryEmit(
-                if (number.isNotBlank()) "Found it: Lowe's #$number. Check that it's the right one."
-                else "Couldn't find a Lowe's # for it. You can type one in under Details."
+                if (item.price > 0.0) "Lowe's #$number is on. Check the price against your store."
+                else "Lowe's #$number is on. It didn't show a price, so check that yourself."
             )
         }
+    }
+
+    fun closeLowesFind() {
+        lowesFindJob?.cancel()
+        _lowesFind.value = null
     }
 
     /** Looks up the old and missing prices on one draft, and the Lowe's numbers the app couldn't get before. Prices still inside their 14 days are left alone. */
