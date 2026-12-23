@@ -44,7 +44,7 @@ object StoreNumbers {
     const val NO_NUMBER = "No Lowe's #"
 
     /** A Price Book item the app added under its own CUSTOM-XXXX code because it had no Lowe's Item # for it. */
-    private fun addedByApp(item: PriceBookItemEntity): Boolean =
+    internal fun addedByApp(item: PriceBookItemEntity): Boolean =
         item.isCustomItemId && !isMadeToOrder(item.itemName) && APP_NOTES.any { it in item.sourceNote }
 
     /** True when it's worth asking Lowe's for this item's number. One that wasn't found is asked for again once its price is old. */

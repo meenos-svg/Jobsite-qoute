@@ -7,11 +7,16 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import com.example.data.JobSiteDatabase
+import com.example.data.JobSiteRepository
+import com.example.data.SettingsStore
+import com.example.domain.ScannedPrices
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
+import kotlinx.coroutines.runBlocking
 
 /**
  * What another app may ask for, and the question put to the database for each. Kept apart from the provider so
@@ -22,6 +27,10 @@ object JobShare {
     /** The only app allowed to read: Field Brain, and only the copy signed with its own key. */
     const val FIELD_BRAIN = "com.fieldbrain.app"
     const val FIELD_BRAIN_CERT = "69aa46e6c16cdb720b89510e3a2b133e42c704c174ec5140ce5ae4edcd821965"
+
+    /** The one call that writes: a JSON list of number, name and price under [ITEMS] goes into the Price Book. */
+    const val ADD_PRICES = "addPrices"
+    const val ITEMS = "items"
 
     sealed class Ask {
         data object Jobs : Ask()
@@ -82,7 +91,8 @@ object JobShare {
 
 /**
  * Lets Field Brain, the owner's AI assistant on the same phone, read jobs, their items, notes and photos, and the
- * calendar. Read-only: nothing can be added, changed or deleted through it. Any other app is turned away.
+ * calendar. The one thing it may add is Price Book items the owner ticked on a store page ([JobShare.ADD_PRICES]);
+ * nothing else can be added, changed or deleted through it. Any other app is turned away.
  */
 class JobShareProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -136,6 +146,23 @@ class JobShareProvider : ContentProvider() {
         val roots = listOfNotNull(ctx.filesDir, ctx.cacheDir, ctx.getExternalFilesDir(null)).map { it.canonicalPath }
         if (!file.isFile || !JobShare.inside(file.path, roots)) throw FileNotFoundException()
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    /** Puts the items the owner ticked on a store page in the Price Book, and says what happened to them. */
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (!allowed()) throw SecurityException("JobSite Quote takes prices from Field Brain only.")
+        if (method != JobShare.ADD_PRICES) return null
+        val ctx = context?.applicationContext ?: return null
+        val found = runCatching { ScannedPrices.parse(extras?.getString(JobShare.ITEMS).orEmpty()) }.getOrDefault(emptyList())
+        val changes = runBlocking {
+            JobSiteRepository(ctx, JobSiteDatabase.getInstance(ctx), SettingsStore(ctx)).addScannedPrices(found, System.currentTimeMillis())
+        }
+        return Bundle().apply {
+            putInt("added", changes.added)
+            putInt("updated", changes.updated)
+            putStringArrayList("unpriced", ArrayList(changes.unpriced))
+            putStringArrayList("byMeasure", ArrayList(changes.byMeasure))
+        }
     }
 
     override fun getType(uri: Uri): String? = when (JobShare.route(uri.pathSegments)) {
