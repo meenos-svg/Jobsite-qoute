@@ -22,10 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.domain.DoorHand
 import com.example.domain.EstimateCalculator
 import com.example.domain.LowesCandidate
 import com.example.domain.LowesFind
 import com.example.domain.LowesFirstLookup
+import com.example.domain.StagedScopeReviewItem
 
 /** Shows a "Find at Lowe's" search while it runs, and if it didn't settle on a number, why not and what to do next. */
 @Composable
@@ -67,22 +69,56 @@ internal fun LowesFindResult(result: LowesFind, onUse: (LowesCandidate) -> Unit,
     ) {
         Text(result.why())
         result.candidates.take(4).forEach { item ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Item #${item.itemNumber} • " + if (item.price > 0.0) EstimateCalculator.formatCurrency(item.price) else "no price shown",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onUse(item) }, modifier = Modifier.testTag("use_lowes_${item.itemNumber}")) { Text("Use this") }
-                        if (item.url.isNotBlank()) TextButton(onClick = { onOpen(item.url) }) { Text("See it") }
-                    }
-                }
-            }
+            LowesProductCard(item, onUse, onOpen)
         }
         HorizontalDivider()
         Text("What the search did", style = MaterialTheme.typography.labelMedium)
         result.details().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** One Lowe's product to pick. */
+@Composable
+private fun LowesProductCard(item: LowesCandidate, onUse: (LowesCandidate) -> Unit, onOpen: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(item.title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Item #${item.itemNumber} • " + if (item.price > 0.0) EstimateCalculator.formatCurrency(item.price) else "no price shown",
+                style = MaterialTheme.typography.labelLarge
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onUse(item) }, modifier = Modifier.testTag("use_lowes_${item.itemNumber}")) { Text("Use this") }
+                if (item.url.isNotBlank()) TextButton(onClick = { onOpen(item.url) }) { Text("See it") }
+            }
+        }
+    }
+}
+
+/** The Lowe's items the AI Estimate found for one material, to pick from. No new search is made. */
+@Composable
+internal fun LowesChoicesDialog(item: StagedScopeReviewItem, onUse: (LowesCandidate) -> Unit, onClose: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(item.itemName) },
+        text = { LowesChoices(item, onUse) { runCatching { uriHandler.openUri(it) } } },
+        confirmButton = {
+            TextButton(onClick = { runCatching { uriHandler.openUri(LowesFirstLookup.lowesSearchUrl(item.itemName)) } }) { Text("Open Lowe's") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("None of these") } }
+    )
+}
+
+@Composable
+internal fun LowesChoices(item: StagedScopeReviewItem, onUse: (LowesCandidate) -> Unit, onOpen: (String) -> Unit) {
+    val choices = item.otherLowesChoices
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.verticalScroll(rememberScrollState()).testTag("lowes_choices")
+    ) {
+        if (choices.any { DoorHand.of(it.title) != null }) Text("Left and right hand are different items. Pick the one that matches the swing.")
+        if (choices.any { !it.confirmed }) Text("Nothing shows these numbers came from Lowe's. Check before you use one.")
+        choices.forEach { LowesProductCard(it, onUse, onOpen) }
     }
 }

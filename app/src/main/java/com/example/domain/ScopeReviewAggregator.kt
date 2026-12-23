@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.ConfidenceLevel
 import com.example.data.GlobalSettings
+import com.example.data.PriceBookIdNormalizer
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -31,8 +32,18 @@ data class StagedScopeReviewItem(
     /** Lowe's Item # found by the live price lookup or a supplier list (may not be in the Price Book yet). */
     val lowesItemNumber: String? = null,
     /** Set when this fills the blank price or hours on a line already on the quote, instead of adding one. */
-    val fillsLineId: Long? = null
-)
+    val fillsLineId: Long? = null,
+    /** Lowe's items the lookup found that could be this one. None goes on the quote unless it's proven or picked. */
+    val lowesChoices: List<LowesCandidate> = emptyList(),
+    /** The contractor tapped [lowesItemNumber] himself. */
+    val pickedAtLowes: Boolean = false,
+    /** The unit price before Lowe's changed it, so picking another item doesn't keep the last one's price. */
+    val costBeforeLowes: Double? = null
+) {
+    /** [lowesChoices] without the one that's already on. */
+    val otherLowesChoices: List<LowesCandidate>
+        get() = lowesChoices.filterNot { PriceBookIdNormalizer.sameNumber(it.itemNumber, lowesItemNumber) }
+}
 
 /** Where a staged item's unit price came from, shown on the review card. */
 enum class ScopePriceSource(val label: String) {

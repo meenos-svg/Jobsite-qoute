@@ -870,7 +870,9 @@ data class PriceLookupResult(
     val standardSpec: String,
     val unit: String,
     val defaultLaborHrs: Double?,
-    val discoveredLowesItemNumber: String = ""
+    val discoveredLowesItemNumber: String = "",
+    /** Lowe's items that could be this one, for the contractor to pick from. Only filled when they were asked for. */
+    val choices: List<com.example.domain.LowesCandidate> = emptyList()
 )
 
 data class GroundingSource(

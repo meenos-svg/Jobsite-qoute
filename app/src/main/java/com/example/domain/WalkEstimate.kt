@@ -81,7 +81,7 @@ object WalkEstimate {
         val note = line.verificationNote.let { if (price) it.replace(NO_PRICE, if (s.priceSource == ScopePriceSource.AI_ESTIMATE) "AI price, check it." else "") else it }
             .let { if (hours) it.replace(NO_HOURS, "AI hours.") else it }.replace(Regex(" {2,}"), " ").trim()
         return line.copy(qty = if (s.qty > 0) s.qty else line.qty, unitMaterialCost = if (price) s.unitMaterialCost else line.unitMaterialCost, laborHours = if (hours) s.laborHours else line.laborHours,
-            matchedSkuCode = if (price) s.matchedSkuCode ?: s.lowesItemNumber ?: line.matchedSkuCode else line.matchedSkuCode, verificationNote = note)
+            matchedSkuCode = if (price || s.pickedAtLowes) s.matchedSkuCode ?: s.lowesItemNumber ?: line.matchedSkuCode else line.matchedSkuCode, verificationNote = note)
     }
 
     private val SMALL = setOf("in", "x", "the", "a", "and", "for", "of", "with", "ft", "new", "to", "at", "or", "each")

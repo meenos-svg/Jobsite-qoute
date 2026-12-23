@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,7 +78,8 @@ internal fun AiScopeReviewItemCard(
     onUpdateQty: (Double) -> Unit,
     onUpdateFields: (unitCost: Double?, wastePct: Double?, laborHours: Double?) -> Unit,
     onOpenPriceBookSwap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLowesChoices: () -> Unit = {}
 ) {
     val billedQty = calculated?.billedQty ?: EstimateCalculator.computeBilledQty(item.qty, item.wastePct)
     val lineMatCost = calculated?.lineMaterialCost
@@ -264,7 +266,7 @@ internal fun AiScopeReviewItemCard(
                                 !item.lowesItemNumber.isNullOrBlank() && item.priceSource == ScopePriceSource.SUPPLIER_LIST ->
                                     "Lowe's #${item.lowesItemNumber} • supplier list"
                                 !item.lowesItemNumber.isNullOrBlank() ->
-                                    "Lowe's #${item.lowesItemNumber} • local price"
+                                    "Lowe's #${item.lowesItemNumber} • " + if (item.priceSource == ScopePriceSource.LOCAL_WEB) "local price" else "check price"
                                 item.priceSource == ScopePriceSource.LOCAL_WEB -> "No Lowe's # • store price • Match"
                                 item.priceSource == ScopePriceSource.AI_ESTIMATE -> "No Lowe's # • AI price • Match"
                                 item.priceSource == ScopePriceSource.SUPPLIER_LIST -> "Supplier list price • Match Price Book"
@@ -289,6 +291,20 @@ internal fun AiScopeReviewItemCard(
                         contentDescription = stringResource(R.string.scope_review_more_edits_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (item.otherLowesChoices.isNotEmpty()) {
+                val needsPick = item.lowesItemNumber.isNullOrBlank() && !isMatched
+                OutlinedButton(
+                    onClick = onOpenLowesChoices,
+                    enabled = item.isIncluded,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("scope_review_pick_lowes_${item.draftId}")
+                ) {
+                    Text((if (needsPick) "Pick from Lowe's" else "Other Lowe's picks") + " (${item.otherLowesChoices.size})")
                 }
             }
 
