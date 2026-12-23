@@ -517,9 +517,10 @@ internal object GeminiByokRestClient {
                 items = objSchema(
                     properties = mapOf(
                         "lowes_item_number" to stringSchema("Exact lowes_item_number (or CUSTOM-XXXX ID) provided in the input, preserving leading zeros"),
-                        "discovered_lowes_item_number" to stringSchema("Lowe's numeric Item # found in search results if input was CUSTOM-XXXX, else empty string"),
-                        "item_name" to stringSchema("Item name matching the request"),
-                        "unit_cost" to numberSchema("Current ballpark US retail unit price in USD"),
+                        "discovered_lowes_item_number" to stringSchema("Lowe's numeric Item # shown on the lowes.com product page, if input was CUSTOM-XXXX and it was seen in the search results; else empty string"),
+                        "item_name" to stringSchema("The material's item_name copied exactly from the request, not the store's product title"),
+                        "store_product_name" to stringSchema("Title of the store product that was priced"),
+                        "unit_cost" to numberSchema("Current store price in USD for one unit; 0 if the product was found but its price wasn't"),
                         "standard_spec" to stringSchema("Standard retail spec or pack size found"),
                         "unit" to stringSchema("Pricing unit (board, sheet, box, each, sq ft, ln ft)"),
                         "default_labor_hrs" to numberSchema("Typical labor hours per unit if applicable, else 0")

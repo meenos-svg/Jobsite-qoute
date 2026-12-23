@@ -1,0 +1,166 @@
+package com.example.domain
+
+import com.example.data.EstimateLineItemEntity
+import com.example.data.GroundingSource
+import com.example.data.PriceBookIdNormalizer
+import com.example.data.PriceBookItemEntity
+import com.example.data.PriceLookupResult
+
+/** Which items should have a Lowe's Item #, and what to do with one when it's found. A number is never made up. */
+object StoreNumbers {
+    /** Saved on a Price Book item that was looked up without finding a Lowe's Item #, so it isn't searched for over and over. */
+    const val NOT_FOUND = "no Lowe's # found"
+
+    /** How the app marks Price Book items it added or priced itself. Anything else was typed or imported by a person. */
+    private val APP_NOTES = listOf("AI Estimate", OldPrices.AI_GUESS_NOTE, "Search:", "Google Search Grounded")
+
+    /** Made to order, or a size nobody has picked yet: no shelf item to look up. */
+    private val MADE_TO_ORDER = Regex("""\bnot picked\b|\bcustom\b|\bmade to order\b""", RegexOption.IGNORE_CASE)
+
+    fun isMadeToOrder(name: String): Boolean = MADE_TO_ORDER.containsMatchIn(name)
+
+    /** A Price Book item the app added under its own CUSTOM-XXXX code because it had no Lowe's Item # for it. */
+    private fun addedByApp(item: PriceBookItemEntity): Boolean =
+        item.isCustomItemId && !isMadeToOrder(item.itemName) && APP_NOTES.any { it in item.sourceNote }
+
+    /** True when it's worth asking Lowe's for this item's number. One that wasn't found is asked for again once its price is old. */
+    fun needsNumber(item: PriceBookItemEntity, nowMs: Long): Boolean =
+        addedByApp(item) && (NOT_FOUND !in item.sourceNote || item.isStale(nowMs))
+
+    /** Lines whose item needs a number, leaving out any whose price was typed on the line itself. */
+    fun missing(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long): List<EstimateLineItemEntity> {
+        val wanted = priceBook.filter { needsNumber(it, nowMs) }.associateBy { it.lowes_item_number }
+        return lines.filter { line -> wanted[line.matchedSkuCode]?.let { kotlin.math.abs(it.unitCost - line.unitMaterialCost) < 0.005 } == true }
+    }
+
+    /** A staged material that should be looked up: a store item with no Lowe's Item # behind it. */
+    fun wantsLookup(item: StagedScopeReviewItem, priceBook: List<PriceBookItemEntity>, nowMs: Long): Boolean {
+        if (item.isLaborOnly || isMadeToOrder(item.itemName)) return false
+        if (item.unitMaterialCost <= 0.0 && OldPrices.readsLikeLabor(item.itemName, item.unit)) return false
+        if (item.priceSource != ScopePriceSource.PRICE_BOOK) return true
+        val match = priceBook.firstOrNull { it.lowes_item_number == item.matchedSkuCode } ?: return false
+        return needsNumber(match, nowMs)
+    }
+
+    /**
+     * The Lowe's Item # out of an answer, or "" when there isn't one to trust. The search has to have really run, and
+     * when it says which sites it read, Lowe's has to be one of them.
+     */
+    fun trusted(raw: String, queries: List<String>, sources: List<GroundingSource>): String {
+        val number = PriceBookIdNormalizer.normalize(raw)
+        if (!LowesFirstLookup.isLowesItemNumber(number)) return ""
+        val searched = if (sources.isEmpty()) queries.isNotEmpty() else LowesFirstLookup.hasLowesEvidence(sources, null)
+        return if (searched) number else ""
+    }
+
+    /**
+     * Puts what the lookup found on a staged item. The number stays even when the price is missing or looks off; the
+     * price then gets flagged for the contractor to check.
+     */
+    fun apply(item: StagedScopeReviewItem, found: PriceLookupResult): StagedScopeReviewItem {
+        val number = found.discoveredLowesItemNumber.ifBlank { null }
+        val before = item.unitMaterialCost
+        val note = when {
+            found.unitCost <= 0.0 -> "Found at Lowe's, but not its price. Check the price."
+            before > 0.0 && (found.unitCost > before * PRICE_GAP || found.unitCost < before / PRICE_GAP) ->
+                "Store price ${EstimateCalculator.formatCurrency(found.unitCost)} is far from the ${EstimateCalculator.formatCurrency(before)} expected. Check the pack size."
+            else -> null
+        }
+        return item.copy(
+            unitMaterialCost = if (found.unitCost > 0.0) found.unitCost else before,
+            priceSource = if (found.unitCost > 0.0) ScopePriceSource.LOCAL_WEB else item.priceSource.takeIf { it != ScopePriceSource.PRICE_BOOK } ?: ScopePriceSource.AI_ESTIMATE,
+            lowesItemNumber = number,
+            // It was only matched to our own CUSTOM-XXXX code, if to anything
+            matchedSkuCode = null,
+            matchedPriceBookName = null,
+            needsVerification = item.needsVerification || note != null,
+            verificationNote = listOfNotNull(item.verificationNote.ifBlank { null }, note).joinToString(" ")
+        )
+    }
+
+    private const val PRICE_GAP = 3.0
+
+    /** The Price Book after an AI estimate: what to save, which CUSTOM-XXXX codes became Lowe's numbers, and each staged item's id. */
+    data class BookChanges(val save: List<PriceBookItemEntity>, val renumbered: Map<String, String>, val links: Map<String, String>)
+
+    /** Works out how staged items that aren't tied to a Price Book item yet go into the book. */
+    fun bookChanges(items: List<StagedScopeReviewItem>, priceBook: List<PriceBookItemEntity>, nowMs: Long): BookChanges {
+        val usedIds = priceBook.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
+        val save = mutableListOf<PriceBookItemEntity>()
+        val renumbered = mutableMapOf<String, String>()
+        val links = mutableMapOf<String, String>()
+        items.forEach { item ->
+            val number = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
+            val sameNumber = PriceBookMatcher.findByNumber(number, priceBook + save)
+            val sameName = (save + priceBook).filter { it.itemName.equals(item.itemName.trim(), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true) }
+                .let { same -> same.firstOrNull { !it.isCustomItemId } ?: same.firstOrNull() }
+            val lookedUp = item.priceSource == ScopePriceSource.LOCAL_WEB
+            val upgrade = sameName?.takeIf { it in priceBook && addedByApp(it) && (number.isNotBlank() || lookedUp) }
+            if (sameNumber != null || (sameName != null && upgrade == null)) {
+                links[item.draftId] = (sameNumber ?: sameName!!).lowes_item_number
+                return@forEach
+            }
+            val id = number.ifBlank {
+                upgrade?.lowes_item_number ?: PriceBookIdNormalizer.generateCustomId(seed = "${item.category}|${item.itemName}", existingIds = usedIds)
+            }
+            usedIds += id
+            if (upgrade != null && id != upgrade.lowes_item_number) renumbered[upgrade.lowes_item_number] = id
+            links[item.draftId] = id
+            save += PriceBookItemEntity(
+                lowes_item_number = id,
+                itemName = upgrade?.itemName ?: item.itemName.trim(),
+                category = upgrade?.category ?: item.category.ifBlank { "General" },
+                unit = upgrade?.unit ?: item.unit.ifBlank { "each" },
+                unitCost = item.unitMaterialCost,
+                defaultLaborHrs = upgrade?.defaultLaborHrs?.takeIf { it > 0.0 } ?: if (item.qty > 0.0) item.laborHours / item.qty else 0.0,
+                // An AI guess was never looked up, so it goes in already old: the next refresh prices it at Lowe's
+                lastUpdated = nowMs - if (item.priceSource == ScopePriceSource.AI_ESTIMATE) (PriceBookItemEntity.PRICE_FRESH_DAYS + 1) * 86_400_000L else 0L,
+                sourceNote = when (item.priceSource) {
+                    ScopePriceSource.LOCAL_WEB -> "AI Estimate • local store price" + if (number.isBlank()) " • $NOT_FOUND" else ""
+                    ScopePriceSource.SUPPLIER_LIST -> "Supplier list PDF"
+                    else -> "AI Estimate • ${OldPrices.AI_GUESS_NOTE}"
+                }
+            )
+        }
+        return BookChanges(save, renumbered, links)
+    }
+
+    /** The Price Book after a price refresh. */
+    data class RefreshChanges(val save: List<PriceBookItemEntity>, val renumbered: Map<String, String>)
+
+    /** Puts refreshed prices and newly found numbers on the Price Book items they were looked up for. */
+    fun refreshed(results: List<PriceLookupResult>, asked: Map<String, com.example.data.PriceLookupRequest>, priceBook: List<PriceBookItemEntity>, nowMs: Long): RefreshChanges {
+        val renumbered = mutableMapOf<String, String>()
+        val save = linkedMapOf<String, PriceBookItemEntity>()
+        results.forEach { res ->
+            val askedId = PriceBookIdNormalizer.normalize(res.lowesItemNumber)
+            if (askedId.isBlank()) return@forEach
+            val req = asked[askedId]
+            val own = priceBook.firstOrNull { PriceBookIdNormalizer.normalize(it.lowes_item_number) == askedId }
+            val name = own?.itemName ?: req?.itemName ?: res.itemName
+            val number = res.discoveredLowesItemNumber.takeIf { PriceBookIdNormalizer.isCustomId(askedId) && !isMadeToOrder(name) }.orEmpty()
+            val inBook = PriceBookMatcher.findByNumber(number, priceBook)
+            val existing = inBook ?: own
+            val id = inBook?.lowes_item_number ?: number.ifBlank { own?.lowes_item_number ?: askedId }
+            if (id != askedId) renumbered[askedId] = id
+            val gotPrice = res.unitCost > 0.0
+            // The number was found but not a price: keep the price it had, still marked old
+            val cost = if (gotPrice) res.unitCost else existing?.unitCost ?: 0.0
+            save[id] = PriceBookItemEntity(
+                lowes_item_number = id,
+                itemName = existing?.itemName ?: name,
+                category = existing?.category ?: req?.category ?: "General",
+                unit = existing?.unit ?: res.unit.ifBlank { req?.unit ?: "each" },
+                unitCost = cost,
+                defaultLaborHrs = existing?.defaultLaborHrs ?: res.defaultLaborHrs ?: 0.0,
+                lastUpdated = if (gotPrice) nowMs else existing?.lastUpdated ?: 0L,
+                sourceNote = when {
+                    !gotPrice -> existing?.sourceNote ?: "Google Search Grounded"
+                    res.standardSpec.isNotBlank() -> "Search: ${res.standardSpec}"
+                    else -> "Google Search Grounded"
+                } + if (gotPrice && PriceBookIdNormalizer.isCustomId(id)) " • $NOT_FOUND" else ""
+            )
+        }
+        return RefreshChanges(save.values.toList(), renumbered)
+    }
+}

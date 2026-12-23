@@ -720,6 +720,17 @@ class JobSiteRepository(
         }
     }
 
+    /** Moves Price Book items from their CUSTOM-XXXX code to the Lowe's Item # found for them, on every draft that has them. */
+    suspend fun renumberPriceBookItems(newNumbers: Map<String, String>) {
+        if (newNumbers.isEmpty()) return
+        estimateDao.getAllEstimatesSnapshot().filter { it.takesPriceBookUpdates }.forEach { estimate ->
+            getLineItemsSnapshot(estimate.id).forEach { line ->
+                newNumbers[PriceBookIdNormalizer.normalize(line.matchedSkuCode)]?.let { updateLineItem(line.copy(matchedSkuCode = it)) }
+            }
+        }
+        newNumbers.keys.forEach { priceBookDao.deleteByLowesItemNumber(it) }
+    }
+
     suspend fun getEstimateIdForLineItem(itemId: Long): Long? = estimateDao.getEstimateIdForLineItem(itemId)
 
     suspend fun deleteLineItem(itemId: Long) {

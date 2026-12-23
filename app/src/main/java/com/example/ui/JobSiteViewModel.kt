@@ -6,6 +6,7 @@ import com.example.domain.CalendarPlanner
 import com.example.data.CalendarEventEntity
 import com.example.data.UniqueIds
 import com.example.domain.OldPrices
+import com.example.domain.StoreNumbers
 import com.example.domain.TmInvoice
 import com.example.data.InvoiceEntity
 import kotlinx.coroutines.delay
@@ -374,8 +375,6 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
     return e.message?.takeIf { it.isNotBlank() } ?: fallback
 }
 
-private const val MAX_TAKEOFF_LIVE_PRICE_ITEMS = 12
-private const val TAKEOFF_LIVE_PRICE_BUDGET_MS = 75_000L
 
 /** A quote that's about to go out with [missing] or [old] prices ("name: what's wrong"); [send] carries on anyway. */
 data class OldPriceWarning(
@@ -1059,7 +1058,9 @@ class JobSiteViewModel(
         val priceBookSync = computePriceBookSyncSummary(
             priceBook = core.priceBook,
             oldOnQuote = if (core.activeEstimate?.takesPriceBookUpdates == true) {
-                OldPrices.find(core.lineItems, core.priceBook, System.currentTimeMillis()).count { it.canLookUp }
+                val now = System.currentTimeMillis()
+                (OldPrices.find(core.lineItems, core.priceBook, now).filter { it.canLookUp }.map { it.line.id } +
+                    StoreNumbers.missing(core.lineItems, core.priceBook, now).map { it.id }).distinct().size
             } else {
                 0
             },
@@ -2902,77 +2903,47 @@ class JobSiteViewModel(
     }
 
     /**
-     * Looks up live local store prices for staged materials that aren't in the Price Book,
-     * using the job's ZIP (or the company ZIP). Keeps the AI estimate if a lookup fails or runs long.
+     * Finds the Lowe's Item # and price for staged materials that don't have one, all of them together, at the store
+     * nearest the company ZIP (or the job's, when there's none). What isn't found keeps its AI price and no number.
      */
     private suspend fun priceStagedItemsLocally(
         items: List<StagedScopeReviewItem>,
         jobAddress: String
     ): List<StagedScopeReviewItem> {
-        val toPrice = items.filter { !it.isLaborOnly && it.priceSource != ScopePriceSource.PRICE_BOOK }
-            .take(MAX_TAKEOFF_LIVE_PRICE_ITEMS)
+        val priceBook = repository.getPriceBookSnapshot()
+        val now = System.currentTimeMillis()
+        val toPrice = items.filter { StoreNumbers.wantsLookup(it, priceBook, now) }
         if (toPrice.isEmpty() || !uiState.value.priceBookSync.isOnline) return items
         val settings = uiState.value.settings
-        val jobZip = Regex("\\b\\d{5}\\b").findAll(jobAddress).lastOrNull()?.value.orEmpty()
-        val zip = jobZip.ifBlank { settings.cleanZipCode }
-        val region = if (jobZip.isNotBlank()) "" else settings.formattedCityStateZip
-        val idToDraft = toPrice.mapIndexed { index, item ->
-            PriceBookIdNormalizer.normalize("CUSTOM-${index + 1}") to item.draftId
-        }.toMap()
+        val zip = settings.cleanZipCode.ifBlank { Regex("\\b\\d{5}\\b").findAll(jobAddress).lastOrNull()?.value.orEmpty() }
         val requests = toPrice.mapIndexed { index, item ->
-            PriceLookupRequest(
-                lowesItemNumber = "CUSTOM-${index + 1}",
-                itemName = item.itemName,
-                category = item.category,
-                unit = item.unit
-            )
+            PriceLookupRequest(lowesItemNumber = "CUSTOM-${index + 1}", itemName = item.itemName, category = item.category, unit = item.unit)
         }
-        val livePrices = java.util.concurrent.ConcurrentHashMap<String, Double>()
-        val liveLowesNumbers = java.util.concurrent.ConcurrentHashMap<String, String>()
-        _scopeAiState.value = AiTaskState.Loading(
-            if (zip.isNotBlank()) "Checking local prices near $zip (0/${requests.size})…" else "Checking store prices (0/${requests.size})…"
-        )
+        val draftIds = requests.zip(toPrice) { req, item -> req.lowesItemNumber to item.draftId }.toMap()
+        val found = java.util.concurrent.ConcurrentHashMap<String, PriceLookupResult>()
+        val problems = CopyOnWriteArrayList<String>()
+        _scopeAiState.value = AiTaskState.Loading("Finding ${requests.size} item(s) at Lowe's${if (zip.isNotBlank()) " near $zip" else ""}…")
         try {
-            withTimeoutOrNull(TAKEOFF_LIVE_PRICE_BUDGET_MS) {
-                aiService.batchLookupPrices(
-                    requests = requests,
-                    localZipCode = zip,
-                    localRegionHint = region,
-                    perItemTimeoutMs = 12_000L,
-                    onProgress = { done, total, _ ->
-                        _scopeAiState.value = AiTaskState.Loading(
-                            if (zip.isNotBlank()) "Checking local prices near $zip ($done/$total)…" else "Checking store prices ($done/$total)…"
-                        )
-                    },
-                    onItemRefreshed = { results, _, _ ->
-                        results.forEach { r ->
-                            val draftId = idToDraft[PriceBookIdNormalizer.normalize(r.lowesItemNumber)]
-                            if (draftId != null && r.unitCost > 0.0) livePrices[draftId] = r.unitCost
-                            val lowes = r.discoveredLowesItemNumber.trim()
-                                .ifBlank { r.lowesItemNumber.trim().takeIf { id -> id.all { it.isDigit() } }.orEmpty() }
-                            if (draftId != null && lowes.isNotBlank() && lowes.all { it.isDigit() }) {
-                                liveLowesNumbers[draftId] = lowes
-                            }
-                        }
-                    }
-                )
-            }
+            aiService.lookUpPricesTogether(
+                requests = requests,
+                localZipCode = zip,
+                localRegionHint = settings.formattedCityStateZip,
+                onPage = { results, _, _ -> results.forEach { r -> draftIds[r.lowesItemNumber]?.let { found[it] = r } } },
+                onSkipped = { problems += it.reason }
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Takeoff live pricing skipped: ${e.message}")
+            problems += e.message.orEmpty()
         }
-        if (livePrices.isEmpty()) return items
-        return items.map { item ->
-            val live = livePrices[item.draftId]
-            if (live != null) {
-                item.copy(
-                    unitMaterialCost = live,
-                    priceSource = ScopePriceSource.LOCAL_WEB,
-                    lowesItemNumber = liveLowesNumbers[item.draftId]
-                )
-            } else item
+        val noNumber = toPrice.count { found[it.draftId]?.discoveredLowesItemNumber.isNullOrBlank() }
+        if (found.isEmpty()) {
+            _snackbarEvents.tryEmit("Lowe's lookup didn't work: ${problems.firstOrNull { it.isNotBlank() } ?: "nothing came back"}. Prices are AI guesses.")
+        } else if (noNumber > 0) {
+            _snackbarEvents.tryEmit("$noNumber of ${toPrice.size} item(s) have no Lowe's # yet. They're marked below.")
         }
+        return items.map { item -> found[item.draftId]?.let { StoreNumbers.apply(item, it) } ?: item }
     }
 
     fun setSaveNewItemsToPriceBook(enabled: Boolean) {
@@ -2990,41 +2961,9 @@ class JobSiteViewModel(
         }
         val priceBook = repository.getPriceBookSnapshot()
         val byId = priceBook.associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
-        val usedIds = byId.keys.toMutableSet()
-        val links = mutableMapOf<String, String>()
-        val toSave = mutableListOf<PriceBookItemEntity>()
-        candidates.forEach { item ->
-            val lowes = item.lowesItemNumber?.let { PriceBookIdNormalizer.normalize(it) }.orEmpty()
-            val sameName = priceBook.firstOrNull {
-                it.itemName.equals(item.itemName.trim(), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true)
-            }
-            when {
-                lowes.isNotBlank() && byId.containsKey(lowes) -> links[item.draftId] = byId.getValue(lowes).lowes_item_number
-                sameName != null -> links[item.draftId] = sameName.lowes_item_number
-                else -> {
-                    val id = lowes.takeIf { it.isNotBlank() && it !in usedIds }
-                        ?: PriceBookIdNormalizer.generateCustomId(seed = "${item.category}|${item.itemName}", existingIds = usedIds)
-                    usedIds += id
-                    toSave += PriceBookItemEntity(
-                        lowes_item_number = id,
-                        itemName = item.itemName.trim(),
-                        category = item.category.ifBlank { "General" },
-                        unit = item.unit.ifBlank { "each" },
-                        unitCost = item.unitMaterialCost,
-                        defaultLaborHrs = if (item.qty > 0.0) item.laborHours / item.qty else 0.0,
-                        // An AI guess was never looked up, so it goes in already old: the next refresh prices it at Lowe's
-                        lastUpdated = System.currentTimeMillis() -
-                            if (item.priceSource == ScopePriceSource.AI_ESTIMATE) (PriceBookItemEntity.PRICE_FRESH_DAYS + 1) * 86_400_000L else 0L,
-                        sourceNote = when (item.priceSource) {
-                            ScopePriceSource.LOCAL_WEB -> "AI Estimate • local store price"
-                            ScopePriceSource.SUPPLIER_LIST -> "Supplier list PDF"
-                            else -> "AI Estimate • ${OldPrices.AI_GUESS_NOTE}"
-                        }
-                    )
-                    links[item.draftId] = id
-                }
-            }
-        }
+        val changes = StoreNumbers.bookChanges(candidates, priceBook, System.currentTimeMillis())
+        val links = changes.links
+        val toSave = changes.save.toMutableList()
         // Fill in labor on matched Price Book items that don't have any yet (keeps contractor-set labor)
         items.forEach { item ->
             val pb = item.matchedSkuCode?.let { byId[PriceBookIdNormalizer.normalize(it)] } ?: return@forEach
@@ -3034,6 +2973,7 @@ class JobSiteViewModel(
         }
         if (toSave.isNotEmpty()) {
             repository.upsertPriceBookItems(toSave)
+            repository.renumberPriceBookItems(changes.renumbered)
             runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(toSave) }
                 .onFailure { Log.w(TAG, "Deferred Price Book push for AI estimate items: ${it.message}") }
             _snackbarEvents.tryEmit("Updated ${toSave.size} Price Book item(s) with prices and labor.")
@@ -4587,44 +4527,12 @@ class JobSiteViewModel(
 
             suspend fun persistPartialAndBuildOutcome(wasCanceled: Boolean): Pair<List<PriceBookItemEntity>, BatchRefreshOutcome> {
                 val resultsSnapshot = collectedResults.toList()
-                val usedIds = priceBookSnapshot.map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }.toMutableSet()
-                val updatedEntities = resultsSnapshot.map { res ->
-                    val normalizedResId = PriceBookIdNormalizer.normalize(res.lowesItemNumber)
-                    val existing = priceBookSnapshot.firstOrNull {
-                        PriceBookIdNormalizer.normalize(it.lowes_item_number) == normalizedResId
-                    }
-                    val req = requestsMap[normalizedResId] ?: requestsMap[res.lowesItemNumber]
-                    val resolvedId = when {
-                        existing != null -> existing.lowes_item_number
-                        res.discoveredLowesItemNumber.isNotBlank() && PriceBookIdNormalizer.isCustomId(normalizedResId) -> {
-                            PriceBookIdNormalizer.normalize(res.discoveredLowesItemNumber).ifBlank { normalizedResId }
-                        }
-                        normalizedResId.isNotBlank() -> normalizedResId
-                        else -> PriceBookIdNormalizer.resolveOrGenerate(
-                            raw = res.discoveredLowesItemNumber,
-                            seed = "${req?.category ?: "General"}|${req?.itemName ?: res.itemName}",
-                            existingIds = usedIds
-                        )
-                    }
-                    usedIds.add(resolvedId)
-                    PriceBookItemEntity(
-                        lowes_item_number = resolvedId,
-                        itemName = existing?.itemName ?: req?.itemName ?: res.itemName,
-                        category = existing?.category ?: req?.category ?: "General",
-                        unit = existing?.unit ?: res.unit.ifBlank { req?.unit ?: "each" },
-                        unitCost = res.unitCost,
-                        defaultLaborHrs = existing?.defaultLaborHrs ?: res.defaultLaborHrs ?: 0.0,
-                        lastUpdated = System.currentTimeMillis(),
-                        sourceNote = if (res.standardSpec.isNotBlank()) {
-                            "Search: ${res.standardSpec}"
-                        } else {
-                            "Google Search Grounded"
-                        }
-                    )
-                }
+                val changes = StoreNumbers.refreshed(resultsSnapshot, requestsMap, priceBookSnapshot, System.currentTimeMillis())
+                val updatedEntities = changes.save
 
                 if (updatedEntities.isNotEmpty()) {
                     repository.upsertPriceBookItems(updatedEntities)
+                    repository.renumberPriceBookItems(changes.renumbered)
                     propagatePriceBookUpdatesToDrafts(updatedEntities)
                     runCatching {
                         cloudSyncCoordinator?.pushPriceBookItemsNow(updatedEntities)
@@ -5297,7 +5205,7 @@ class JobSiteViewModel(
         refreshQuotePrices(warning.estimateId, doneMessage = "Prices looked up. Check the total on ${warning.quoteTitle}, then send it.")
     }
 
-    /** Looks up the old and missing prices on one draft. Prices still inside their 14 days are left alone. */
+    /** Looks up the old and missing prices on one draft, and the Lowe's numbers the app couldn't get before. Prices still inside their 14 days are left alone. */
     fun refreshQuotePrices(estimateId: Long, doneMessage: String? = null) {
         if (batchRefreshJob?.isActive == true) {
             _snackbarEvents.tryEmit("Already looking up prices. Try again when it's done.")
@@ -5309,20 +5217,23 @@ class JobSiteViewModel(
                 _snackbarEvents.tryEmit("This quote is locked, so its prices stay as they are.")
                 return@launch
             }
-            val (old, typeIn) = OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
-                .partition { it.canLookUp }
-            if (old.isEmpty()) {
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            val priceBook = repository.getPriceBookSnapshot()
+            val now = System.currentTimeMillis()
+            val (old, typeIn) = OldPrices.find(lines, priceBook, now).partition { it.canLookUp }
+            val toLookUp = (old.map { it.line } + StoreNumbers.missing(lines, priceBook, now)).distinctBy { it.id }
+            if (toLookUp.isEmpty()) {
                 _snackbarEvents.tryEmit(
                     if (typeIn.isEmpty()) "Every price on this quote is current." else "${typeIn.size} item(s) still need a price typed in."
                 )
                 return@launch
             }
             if (!uiState.value.priceBookSync.isOnline) {
-                _snackbarEvents.tryEmit("No signal. ${old.size} price(s) on this quote still need looking up.")
+                _snackbarEvents.tryEmit("No signal. ${toLookUp.size} item(s) on this quote still need looking up.")
                 return@launch
             }
             _lastBatchRefresh.value = null
-            lookUpPrices(old.map { it.line })
+            lookUpPrices(toLookUp)
             batchRefreshJob?.join()
             if (doneMessage != null && _lastBatchRefresh.value?.let { !it.wasCanceled && it.updatedCount > 0 } == true) _snackbarEvents.tryEmit(doneMessage)
         }
@@ -6870,7 +6781,7 @@ class JobSiteViewModel(
                 PriceBookSyncSummary(
                     state = PriceBookSyncState.NEEDS_REFRESH,
                     label = "Refresh Needed",
-                    detail = "$oldOnQuote price(s) on this quote are old or missing",
+                    detail = "$oldOnQuote item(s) on this quote need a price or Lowe's # looked up",
                     isOnline = isOnline,
                     isActivelySyncing = false,
                     totalSkus = totalSkus,

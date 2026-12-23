@@ -28,7 +28,8 @@ object PriceBookMatcher {
         // 2. Exact normalized name match
         val normTarget = normalize(itemName)
         if (normTarget.isBlank()) return null
-        priceBook.firstOrNull { normalize(it.itemName) == normTarget }?.let { return it }
+        val sameName = priceBook.filter { normalize(it.itemName) == normTarget }
+        (sameName.firstOrNull { !it.isCustomItemId } ?: sameName.firstOrNull())?.let { return it }
 
         // 3. Substring containment for close product titles
         val targetTokens = tokenize(itemName)

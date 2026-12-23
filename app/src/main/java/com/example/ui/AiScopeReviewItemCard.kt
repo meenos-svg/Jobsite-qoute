@@ -265,8 +265,8 @@ internal fun AiScopeReviewItemCard(
                                     "Lowe's #${item.lowesItemNumber} • supplier list"
                                 !item.lowesItemNumber.isNullOrBlank() ->
                                     "Lowe's #${item.lowesItemNumber} • local price"
-                                item.priceSource == ScopePriceSource.LOCAL_WEB -> "Local store price • Match Price Book"
-                                item.priceSource == ScopePriceSource.AI_ESTIMATE -> "AI price estimate • Match Price Book"
+                                item.priceSource == ScopePriceSource.LOCAL_WEB -> "No Lowe's # • store price • Match"
+                                item.priceSource == ScopePriceSource.AI_ESTIMATE -> "No Lowe's # • AI price • Match"
                                 item.priceSource == ScopePriceSource.SUPPLIER_LIST -> "Supplier list price • Match Price Book"
                                 else -> stringResource(R.string.scope_review_unmatched_pill)
                             },
