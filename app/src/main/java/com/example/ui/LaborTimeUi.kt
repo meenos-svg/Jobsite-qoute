@@ -43,7 +43,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.EstimateLineItemEntity
 import com.example.data.LaborEntryEntity
+import com.example.domain.LaborCheck
+import com.example.domain.LaborReason
 import com.example.ui.theme.MonoNumberLarge
 import com.example.ui.theme.MonoNumberMedium
 import kotlinx.coroutines.delay
@@ -85,7 +88,11 @@ fun LaborTimeCard(
     onStop: () -> Unit,
     onAddManual: (hours: Double, note: String) -> Unit,
     onDelete: (LaborEntryEntity) -> Unit,
-    onEditPunch: (LaborEntryEntity?) -> Unit = {}
+    onEditPunch: (LaborEntryEntity?) -> Unit = {},
+    /** Set once the job is done: estimated next to clocked. */
+    finished: LaborCheck.Result? = null,
+    /** The quote's lines with labor, and how each one's hours were figured. */
+    howFigured: List<Pair<EstimateLineItemEntity, LaborReason?>> = emptyList()
 ) {
     val myRunningHere = entries.firstOrNull { it.isRunning && it.workerUid == myUid }
     val anyRunning = entries.any { it.isRunning }
@@ -193,6 +200,8 @@ fun LaborTimeCard(
                     color = if (ratio > 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            if (finished != null) FinishedLabor(finished, howFigured)
 
             OutlinedButton(
                 onClick = { onEditPunch(null) },
@@ -306,6 +315,68 @@ fun LaborTimeCard(
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
         )
+    }
+}
+
+/** How a line's hours were figured, in small print. Nothing when it isn't known. For the contractor, never the client. */
+@Composable
+internal fun LaborReasonNote(reason: LaborReason?, lineHours: Double, lineQty: Double) {
+    val shown = reason?.explain(lineHours, lineQty) ?: return
+    Text(
+        text = "Labor: ${shown.text}",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (shown.check) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("labor_reason")
+    )
+}
+
+/** A done job: estimated next to clocked by kind of work, and what the estimate was built from. It only shows, it changes nothing. */
+@Composable
+internal fun FinishedLabor(check: LaborCheck.Result, howFigured: List<Pair<EstimateLineItemEntity, LaborReason?>>) {
+    var showHow by remember { mutableStateOf(false) }
+    fun apart(d: Double) = if (d > 0.0) "+${formatHours(d)}" else formatHours(d)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("labor_finished")) {
+        HorizontalDivider()
+        Text("Job's done: estimated vs clocked", style = MaterialTheme.typography.titleSmall)
+        if (check.hasKinds) {
+            check.rows.forEach { r ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(r.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Estimated ${formatHours(r.estimated)} • clocked ${formatHours(r.clocked)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        "${apart(r.difference)} h",
+                        style = MonoNumberMedium,
+                        color = if (r.difference > 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        Text(
+            when {
+                !check.hasKinds -> "Nobody picked a kind of work when clocking in, so only the whole job can be compared."
+                check.notPicked > 0.0 -> "${formatHours(check.notPicked)} hrs have no kind of work picked, so some of the others may look low. The clock doesn't go down to single items."
+                else -> "This goes by the kind of work picked at clock in. The clock doesn't go down to single items."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (howFigured.any { it.second != null }) {
+            TextButton(onClick = { showHow = !showHow }, modifier = Modifier.testTag("labor_how_figured")) {
+                Text(if (showHow) "Hide how the hours were figured" else "How the hours were figured")
+            }
+            if (showHow) howFigured.forEach { (line, reason) ->
+                Column {
+                    Text("${line.itemName} • ${formatHours(line.laborHours)} hrs", style = MaterialTheme.typography.bodyMedium)
+                    if (reason != null) LaborReasonNote(reason, line.laborHours, line.qty)
+                }
+            }
+        }
     }
 }
 

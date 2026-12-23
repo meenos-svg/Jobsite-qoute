@@ -67,6 +67,7 @@ object WalkEstimate {
                 unitMaterialCost = if (price) s.unitMaterialCost else line.unitMaterialCost,
                 // The AI's hours are for the amount it had in mind
                 laborHours = if (hours) (if (s.qty > 0) s.laborHours * line.qty / s.qty else s.laborHours) else line.laborHours,
+                laborReason = if (hours) s.laborReason else null,
                 matchedSkuCode = if (price) s.matchedSkuCode else line.matchedSkuCode, matchedPriceBookName = if (price) s.matchedPriceBookName else null,
                 priceSource = if (price) s.priceSource else ScopePriceSource.NONE, isLaborOnly = !price, needsVerification = true,
                 verificationNote = "Already on the quote. This fills in its ${listOfNotNull("price".takeIf { price }, "labor hours".takeIf { hours }).joinToString(" and ")}."

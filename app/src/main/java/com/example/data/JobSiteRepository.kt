@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -463,6 +464,9 @@ class JobSiteRepository(
             val copies = sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
             estimateDao.insertLineItems(copies)
             unsentLines.markChanged(copies.map { it.id })
+            // The copy has the same hours, so it keeps how they were figured
+            val copyOf = sourceLines.map { it.id }.zip(copies).toMap()
+            saveLaborReasons(estimateDao.getLaborReasons(sourceId).mapNotNull { r -> copyOf[r.lineItemId]?.let { LaborReasonEntity.of(it, r.reason()) } })
         }
         settingsStore.setActiveEstimateId(newId)
         return newId
@@ -684,6 +688,14 @@ class JobSiteRepository(
         val lines = items.map { it.copy(id = UniqueIds.orNew(it.id)) }
         estimateDao.insertLineItems(lines)
         unsentLines.markChanged(lines.map { it.id })
+    }
+
+    /** How each line's labor hours were figured, by line. */
+    val laborReasons: Flow<Map<Long, com.example.domain.LaborReason>> =
+        estimateDao.observeLaborReasons().map { all -> all.associate { it.lineItemId to it.reason() } }
+
+    suspend fun saveLaborReasons(reasons: List<LaborReasonEntity>) {
+        if (reasons.isNotEmpty()) estimateDao.insertLaborReasons(reasons)
     }
 
     suspend fun updateLineItem(item: EstimateLineItemEntity) {

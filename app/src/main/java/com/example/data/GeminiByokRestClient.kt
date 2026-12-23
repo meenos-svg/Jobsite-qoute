@@ -448,6 +448,7 @@ internal object GeminiByokRestClient {
                         "unit" to stringSchema("Unit of measure such as board, sheet, sq ft, ln ft, box, bag, bucket, roll, or each"),
                         "waste_pct" to numberSchema("Waste percentage: 10 for lumber, decking, drywall, sheathing, and trim; 0 for fasteners, boxes, hardware, and fixtures"),
                         "labor_hours" to numberSchema("Estimated crew labor hours to install or complete this line item"),
+                        "labor_hours_math" to stringSchema(LABOR_MATH_FIELD),
                         "confidence" to enumSchema(listOf("high", "medium", "low"), "Estimator confidence based on clarity of photos and notes"),
                         "needs_verification" to boolSchema("True if dimensions, hidden conditions, permits, or finishes must be verified on site before finalizing"),
                         "verification_note" to stringSchema("Short field verification note if needs_verification is true; empty string otherwise"),
@@ -470,6 +471,7 @@ internal object GeminiByokRestClient {
                         "qty" to numberSchema("Quantity"),
                         "unit" to stringSchema("Unit of measure"),
                         "labor_hours" to numberSchema("Total labor hours to install"),
+                        "labor_hours_math" to stringSchema(LABOR_MATH_FIELD),
                         "estimated_unit_cost" to numberSchema("Typical US retail price per unit in USD"),
                         "reason" to stringSchema("One short sentence on why the client may want it")
                     ),

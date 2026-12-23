@@ -122,11 +122,12 @@ class ClosedOutPricesTest {
     fun existingQuotesSurviveTheDatabaseUpdate() = runBlocking {
         val name = "migration_test"
         fun open() = Room.databaseBuilder(context, JobSiteDatabase::class.java, name)
-            .addMigrations(JobSiteDatabase.MIGRATION_25_26).allowMainThreadQueries().build()
+            .addMigrations(JobSiteDatabase.MIGRATION_25_26, JobSiteDatabase.MIGRATION_26_27).allowMainThreadQueries().build()
         open().run {
             estimateDao().insertEstimate(EstimateEntity(id = 7, projectTitle = "Deck", isClosedOut = true))
             openHelper.writableDatabase.run {
                 execSQL("ALTER TABLE estimates DROP COLUMN lockedRates")
+                execSQL("DROP TABLE labor_reasons")
                 execSQL("PRAGMA user_version = 25")
             }
             close()
