@@ -13,6 +13,7 @@ import org.junit.Test
 class LaborDefaultsTest {
 
     private val starter = StarterPriceBook.defaultItems(nowMs = 1_800_000_000_000)
+        .map { if (it.itemName.startsWith("2x4x8")) it.copy(lowes_item_number = "00006014") else it }
 
     private fun item(id: String, name: String, category: String, unit: String, labor: Double, note: String = "Manual Entry") =
         PriceBookItemEntity(id, name, category, unit, 1.0, labor, 1000L, note)

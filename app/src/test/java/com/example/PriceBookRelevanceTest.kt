@@ -25,10 +25,11 @@ class PriceBookRelevanceTest {
     fun aFenceJobGetsFenceItemsEvenWhenTheyAreLastInTheBook() {
         val shown = PriceBookMatcher.relevantFor("Replace 40 ft of 6 ft cedar privacy fencing, 2 walk gates, set 10 new posts in concrete", book, limit = 10)
         val ids = shown.map { it.lowes_item_number }
+        val stud = book.first { it.itemName.startsWith("2x4x8") }.lowes_item_number
         assertEquals(10, shown.size)
         assertTrue(ids.containsAll(listOf("202922", "202781", "6828261", "674908", "10437")))
         // the picket matches by name and by category, so it comes before the starter framing items
-        assertTrue(ids.indexOf("202922") < ids.indexOf("00006014").let { if (it == -1) Int.MAX_VALUE else it })
+        assertTrue(ids.indexOf("202922") < ids.indexOf(stud).let { if (it == -1) Int.MAX_VALUE else it })
         // before this, the AI was shown the first items in the book and never saw the fence items
         assertTrue(book.take(8).none { it.category == "Fencing" })
     }

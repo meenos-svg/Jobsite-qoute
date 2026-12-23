@@ -6,6 +6,7 @@ import com.example.data.EstimateTemplateEntity
 import com.example.data.EstimateTemplateItemEntity
 import com.example.data.GlobalSettings
 import com.example.data.PriceBookItemEntity
+import com.example.data.StarterPriceBook
 import java.math.BigDecimal
 
 enum class TemplateApplyMode {
@@ -67,17 +68,19 @@ object EstimateTemplateApplier {
     ): List<EstimateLineItemEntity> {
         var nextOrder = startingSortOrder
         return templateItems.map { tpl ->
+            // Starter templates used to carry item numbers nobody checked: those are found by name instead
+            val number = tpl.matchedSkuCode?.takeUnless { StarterPriceBook.isShippedNumber(it, tpl.itemName) }
             val pbMatch = PriceBookMatcher.findBestMatch(
                 itemName = tpl.itemName,
                 category = tpl.category,
-                skuHint = tpl.matchedSkuCode,
+                skuHint = number,
                 priceBook = priceBook
             )
             val resolvedCost = when {
                 pbMatch != null && pbMatch.unitCost > 0.0 -> pbMatch.unitCost
                 else -> tpl.unitMaterialCost.coerceAtLeast(0.0)
             }
-            val resolvedId = pbMatch?.lowes_item_number ?: tpl.matchedSkuCode
+            val resolvedId = pbMatch?.lowes_item_number ?: number
 
             EstimateLineItemEntity(
                 estimateId = targetEstimateId,

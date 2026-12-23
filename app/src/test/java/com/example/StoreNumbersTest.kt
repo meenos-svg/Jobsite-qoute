@@ -200,4 +200,66 @@ class StoreNumbersTest {
         assertNull("now a different item", StoreNumbers.learnTyped(line, line.copy(itemName = "2x6x8 stud", matchedSkuCode = "7777"), priceBook, now))
         assertNull(StoreNumbers.learnTyped(line, line.copy(qty = 2.0), priceBook, now))
     }
+
+    private fun shippedStud() = PriceBookItemEntity("00006014", "2x4x8 Kiln-Dried SPF Framing Stud", "Framing", "board", 3.85, 0.15, now, "Starter Catalog")
+
+    @Test
+    fun starterItemsLoseOnlyTheNumbersNobodyChecked() {
+        val stud = shippedStud()
+        val osb = stud.copy(lowes_item_number = "00012212", itemName = "7/16 in. x 4x8 OSB Structural Sheathing", unit = "sheet", unitCost = 16.40, sourceNote = "Starter Catalog • ${com.example.domain.LaborDefaults.ESTIMATE_TAG}")
+        val kept = listOf(
+            stud.copy(lowes_item_number = "00006070", itemName = "2x6x12 #2 Prime Framing Lumber", unitCost = 9.40, sourceNote = "Manual Entry"),
+            stud.copy(lowes_item_number = "00142573", itemName = "2x8x12 Pressure-Treated Joist", unitCost = 18.10, sourceNote = "Search: 2x8x12"),
+            stud.copy(lowes_item_number = "00142581", itemName = "2x10x12 Pressure-Treated Rim/Ledger", unitCost = 25.0),
+            stud.copy(lowes_item_number = "524395", itemName = "Paslode Framing Nails", unitCost = 60.0)
+        )
+        val changes = StoreNumbers.clearStarterNumbers(kept + stud + osb)
+        assertEquals(setOf("00006014", "00012212"), changes.renumbered.keys)
+        with(changes.save.first()) {
+            assertTrue(isCustomItemId)
+            assertEquals(listOf("2x4x8 Kiln-Dried SPF Framing Stud", 3.85, 0.15), listOf(itemName, unitCost, defaultLaborHrs))
+            assertTrue("the price is flagged even though its date is new", isStale(now))
+            assertTrue("a quote that uses it looks up its number", StoreNumbers.needsNumber(this, now))
+        }
+        assertTrue("nothing left to do the second time", StoreNumbers.clearStarterNumbers(kept + changes.save).renumbered.isEmpty())
+        // The old row came back from another phone after the real number was found: no second stud
+        val found = changes.save.first().copy(lowes_item_number = "6005", unitCost = 4.25, sourceNote = "Search: stud")
+        val again = StoreNumbers.clearStarterNumbers(listOf(found, stud))
+        assertEquals(mapOf("00006014" to "6005"), again.renumbered)
+        assertTrue(again.save.isEmpty())
+    }
+
+    @Test
+    fun aNewPriceBookHasNoUncheckedNumbers() {
+        val starter = com.example.data.StarterPriceBook.defaultItems(now)
+        assertTrue(starter.all { it.isCustomItemId && it.isStale(now) && it.unitCost > 0.0 })
+        assertEquals(starter.size, starter.map { it.lowes_item_number }.toSet().size)
+        val seeded = com.example.data.StarterEstimateTemplates.defaultSeeds().flatMap { it.items }
+        assertTrue(seeded.all { it.matchedSkuCode == null })
+        // A template saved by an older version still carries the old number: the stud is found by name, and the number is dropped
+        val old = seeded.first().copy(itemName = "2x4x8 Kiln-Dried SPF Framing Stud", matchedSkuCode = "00006014")
+        fun sku(priceBook: List<PriceBookItemEntity>) = com.example.domain.EstimateTemplateApplier.buildLineItemsFromTemplate(1, listOf(old), priceBook).single().matchedSkuCode
+        assertEquals(starter.first().lowes_item_number, sku(starter))
+        assertNull(sku(emptyList()))
+    }
+
+    @Test
+    fun clearingMovesDraftsAndLeavesSentQuotesAlone() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val db = Room.inMemoryDatabaseBuilder(context, JobSiteDatabase::class.java).allowMainThreadQueries().build()
+        val repo = JobSiteRepository(context, db, SettingsStore(context))
+        db.estimateDao().insertEstimate(EstimateEntity(id = 1, projectTitle = "A"))
+        db.estimateDao().insertEstimate(EstimateEntity(id = 2, projectTitle = "B", status = EstimateStatus.PROPOSAL_SENT.wireValue))
+        db.estimateDao().insertLineItems(listOf(1L, 2L).map { EstimateLineItemEntity(id = it, estimateId = it, category = "Framing", itemName = "2x4x8 stud", qty = 10.0,
+            unit = "board", wastePct = 0.0, unitMaterialCost = 3.85, laborHours = 1.0, matchedSkuCode = "00006014") })
+        repo.upsertPriceBookItem(shippedStud())
+        assertEquals(setOf("00006014"), repo.clearStarterNumbers())
+        val draft = repo.getLineItemsSnapshot(1)
+        assertNull("no unchecked number on the client's copy", draft.single().clientItemNumber)
+        assertEquals(3.85, draft.single().unitMaterialCost, 0.0)
+        assertEquals("came with the app, never checked", com.example.domain.OldPrices.find(draft, repo.getPriceBookSnapshot(), now).single().why)
+        assertEquals("00006014", repo.getLineItemsSnapshot(2).single().matchedSkuCode)
+        assertEquals(1, repo.getPriceBookSnapshot().size)
+        db.close()
+    }
 }

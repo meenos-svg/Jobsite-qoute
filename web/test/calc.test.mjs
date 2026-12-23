@@ -187,6 +187,9 @@ test('old and missing prices are found; labor-only lines are fine', () => {
   const lines = [{ id: 1, unitMaterialCost: 5, matchedSkuCode: 'A' }, { id: 2, unitMaterialCost: 5, matchedSkuCode: 'B' },
     { id: 3, itemName: 'Labor: painting', unitMaterialCost: 0, laborHours: 2 }, { id: 4, unitMaterialCost: 0, laborHours: 0 }];
   assert.deepEqual(oldPriceLines(lines, book, now).map((o) => o.line.id), [1, 4]);
+  // A starter item nobody checked is flagged however new its date is
+  const starter = [{ lowes_item_number: 'B', unit_price: 5, lastUpdatedMs: now, sourceNote: 'Came with the app, never checked' }];
+  assert.equal(oldPriceLines(lines, starter, now).find((o) => o.line.id === 2).why, 'came with the app, never checked');
 });
 
 test('a typed item number is saved the way the Price Book writes it', () => {

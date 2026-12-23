@@ -143,7 +143,7 @@ class EstimateCalculatorTest {
             priceBook = book
         )
         assertNotNull(match2x4)
-        assertEquals("00006014", match2x4?.lowes_item_number)
+        assertEquals("2x4x8 Kiln-Dried SPF Framing Stud", match2x4?.itemName)
 
         val matchDrywall = PriceBookMatcher.findBestMatch(
             itemName = "5/8 in 4x8 Fire Rated Type X Drywall Sheet",
@@ -151,7 +151,7 @@ class EstimateCalculatorTest {
             priceBook = book
         )
         assertNotNull(matchDrywall)
-        assertEquals("00011748", matchDrywall?.lowes_item_number)
+        assertEquals("5/8 in. x 4x8 Type X Fire-Rated Drywall", matchDrywall?.itemName)
 
         val noMatch = PriceBookMatcher.findBestMatch(
             itemName = "Custom Marble Waterfall Island Slab",

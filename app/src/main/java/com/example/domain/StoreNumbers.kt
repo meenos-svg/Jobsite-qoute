@@ -5,6 +5,7 @@ import com.example.data.GroundingSource
 import com.example.data.PriceBookIdNormalizer
 import com.example.data.PriceBookItemEntity
 import com.example.data.PriceLookupResult
+import com.example.data.StarterPriceBook
 
 /** Which items should have a Lowe's Item #, and what to do with one when it's found. A number is never made up. */
 object StoreNumbers {
@@ -12,7 +13,7 @@ object StoreNumbers {
     const val NOT_FOUND = "no Lowe's # found"
 
     /** How the app marks Price Book items it added or priced itself. Anything else was typed or imported by a person. */
-    private val APP_NOTES = listOf("AI Estimate", OldPrices.AI_GUESS_NOTE, "Search:", "Google Search Grounded")
+    private val APP_NOTES = listOf("AI Estimate", OldPrices.AI_GUESS_NOTE, "Search:", "Google Search Grounded", StarterPriceBook.NEVER_CHECKED)
 
     /** Made to order, or a size nobody has picked yet: no shelf item to look up. */
     private val MADE_TO_ORDER = Regex("""\bnot picked\b|\bcustom\b|\bmade to order\b""", RegexOption.IGNORE_CASE)
@@ -163,6 +164,25 @@ object StoreNumbers {
         val newPrice = after.unitMaterialCost > 0.0 && after.unitMaterialCost != own.unitCost
         val learned = own.copy(lowes_item_number = number, itemName = productName(own.itemName))
         return RefreshChanges(listOf(if (newPrice) learned.copy(unitCost = after.unitMaterialCost, lastUpdated = nowMs, sourceNote = "Manual Entry") else learned), renumbered)
+    }
+
+    /**
+     * Takes the never-checked Lowe's numbers off starter items nobody has touched, keeping the items and their prices.
+     * Empty once it's done, so it can run on every start.
+     */
+    fun clearStarterNumbers(priceBook: List<PriceBookItemEntity>): RefreshChanges {
+        val untouched = priceBook.filter(StarterPriceBook::isUntouched)
+        val usedIds = priceBook.map { it.lowes_item_number }.toMutableSet()
+        val save = mutableListOf<PriceBookItemEntity>()
+        val renumbered = untouched.associate { item ->
+            // Another phone may have cleared it already and sent the old row back
+            val kept = (priceBook - untouched.toSet()).firstOrNull { it.itemName.equals(item.itemName, ignoreCase = true) && it.unit == item.unit }
+            val id = kept?.lowes_item_number ?: PriceBookIdNormalizer.generateCustomId(seed = "${item.category}|${item.itemName}", existingIds = usedIds)
+                .also { save += StarterPriceBook.cleared(item, it) }
+            usedIds += id
+            item.lowes_item_number to id
+        }
+        return RefreshChanges(save, renumbered)
     }
 
     /** The Price Book after a price refresh. */

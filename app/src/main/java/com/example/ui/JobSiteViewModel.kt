@@ -499,6 +499,7 @@ class JobSiteViewModel(
         } else {
             viewModelScope.launch {
                 repository.ensureInitialized()
+                repository.clearStarterNumbers()
                 sweepExpiredPendingEstimatesInternal()
             }
         }
