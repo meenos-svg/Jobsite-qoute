@@ -222,6 +222,7 @@ internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String)
     appendLine("Look up the current price at Lowe's (lowes.com) for each of these ${items.size} construction materials.")
     if (near.isNotBlank()) appendLine("Use the price at the Lowe's store closest to $near.")
     appendLine("Search for every material on its own, for example: site:lowes.com 2x4x8 stud. Turn contractor wording into the words a store uses, and don't stop after the first few materials.")
+    appendLine("Stores title lumber by the inch and by species: a 2x4x8 SPF stud is \"2-in x 4-in x 96-in Kiln-dried Spruce Pine Fir Stud\". Several brands or species of the same basic board count as the same item; use the one the closest store carries.")
     appendLine("Return one entry in `items` for each material. Copy its lowes_item_number and item_name exactly as given, so each price stays with its own material. The store's own title goes in store_product_name.")
     appendLine("unit_cost is the USD price for one of the unit given. If the store sells it by the pack or by another length, work out the price for one unit. If you found the product but not its price, set unit_cost to 0 and still give its number. If you didn't find the product, leave that material out. Never guess.")
     appendLine("When lowes_item_number is numeric, price that exact Lowe's Item #. When it starts with CUSTOM-, find this item or its closest standard equivalent at Lowe's, in the same size, and put its numeric Lowe's Item # in discovered_lowes_item_number.")
@@ -881,6 +882,7 @@ class GeminiAiService {
             if (priceBook.isNotEmpty()) {
                 appendLine("- Check the Company Price Book below FIRST for every material. When a listed item fits, use that item: copy its exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`, use its item_name as the line's item_name, and use its unit. Only write a new item of your own when nothing listed fits, and leave `matched_lowes_item_number` empty for it. Never skip a needed item because it is not in the Price Book.")
             }
+            appendLine("- For a material, item_name is the product as a store sells it (type and size), without where it goes on this job: \"2x4x8 SPF Stud\", not \"2x4x8 SPF Stud for Bathroom Partition Walls\". Never carry a room or wall from a Price Book name onto a job that doesn't have it.")
             if (walkThrough) appendLine(com.example.domain.WalkEstimate.RULES)
             if (existingLines.isNotEmpty()) {
                 appendLine("ALREADY ON THE QUOTE (item_name | quantity | what it still needs). The contractor put these there himself. These rules override every rule above:")
@@ -914,7 +916,7 @@ class GeminiAiService {
             if (priceBook.isNotEmpty()) {
                 appendLine("Company Price Book (lowes_item_number | item_name | category | unit):")
                 shownPriceBook.forEach { pb ->
-                    appendLine("- ${pb.lowes_item_number} | ${pb.itemName} | ${pb.category} | ${pb.unit}")
+                    appendLine("- ${pb.lowes_item_number} | ${StoreNumbers.productName(pb.itemName)} | ${pb.category} | ${pb.unit}")
                 }
             }
         }

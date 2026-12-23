@@ -19,6 +19,30 @@ object StoreNumbers {
 
     fun isMadeToOrder(name: String): Boolean = MADE_TO_ORDER.containsMatchIn(name)
 
+    /** Words for a spot in the house, as in "studs for bathroom partition walls". */
+    private const val PLACE = "walls?|partitions?|bath(?:room)?s?|kitchens?|bedrooms?|living room|laundry(?: room)?|dining room|rooms?|closets?|hall(?:way)?s?|" +
+        "basements?|garages?|attics?|porch(?:es)?|decks?|ceilings?|floors?|openings?|house|job|project"
+    private val FOR_A_PLACE = Regex("""\s+(?:for|in|at)\s+(?:the\s+|new\s+)?(?:[a-z/&-]+\s+){0,4}(?:$PLACE)\s*$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * The product without where it goes on one job: "2x4x8 Studs for Bathroom Partition Walls" is a 2x4x8 stud. That's
+     * what a store sells and what the next job should see. A tail with a size in it ("hanger for 2x8 floors") stays.
+     */
+    fun productName(name: String): String {
+        val short = name.trim().replace(FOR_A_PLACE, "").trim()
+        return if (short.split(" ").size >= 2) short else name.trim()
+    }
+
+    /** What the quote card says for a line with no Lowe's Item #: null when it has one, or is labor and never will. */
+    fun noNumberLabel(line: EstimateLineItemEntity): String? = when {
+        line.clientItemNumber != null -> null
+        line.matchedSkuCode.isNullOrBlank() && (line.unitMaterialCost <= 0.0 || OldPrices.readsLikeLabor(line.itemName, line.unit)) -> null
+        isMadeToOrder(line.itemName) -> "Custom item"
+        else -> NO_NUMBER
+    }
+
+    const val NO_NUMBER = "No Lowe's #"
+
     /** A Price Book item the app added under its own CUSTOM-XXXX code because it had no Lowe's Item # for it. */
     private fun addedByApp(item: PriceBookItemEntity): Boolean =
         item.isCustomItemId && !isMadeToOrder(item.itemName) && APP_NOTES.any { it in item.sourceNote }
@@ -34,12 +58,13 @@ object StoreNumbers {
     }
 
     /** A staged material that should be looked up: a store item with no Lowe's Item # behind it. */
-    fun wantsLookup(item: StagedScopeReviewItem, priceBook: List<PriceBookItemEntity>, nowMs: Long): Boolean {
+    fun wantsLookup(item: StagedScopeReviewItem, priceBook: List<PriceBookItemEntity>): Boolean {
         if (item.isLaborOnly || isMadeToOrder(item.itemName)) return false
         if (item.unitMaterialCost <= 0.0 && OldPrices.readsLikeLabor(item.itemName, item.unit)) return false
         if (item.priceSource != ScopePriceSource.PRICE_BOOK) return true
         val match = priceBook.firstOrNull { it.lowes_item_number == item.matchedSkuCode } ?: return false
-        return needsNumber(match, nowMs)
+        // It rides along in the same call, so one that wasn't found last time gets another try
+        return addedByApp(match)
     }
 
     /**
@@ -92,7 +117,7 @@ object StoreNumbers {
         items.forEach { item ->
             val number = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
             val sameNumber = PriceBookMatcher.findByNumber(number, priceBook + save)
-            val sameName = (save + priceBook).filter { it.itemName.equals(item.itemName.trim(), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true) }
+            val sameName = (save + priceBook).filter { productName(it.itemName).equals(productName(item.itemName), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true) }
                 .let { same -> same.firstOrNull { !it.isCustomItemId } ?: same.firstOrNull() }
             val lookedUp = item.priceSource == ScopePriceSource.LOCAL_WEB
             val upgrade = sameName?.takeIf { it in priceBook && addedByApp(it) && (number.isNotBlank() || lookedUp) }
@@ -108,7 +133,7 @@ object StoreNumbers {
             links[item.draftId] = id
             save += PriceBookItemEntity(
                 lowes_item_number = id,
-                itemName = upgrade?.itemName ?: item.itemName.trim(),
+                itemName = productName(upgrade?.itemName ?: item.itemName),
                 category = upgrade?.category ?: item.category.ifBlank { "General" },
                 unit = upgrade?.unit ?: item.unit.ifBlank { "each" },
                 unitCost = item.unitMaterialCost,
@@ -123,6 +148,21 @@ object StoreNumbers {
             )
         }
         return BookChanges(save, renumbered, links)
+    }
+
+    /**
+     * When someone types the store number onto a line whose item only had our CUSTOM-XXXX code, the Price Book learns it,
+     * so the next quote starts with it. Null when there's nothing to learn.
+     */
+    fun learnTyped(before: EstimateLineItemEntity, after: EstimateLineItemEntity, priceBook: List<PriceBookItemEntity>, nowMs: Long): RefreshChanges? {
+        val number = PriceBookIdNormalizer.normalize(after.clientItemNumber)
+        if (!LowesFirstLookup.isLowesItemNumber(number) || productName(before.itemName) != productName(after.itemName)) return null
+        val own = priceBook.firstOrNull { it.lowes_item_number == before.matchedSkuCode }?.takeIf(::addedByApp) ?: return null
+        val renumbered = mapOf(own.lowes_item_number to number)
+        if (PriceBookMatcher.findByNumber(number, priceBook) != null) return RefreshChanges(emptyList(), renumbered)
+        val newPrice = after.unitMaterialCost > 0.0 && after.unitMaterialCost != own.unitCost
+        val learned = own.copy(lowes_item_number = number, itemName = productName(own.itemName))
+        return RefreshChanges(listOf(if (newPrice) learned.copy(unitCost = after.unitMaterialCost, lastUpdated = nowMs, sourceNote = "Manual Entry") else learned), renumbered)
     }
 
     /** The Price Book after a price refresh. */
@@ -148,7 +188,7 @@ object StoreNumbers {
             val cost = if (gotPrice) res.unitCost else existing?.unitCost ?: 0.0
             save[id] = PriceBookItemEntity(
                 lowes_item_number = id,
-                itemName = existing?.itemName ?: name,
+                itemName = existing?.let { if (addedByApp(it)) productName(it.itemName) else it.itemName } ?: productName(name),
                 category = existing?.category ?: req?.category ?: "General",
                 unit = existing?.unit ?: res.unit.ifBlank { req?.unit ?: "each" },
                 unitCost = cost,

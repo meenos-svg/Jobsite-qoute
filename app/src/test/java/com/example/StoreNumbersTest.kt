@@ -52,7 +52,7 @@ class StoreNumbersTest {
             book("12345", "Stud", "Search: x"), book("CUSTOM-0001", "Joist tape", guess), book("CUSTOM-0002", "House blend trim", "Manual Entry"),
             book("CUSTOM-0003", "Odd bracket", "Search: x • ${StoreNumbers.NOT_FOUND}"), book("CUSTOM-0004", "Odd clip", "Search: x • ${StoreNumbers.NOT_FOUND}", age = 20)
         )
-        fun wants(s: StagedScopeReviewItem) = StoreNumbers.wantsLookup(s, priceBook, now)
+        fun wants(s: StagedScopeReviewItem) = StoreNumbers.wantsLookup(s, priceBook)
         fun inBook(id: String) = wants(staged("n", source = ScopePriceSource.PRICE_BOOK, sku = id))
         assertTrue(wants(staged("Durabond 90")))
         assertFalse(wants(staged("Install door", labor = true)))
@@ -61,13 +61,14 @@ class StoreNumbersTest {
         assertFalse(inBook("12345"))
         assertTrue("an AI guess from an earlier quote gets another look", inBook("CUSTOM-0001"))
         assertFalse("his own item", inBook("CUSTOM-0002"))
-        assertFalse("just searched for", inBook("CUSTOM-0003"))
+        assertTrue("another try, in the same call", inBook("CUSTOM-0003"))
         assertTrue(inBook("CUSTOM-0004"))
     }
 
     @Test
     fun aNumberCountsOnlyWhenLoweSWasReallySearched() {
         assertEquals("0012345", StoreNumbers.trusted("#0012345", emptyList(), lowes))
+        assertEquals("a real 4 digit one", "6005", StoreNumbers.trusted("6005", emptyList(), lowes))
         assertEquals("12345", StoreNumbers.trusted("12345", listOf("site:lowes.com stud"), emptyList()))
         assertEquals("", StoreNumbers.trusted("12345", emptyList(), emptyList()))
         assertEquals("", StoreNumbers.trusted("12345", listOf("stud"), depot))
@@ -148,5 +149,55 @@ class StoreNumbersTest {
         assertEquals("CUSTOM-0001", repo.getLineItemsSnapshot(2).single().matchedSkuCode)
         assertEquals(listOf("555"), repo.getPriceBookSnapshot().map { it.lowes_item_number })
         db.close()
+    }
+
+    @Test
+    fun whereItGoesOnOneJobIsNotPartOfTheProduct() {
+        val stud = "2x4x8 SPF Framing Studs for Bathroom Partition Walls"
+        assertEquals("2x4x8 SPF Framing Studs", StoreNumbers.productName(stud))
+        assertEquals("1/2 in Drywall 4x8", StoreNumbers.productName("1/2 in Drywall 4x8 for the Living Room Ceiling"))
+        listOf("Joist Hanger for 2x8 Floors", "Trim kit for shower valve", "Screws for drywall walls", "Wall plate").forEach { assertEquals(it, StoreNumbers.productName(it)) }
+        // Saved from a bathroom job, reused on a plain wall: looked up, and the book ends up with the plain product
+        val priceBook = listOf(book("CUSTOM-91BB", stud, guess, 3.85))
+        assertTrue(StoreNumbers.wantsLookup(staged(stud, source = ScopePriceSource.PRICE_BOOK, sku = "CUSTOM-91BB"), priceBook))
+        val changes = StoreNumbers.bookChanges(listOf(staged("2x4x8 SPF Framing Studs", 3.98, ScopePriceSource.LOCAL_WEB, number = "6005")), priceBook, now)
+        assertEquals(mapOf("CUSTOM-91BB" to "6005"), changes.renumbered)
+        assertEquals("2x4x8 SPF Framing Studs", changes.save.single().itemName)
+    }
+
+    @Test
+    fun aStoresLumberTitleIsTheSameBoard() {
+        val priceBook = listOf(book("1", "2x4x10 SPF Stud", "x"), book("2", "2x4x8 SPF Stud", "x"), book("3", "2x6x8 SPF Stud", "x"))
+        assertEquals("2", PriceBookMatcher.findBestMatch("2-in x 4-in x 96-in Kiln-dried #2 Stud", "Framing", priceBook = priceBook)?.lowes_item_number)
+        assertEquals("1", PriceBookMatcher.findBestMatch("2-in x 4-in x 10-ft SPF Stud", "Framing", priceBook = priceBook)?.lowes_item_number)
+        assertNull("a precut stud is a different board", PriceBookMatcher.findBestMatch("2-in x 4-in x 92-5/8-in Stud", "", priceBook = priceBook.drop(1).take(1)))
+        assertEquals("2", PriceBookMatcher.findBestMatch("2×4×8 SPF stud", "", priceBook = priceBook)?.lowes_item_number)
+    }
+
+    @Test
+    fun theQuoteCardSaysWhenANumberIsMissing() {
+        fun label(name: String, sku: String?, cost: Double = 5.0) = StoreNumbers.noNumberLabel(EstimateLineItemEntity(estimateId = 1, category = "Framing",
+            itemName = name, qty = 1.0, unit = "each", wastePct = 0.0, unitMaterialCost = cost, laborHours = 1.0, matchedSkuCode = sku))
+        assertEquals("No Lowe's #", label("Stud", "CUSTOM-91BB"))
+        assertEquals("No Lowe's #", label("Stud", null))
+        assertEquals("Custom item", label("Custom door 32 x 78", "CUSTOM-0001"))
+        assertNull(label("Stud", "6005"))
+        assertNull(label("Demo old wall", null, cost = 0.0))
+    }
+
+    @Test
+    fun typingTheNumberTeachesThePriceBook() {
+        val priceBook = listOf(book("CUSTOM-91BB", "2x4x8 SPF Studs for Bathroom Walls", guess, 3.85, 20), book("CUSTOM-0002", "House trim", "Manual Entry"))
+        val line = EstimateLineItemEntity(estimateId = 1, category = "Framing", itemName = priceBook[0].itemName, qty = 1.0, unit = "each",
+            wastePct = 0.0, unitMaterialCost = 3.85, laborHours = 1.0, matchedSkuCode = "CUSTOM-91BB")
+        val learned = StoreNumbers.learnTyped(line, line.copy(matchedSkuCode = "6005", unitMaterialCost = 4.25), priceBook, now)!!
+        assertEquals(mapOf("CUSTOM-91BB" to "6005"), learned.renumbered)
+        with(learned.save.single()) {
+            assertEquals(listOf("6005", "2x4x8 SPF Studs", 4.25), listOf(lowes_item_number, itemName, unitCost))
+            assertFalse(isStale(now))
+        }
+        assertTrue("old price stays old", StoreNumbers.learnTyped(line, line.copy(matchedSkuCode = "6005"), priceBook, now)!!.save.single().isStale(now))
+        assertNull("now a different item", StoreNumbers.learnTyped(line, line.copy(itemName = "2x6x8 stud", matchedSkuCode = "7777"), priceBook, now))
+        assertNull(StoreNumbers.learnTyped(line, line.copy(qty = 2.0), priceBook, now))
     }
 }

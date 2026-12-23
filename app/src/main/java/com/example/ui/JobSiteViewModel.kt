@@ -2911,13 +2911,12 @@ class JobSiteViewModel(
         jobAddress: String
     ): List<StagedScopeReviewItem> {
         val priceBook = repository.getPriceBookSnapshot()
-        val now = System.currentTimeMillis()
-        val toPrice = items.filter { StoreNumbers.wantsLookup(it, priceBook, now) }
+        val toPrice = items.filter { StoreNumbers.wantsLookup(it, priceBook) }
         if (toPrice.isEmpty() || !uiState.value.priceBookSync.isOnline) return items
         val settings = uiState.value.settings
         val zip = settings.cleanZipCode.ifBlank { Regex("\\b\\d{5}\\b").findAll(jobAddress).lastOrNull()?.value.orEmpty() }
         val requests = toPrice.mapIndexed { index, item ->
-            PriceLookupRequest(lowesItemNumber = "CUSTOM-${index + 1}", itemName = item.itemName, category = item.category, unit = item.unit)
+            PriceLookupRequest(lowesItemNumber = "CUSTOM-${index + 1}", itemName = StoreNumbers.productName(item.itemName), category = item.category, unit = item.unit)
         }
         val draftIds = requests.zip(toPrice) { req, item -> req.lowesItemNumber to item.draftId }.toMap()
         val found = java.util.concurrent.ConcurrentHashMap<String, PriceLookupResult>()
@@ -4165,8 +4164,14 @@ class JobSiteViewModel(
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
         viewModelScope.launch {
+            val before = repository.getLineItemsSnapshot(updated.estimateId).firstOrNull { it.id == updated.id }
             repository.updateLineItem(updated)
             repository.touchEstimateAttribution(updated.estimateId, actorName, actorUid)
+            val learned = before?.let { StoreNumbers.learnTyped(it, updated, repository.getPriceBookSnapshot(), System.currentTimeMillis()) }
+            if (learned != null) {
+                repository.upsertPriceBookItems(learned.save)
+                repository.renumberPriceBookItems(learned.renumbered)
+            }
         }
     }
 
@@ -4588,7 +4593,7 @@ class JobSiteViewModel(
                         if (!requests.containsKey(itemId)) {
                             requests[itemId] = PriceLookupRequest(
                                 lowesItemNumber = itemId,
-                                itemName = line.itemName,
+                                itemName = StoreNumbers.productName(line.itemName),
                                 category = line.category,
                                 unit = line.unit
                             )
@@ -5203,6 +5208,36 @@ class JobSiteViewModel(
         val warning = _oldPriceWarning.value ?: return
         _oldPriceWarning.value = null
         refreshQuotePrices(warning.estimateId, doneMessage = "Prices looked up. Check the total on ${warning.quoteTitle}, then send it.")
+    }
+
+    /** "Find at Lowe's" on one line of a draft: looks up its Lowe's Item # and price. */
+    fun findLowesNumber(line: EstimateLineItemEntity) {
+        if (isQuoteLocked(line.estimateId)) return
+        if (batchRefreshJob?.isActive == true) {
+            _snackbarEvents.tryEmit("Already looking up prices. Try again when it's done.")
+            return
+        }
+        if (!uiState.value.priceBookSync.isOnline) {
+            _snackbarEvents.tryEmit("No signal. Try again when you have one.")
+            return
+        }
+        viewModelScope.launch {
+            _snackbarEvents.tryEmit("Looking for ${StoreNumbers.productName(line.itemName)} at Lowe's…")
+            _lastBatchRefresh.value = null
+            lookUpPrices(listOf(line))
+            batchRefreshJob?.join()
+            val found = _lastBatchRefresh.value?.results?.firstOrNull()
+            val number = found?.discoveredLowesItemNumber.orEmpty()
+            // The line may have been changed or deleted during the search
+            val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
+            if (number.isNotBlank() && now.clientItemNumber == null) {
+                repository.updateLineItem(now.copy(matchedSkuCode = number, unitMaterialCost = found?.unitCost?.takeIf { it > 0.0 } ?: now.unitMaterialCost))
+            }
+            _snackbarEvents.tryEmit(
+                if (number.isNotBlank()) "Found it: Lowe's #$number. Check that it's the right one."
+                else "Couldn't find a Lowe's # for it. You can type one in under Details."
+            )
+        }
     }
 
     /** Looks up the old and missing prices on one draft, and the Lowe's numbers the app couldn't get before. Prices still inside their 14 days are left alone. */
