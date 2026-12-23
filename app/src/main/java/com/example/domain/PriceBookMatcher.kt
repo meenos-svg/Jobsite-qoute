@@ -130,8 +130,20 @@ object PriceBookMatcher {
         return (hits + rest).take(limit).map { it.first }
     }
 
+    private val SIZE_UNIT = """\s*-?\s*(?:in\b\.?|ft\b\.?|"|')?"""
+    /** Lumber the way a store titles it: "2-in x 4-in x 96-in". */
+    private val STORE_SIZE = Regex("""(?<![\d/.-])(\d+)$SIZE_UNIT\s*x\s*(\d+)$SIZE_UNIT\s*x\s*(\d+)(?![\d/.]|\s*-?\s*\d)\s*-?\s*(in\b|ft\b|"|')?\.?""")
+
+    /** Writes a three-part size the way contractors do, so "2-in x 4-in x 96-in" and "2x4x8" are the same board. */
+    private fun plainSizes(text: String): String = STORE_SIZE.replace(text.lowercase().replace('×', 'x')) { m ->
+        val (a, b, c, unit) = m.destructured
+        val length = c.toIntOrNull() ?: return@replace m.value
+        val inches = unit == "in" || unit == "\""
+        "${a}x${b}x${if (inches && length >= 72 && length % 12 == 0) length / 12 else length} "
+    }
+
     private fun normalize(text: String): String =
-        text.lowercase()
+        plainSizes(text)
             .replace(Regex("(?<=[a-z])-(?=[a-z])"), " ")
             .replace(Regex("[^a-z0-9/\\-]"), " ")
             .replace(Regex("\\s+"), " ")
@@ -145,7 +157,7 @@ object PriceBookMatcher {
             .toSet()
 
     private fun extractDimensions(text: String): Set<String> {
-        val lower = text.lowercase()
+        val lower = plainSizes(text)
         val regex = Regex("""\b(\d+x\d+(?:x\d+)?|\d+/\d+|\d+-\d+/\d+)\b""")
         return regex.findAll(lower).map { it.value }.toSet()
     }

@@ -144,6 +144,7 @@ import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
+import com.example.domain.StoreNumbers
 import com.example.domain.PriceBookMatcher
 import com.example.domain.ProjectPhotoGalleryOrganizer
 import com.example.domain.TemplateApplyMode
@@ -855,6 +856,7 @@ fun EstimateTabScreen(
                                         viewModel.updateLineItemDetails(calcLine.item.copy(unit = newUnit))
                                     },
                                     onEditDetails = { editingLineItem = calcLine.item },
+                                    onFindAtLowes = { viewModel.findLowesNumber(calcLine.item) },
                                     onDelete = { viewModel.deleteLineItem(calcLine.item.id) }
                                 )
                             }
@@ -2556,9 +2558,11 @@ private fun EditableLineItemCard(
     onUpdateNumbers: (qty: Double, wastePct: Double, unitCost: Double, laborHrs: Double) -> Unit,
     onChangeUnit: (String) -> Unit,
     onEditDetails: () -> Unit,
+    onFindAtLowes: () -> Unit,
     onDelete: () -> Unit
 ) {
     val item = calcLine.item
+    val noNumber = StoreNumbers.noNumberLabel(item)
     var expanded by remember(item.id) { mutableStateOf(false) }
     var unitMenuExpanded by remember(item.id) { mutableStateOf(false) }
     var qtyText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.qty)) }
@@ -2638,6 +2642,12 @@ private fun EditableLineItemCard(
                                 container = MaterialTheme.colorScheme.errorContainer,
                                 content = MaterialTheme.colorScheme.onErrorContainer
                             )
+                        } else if (noNumber != null) {
+                            StatusChip(
+                                text = noNumber,
+                                container = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                content = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         } else if (!item.matchedSkuCode.isNullOrBlank()) {
                             StatusChip(
                                 text = PriceBookIdNormalizer.displayBadge(item.matchedSkuCode),
@@ -2708,6 +2718,13 @@ private fun EditableLineItemCard(
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    if (noNumber == StoreNumbers.NO_NUMBER && isAdmin) {
+                        OutlinedButton(
+                            onClick = onFindAtLowes,
+                            modifier = Modifier.fillMaxWidth().testTag("find_at_lowes_${item.id}")
+                        ) { Text("Find at Lowe's") }
+                    }
 
                     // Unit Selector + Full Edit + Delete Row
                     Row(
