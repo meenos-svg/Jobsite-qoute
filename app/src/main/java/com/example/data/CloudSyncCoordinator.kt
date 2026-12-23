@@ -1310,6 +1310,9 @@ class CloudSyncCoordinator(
 
             // Ensure starter Price Book / Templates / Initial Estimate exist for brand-new companies
             localRepository.ensureInitialized()
+            // Only an admin may delete Price Book items in the cloud, so the clean-up waits for one
+            val isAdminHere = (cloudSnapshot.members.firstOrNull { it.userId == currentUserId }?.role ?: initialUserRole) == CompanyRoles.ADMIN
+            val clearedNumbers = if (isAdminHere) localRepository.clearStarterNumbers() else emptySet()
 
             // Push Local -> Cloud for any records missing or newer locally
             var firstError: Throwable? = null
@@ -1349,6 +1352,13 @@ class CloudSyncCoordinator(
                         failedPriceBookIds.addAll(priceBookToPush.map { pb -> pb.lowes_item_number })
                         if (firstError == null) firstError = it
                     }
+            }
+            // Deleted here, before the live listener starts, or its first read would put the old rows back
+            if (failedPriceBookIds.isEmpty()) {
+                clearedNumbers.filter { it in cloudPbById }.forEach { number ->
+                    cloudRepository.deletePriceBookItem(currentUserId, companyId, number)
+                        .onFailure { if (firstError == null) firstError = it }
+                }
             }
 
             val finalTemplates = localRepository.getAllTemplatesSnapshot()

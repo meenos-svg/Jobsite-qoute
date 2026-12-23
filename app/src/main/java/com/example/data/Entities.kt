@@ -662,7 +662,7 @@ data class PriceBookItemEntity(
     /** Prices are trusted for [PRICE_FRESH_DAYS] days, then flagged for a refresh. */
     fun isStale(nowMs: Long = System.currentTimeMillis()): Boolean {
         val freshWindowMs = PRICE_FRESH_DAYS * 24L * 60L * 60L * 1000L
-        return unitCost <= 0.0 || (nowMs - lastUpdated) > freshWindowMs
+        return unitCost <= 0.0 || StarterPriceBook.NEVER_CHECKED in sourceNote || (nowMs - lastUpdated) > freshWindowMs
     }
 
     companion object {
@@ -1126,7 +1126,27 @@ object ConstructionCategories {
 }
 
 object StarterPriceBook {
-    fun defaultItems(nowMs: Long = System.currentTimeMillis()): List<PriceBookItemEntity> {
+    /** Saved on a starter item until its price is looked up or typed in. The note says so, because syncing resets the date. */
+    const val NEVER_CHECKED = "Came with the app, never checked"
+
+    /** The starter items a new account gets. They have no Lowe's Item # until one is looked up. */
+    fun defaultItems(nowMs: Long = System.currentTimeMillis()): List<PriceBookItemEntity> =
+        shippedItems(nowMs).map { cleared(it, PriceBookIdNormalizer.generateCustomId(seed = "${it.category}|${it.itemName}")) }
+
+    /** The same item and price under [id], marked as never checked. */
+    fun cleared(item: PriceBookItemEntity, id: String): PriceBookItemEntity = item.copy(lowes_item_number = id, sourceNote = NEVER_CHECKED)
+
+    /** True for a starter item exactly as it shipped: nobody typed over it, imported it or looked it up since. */
+    fun isUntouched(item: PriceBookItemEntity): Boolean =
+        item.sourceNote.startsWith("Starter Catalog") &&
+            shippedItems(0L).any { it.lowes_item_number == item.lowes_item_number && it.itemName == item.itemName && it.unitCost == item.unitCost }
+
+    /** True when [number] is only the one this starter item shipped with, which was never checked at Lowe's. */
+    fun isShippedNumber(number: String?, itemName: String): Boolean =
+        shippedItems(0L).any { it.itemName.equals(itemName.trim(), ignoreCase = true) && PriceBookIdNormalizer.sameNumber(it.lowes_item_number, number) }
+
+    /** What older versions of the app put in every new Price Book. The numbers were never checked, so they're only used to find them. */
+    private fun shippedItems(nowMs: Long): List<PriceBookItemEntity> {
         val recentMs = nowMs - (3L * 24 * 60 * 60 * 1000)
         val staleMs = nowMs - (45L * 24 * 60 * 60 * 1000)
         return listOf(
@@ -1218,7 +1238,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 44.50,
                     laborHours = 2.5,
-                    matchedSkuCode = "00012242",
                     sortOrder = 1
                 ),
                 EstimateTemplateItemEntity(
@@ -1230,7 +1249,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 18.60,
                     laborHours = 4.5,
-                    matchedSkuCode = "00011761",
                     sortOrder = 2
                 ),
                 EstimateTemplateItemEntity(
@@ -1242,7 +1260,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 21.50,
                     laborHours = 3.0,
-                    matchedSkuCode = "00011785",
                     sortOrder = 3
                 ),
                 EstimateTemplateItemEntity(
@@ -1278,7 +1295,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 2.15,
                     laborHours = 2.25,
-                    matchedSkuCode = "00024726",
                     sortOrder = 6
                 ),
                 EstimateTemplateItemEntity(
@@ -1290,7 +1306,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 4.45,
                     laborHours = 0.75,
-                    matchedSkuCode = "00071845",
                     sortOrder = 7
                 )
             )
@@ -1314,7 +1329,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 6.85,
                     laborHours = 4.0,
-                    matchedSkuCode = "00010385",
                     needsVerification = true,
                     verificationNote = "Verify frost-line footing depth with local building inspector.",
                     sortOrder = 0
@@ -1328,7 +1342,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 32.80,
                     laborHours = 3.6,
-                    matchedSkuCode = "00142565",
                     sortOrder = 1
                 ),
                 EstimateTemplateItemEntity(
@@ -1340,7 +1353,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 28.50,
                     laborHours = 1.0,
-                    matchedSkuCode = "00065112",
                     sortOrder = 2
                 ),
                 EstimateTemplateItemEntity(
@@ -1352,7 +1364,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 22.50,
                     laborHours = 3.0,
-                    matchedSkuCode = "00142581",
                     sortOrder = 3
                 ),
                 EstimateTemplateItemEntity(
@@ -1364,7 +1375,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 16.95,
                     laborHours = 5.0,
-                    matchedSkuCode = "00142573",
                     sortOrder = 4
                 ),
                 EstimateTemplateItemEntity(
@@ -1376,7 +1386,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 2.45,
                     laborHours = 2.25,
-                    matchedSkuCode = "00065066",
                     sortOrder = 5
                 ),
                 EstimateTemplateItemEntity(
@@ -1388,7 +1397,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 13.75,
                     laborHours = 7.5,
-                    matchedSkuCode = "00142891",
                     sortOrder = 6
                 ),
                 EstimateTemplateItemEntity(
@@ -1400,7 +1408,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 34.50,
                     laborHours = 0.0,
-                    matchedSkuCode = "00258110",
                     sortOrder = 7
                 )
             )
@@ -1424,7 +1431,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 14.95,
                     laborHours = 10.5,
-                    matchedSkuCode = "00011730",
                     sortOrder = 0
                 ),
                 EstimateTemplateItemEntity(
@@ -1436,7 +1442,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 21.50,
                     laborHours = 5.0,
-                    matchedSkuCode = "00011785",
                     sortOrder = 1
                 ),
                 EstimateTemplateItemEntity(
@@ -1448,7 +1453,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 4.95,
                     laborHours = 1.0,
-                    matchedSkuCode = "00011801",
                     sortOrder = 2
                 ),
                 EstimateTemplateItemEntity(
@@ -1460,7 +1464,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 24.90,
                     laborHours = 0.0,
-                    matchedSkuCode = "00063782",
                     sortOrder = 3
                 ),
                 EstimateTemplateItemEntity(
@@ -1472,7 +1475,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 2.15,
                     laborHours = 4.0,
-                    matchedSkuCode = "00024726",
                     sortOrder = 4
                 ),
                 EstimateTemplateItemEntity(
@@ -1484,7 +1486,6 @@ object StarterEstimateTemplates {
                     wastePct = 10.0,
                     unitMaterialCost = 1.95,
                     laborHours = 4.25,
-                    matchedSkuCode = "00024698",
                     sortOrder = 5
                 ),
                 EstimateTemplateItemEntity(
@@ -1496,7 +1497,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 9.75,
                     laborHours = 0.0,
-                    matchedSkuCode = "00072290",
                     sortOrder = 6
                 ),
                 EstimateTemplateItemEntity(
@@ -1508,7 +1508,6 @@ object StarterEstimateTemplates {
                     wastePct = 0.0,
                     unitMaterialCost = 4.45,
                     laborHours = 0.75,
-                    matchedSkuCode = "00071845",
                     sortOrder = 7
                 )
             )

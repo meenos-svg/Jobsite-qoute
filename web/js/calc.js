@@ -377,10 +377,13 @@ export function missingPrice(line) {
   return labor ? '' : 'labor only, no material price';
 }
 
+/** Port of StarterPriceBook.NEVER_CHECKED: a starter item whose price nobody has looked up or typed in. */
+const neverChecked = (item) => String(item.sourceNote || '').includes('Came with the app, never checked');
+
 /** Port of OldPrices: lines with a missing price, and lines tied to a Price Book item older than 14 days. */
 export function oldPriceLines(lines, priceBook, nowMs = Date.now()) {
   const old = new Map(priceBook
-    .filter((p) => p.unit_price > 0 && nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS)
+    .filter((p) => p.unit_price > 0 && (nowMs - (p.lastUpdatedMs || 0) > EXPIRY_DAYS * DAY_MS || neverChecked(p)))
     .map((p) => [p.lowes_item_number, p]));
   return lines.flatMap((line) => {
     const cost = Number(line.unitMaterialCost) || 0;
@@ -389,6 +392,7 @@ export function oldPriceLines(lines, priceBook, nowMs = Date.now()) {
     // A price typed on the line itself isn't the Price Book's, so that item's age doesn't matter
     if (!item || Math.abs(item.unit_price - cost) >= 0.005) return [];
     return [{ line, why: String(item.sourceNote || '').includes('AI price estimate') ? 'AI guess, never looked up'
+      : neverChecked(item) ? 'came with the app, never checked'
       : item.lastUpdatedMs > 0 ? `price is ${Math.floor((nowMs - item.lastUpdatedMs) / DAY_MS)} days old` : 'old price' }];
   });
 }

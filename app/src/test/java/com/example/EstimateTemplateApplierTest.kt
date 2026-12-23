@@ -49,7 +49,7 @@ class EstimateTemplateApplierTest {
         val deckSeed = StarterEstimateTemplates.defaultSeeds().first { it.template.name.contains("Deck Framing") }
         // Update 5/4x6x12 PT Deck Board in Price Book from $13.75 to $18.25
         val updatedBook = starterPriceBook.map { pb ->
-            if (pb.lowes_item_number == "00142891") pb.copy(unitCost = 18.25) else pb
+            if (pb.itemName.startsWith("5/4x6x12")) pb.copy(lowes_item_number = "00142891", unitCost = 18.25) else pb
         } + PriceBookItemEntity(
             lowes_item_number = "CUSTOM-9999",
             itemName = "Unused Item",

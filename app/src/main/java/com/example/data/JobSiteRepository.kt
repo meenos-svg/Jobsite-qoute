@@ -731,6 +731,14 @@ class JobSiteRepository(
         newNumbers.keys.forEach { priceBookDao.deleteByLowesItemNumber(it) }
     }
 
+    /** Takes the never-checked Lowe's numbers off untouched starter items, in the Price Book and on drafts. Returns the numbers removed. */
+    suspend fun clearStarterNumbers(): Set<String> = database.withTransaction {
+        val changes = com.example.domain.StoreNumbers.clearStarterNumbers(getPriceBookSnapshot())
+        upsertPriceBookItems(changes.save)
+        renumberPriceBookItems(changes.renumbered)
+        changes.renumbered.keys
+    }
+
     suspend fun getEstimateIdForLineItem(itemId: Long): Long? = estimateDao.getEstimateIdForLineItem(itemId)
 
     suspend fun deleteLineItem(itemId: Long) {

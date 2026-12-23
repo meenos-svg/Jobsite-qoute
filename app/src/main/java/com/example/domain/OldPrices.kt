@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.EstimateLineItemEntity
 import com.example.data.PriceBookItemEntity
+import com.example.data.StarterPriceBook
 import kotlin.math.abs
 
 /** Lines on a quote whose price should be looked at before it goes to the client. */
@@ -55,6 +56,7 @@ object OldPrices {
 
     private fun why(item: PriceBookItemEntity, nowMs: Long): String =
         if (AI_GUESS_NOTE in item.sourceNote) "AI guess, never looked up"
+        else if (StarterPriceBook.NEVER_CHECKED in item.sourceNote) "came with the app, never checked"
         else "price is ${(nowMs - item.lastUpdated) / 86_400_000L} days old"
 
     /** Saved on a Price Book item whose price the AI made up. */

@@ -13,6 +13,7 @@ import org.junit.Test
 class BarcodeMaterialParserTest {
 
     private val starterBook = StarterPriceBook.defaultItems()
+        .map { if (it.itemName.startsWith("2x4x8")) it.copy(lowes_item_number = "00006014") else it }
 
     @Test
     fun matchesExactAndLeadingZeroTolerantLowesItemNumberFrom1DBarcode() {
