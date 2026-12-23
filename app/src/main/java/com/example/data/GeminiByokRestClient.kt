@@ -537,7 +537,19 @@ internal object GeminiByokRestClient {
                         "unit_cost" to numberSchema("Current store price in USD for one unit; 0 if the product was found but its price wasn't"),
                         "standard_spec" to stringSchema("Standard retail spec or pack size found"),
                         "unit" to stringSchema("Pricing unit (board, sheet, box, each, sq ft, ln ft)"),
-                        "default_labor_hrs" to numberSchema("Typical labor hours per unit if applicable, else 0")
+                        "default_labor_hrs" to numberSchema("Typical labor hours per unit if applicable, else 0"),
+                        "lowes_choices" to arraySchema(
+                            items = objSchema(
+                                properties = mapOf(
+                                    "title" to stringSchema("Product title on lowes.com"),
+                                    "item_number" to stringSchema("The number after 'Item #'"),
+                                    "price" to numberSchema("Price in USD for one unit, or 0 if no price was shown"),
+                                    "url" to stringSchema("Address of the lowes.com product page")
+                                ),
+                                required = listOf("title", "item_number", "price", "url")
+                            ),
+                            description = "Only when asked for: Lowe's products that could be this material, best first"
+                        )
                     ),
                     required = listOf("lowes_item_number", "item_name", "unit_cost", "standard_spec", "unit")
                 ),

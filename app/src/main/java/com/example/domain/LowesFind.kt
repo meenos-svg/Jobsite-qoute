@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.GroundingSource
 import com.example.data.PriceBookIdNormalizer
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** A product the search came back with. Nothing here goes on a quote unless it's [confirmed] or somebody taps it. */
@@ -25,11 +26,15 @@ data class LowesFind(
         get() = candidates.filter { it.confirmed }.takeIf { c -> c.distinctBy { it.itemNumber.trimStart('0') }.size == 1 }
             ?.let { c -> c.firstOrNull { it.price > 0.0 } ?: c.first() }
 
+    /** [sure], unless it's a door whose hand [itemName] doesn't settle. */
+    fun sureFor(itemName: String): LowesCandidate? = sure?.takeIf { DoorHand.fits(itemName, it.title) }
+
     /** Why there's no number to use, in plain words. */
     fun why(): String {
         val lowesPages = pages.filter { isLowes(it.url) }
         return when {
             error != null -> "The search didn't work: $error"
+            sure != null -> "Left and right hand are different items. Make sure this one matches the swing."
             candidates.any { it.confirmed } -> "More than one Lowe's item fits. Pick yours."
             candidates.isNotEmpty() -> "It came back with a number, but nothing shows it came from Lowe's. Check it before you use it."
             lowesPages.isNotEmpty() && lowesPages.none { it.opened } -> "It found Lowe's pages, but Lowe's wouldn't let it open them."
@@ -60,10 +65,18 @@ data class LowesFind(
                 return LowesFind(queries = queries, sources = sources, pages = pages, error = "the answer came back garbled (\"${json.trim().take(80)}\")")
             }
             val rejected = mutableListOf<String>()
-            fun pageId(url: String) = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
             val opened = pages.filter { it.opened && isLowes(it.url) }.map { pageId(it.url) }.toSet()
+            val candidates = products(root.optJSONArray("products"), rejected) { number, url ->
+                if (pages.isEmpty()) StoreNumbers.trusted(number, queries, sources).isNotBlank() else url.isNotBlank() && pageId(url) in opened
+            }
+            return LowesFind(candidates, rejected, queries, sources, pages, root.optString("note").trim())
+        }
+
+        private fun pageId(url: String) = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
+
+        /** The usable Lowe's products in an answer, one per Item #. What's left out goes in [rejected], with the reason. */
+        fun products(array: JSONArray?, rejected: MutableList<String>, isConfirmed: (number: String, url: String) -> Boolean): List<LowesCandidate> {
             val candidates = mutableListOf<LowesCandidate>()
-            val array = root.optJSONArray("products")
             for (i in 0 until (array?.length() ?: 0)) {
                 val o = array?.optJSONObject(i) ?: continue
                 val title = o.optString("title").trim()
@@ -81,11 +94,11 @@ data class LowesFind(
                         itemNumber = number,
                         price = o.optDouble("price", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
                         url = url,
-                        confirmed = if (pages.isEmpty()) StoreNumbers.trusted(number, queries, sources).isNotBlank() else url.isNotBlank() && pageId(url) in opened
+                        confirmed = isConfirmed(number, url)
                     )
                 }
             }
-            return LowesFind(candidates, rejected, queries, sources, pages, root.optString("note").trim())
+            return candidates
         }
 
         fun prompt(itemName: String, unit: String, near: String): String = buildString {
@@ -95,6 +108,7 @@ data class LowesFind(
             appendLine("2. Open the best one to three lowes.com product pages (addresses with /pd/) with the URL tool and read \"Item #\" near the title.")
             appendLine("The Item # is not the Model #, and not the number at the end of the web address. Several pages can share one Item #.")
             appendLine("List each product of the same size and kind in `products`. If you couldn't see its Item #, leave item_number empty. If no price is shown, use 0. Never guess either one.")
+            if (DoorHand.isPrehung(itemName) && DoorHand.of(itemName) == null) appendLine("Left hand and right hand doors are different items: list both.")
             appendLine("In `note`, say in one short sentence what you saw, including whether the pages opened.")
         }
     }

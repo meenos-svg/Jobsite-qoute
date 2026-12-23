@@ -78,6 +78,7 @@ import com.example.R
 import com.example.data.GlobalSettings
 import com.example.data.PriceBookItemEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.LowesCandidate
 import com.example.domain.PendingScopeReviewSession
 import com.example.domain.ScopeCommitMode
 import com.example.domain.ScopeReviewAggregator
@@ -113,7 +114,8 @@ fun AiScopeSummaryReviewScreen(
     onDismiss: () -> Unit,
     onAnswerQuestions: (List<Pair<String, String>>) -> Unit = {},
     onAddSuggestion: (Int) -> Unit = {},
-    onToggleSaveToPriceBook: (Boolean) -> Unit = {}
+    onToggleSaveToPriceBook: (Boolean) -> Unit = {},
+    onPickLowes: (draftId: String, choice: LowesCandidate) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -124,6 +126,7 @@ fun AiScopeSummaryReviewScreen(
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var quickFilter by remember { mutableStateOf(ScopeReviewQuickFilter.ALL) }
     var swapTargetItem by remember { mutableStateOf<StagedScopeReviewItem?>(null) }
+    var pickTargetItem by remember { mutableStateOf<StagedScopeReviewItem?>(null) }
 
     val filteredItems = remember(session.items, selectedCategory, quickFilter, summary.calculatedItemsById) {
         session.items.filter { item ->
@@ -388,7 +391,8 @@ fun AiScopeSummaryReviewScreen(
                             onUpdateFields = { cost, waste, labor ->
                                 onUpdateFields(stagedItem.draftId, cost, waste, labor)
                             },
-                            onOpenPriceBookSwap = { swapTargetItem = stagedItem }
+                            onOpenPriceBookSwap = { swapTargetItem = stagedItem },
+                            onOpenLowesChoices = { pickTargetItem = stagedItem }
                         )
                     }
                 }
@@ -398,6 +402,17 @@ fun AiScopeSummaryReviewScreen(
                 }
             }
         }
+    }
+
+    pickTargetItem?.let { target ->
+        LowesChoicesDialog(
+            item = target,
+            onUse = { choice ->
+                onPickLowes(target.draftId, choice)
+                pickTargetItem = null
+            },
+            onClose = { pickTargetItem = null }
+        )
     }
 
     swapTargetItem?.let { target ->

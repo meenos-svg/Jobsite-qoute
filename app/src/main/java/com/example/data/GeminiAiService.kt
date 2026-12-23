@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.util.Log
+import com.example.domain.DoorHand
+import com.example.domain.LowesCandidate
 import com.example.domain.LowesFind
 import com.example.domain.LowesFirstLookup
 import com.example.domain.PageRead
@@ -33,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicReference
 
@@ -222,7 +225,7 @@ internal suspend fun <T, R> executeFaultTolerantBatch(
     )
 }
 
-internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String): String = buildString {
+internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String, withChoices: Boolean = false): String = buildString {
     appendLine("Look up the current price at Lowe's (lowes.com) for each of these ${items.size} construction materials.")
     if (near.isNotBlank()) appendLine("Use the price at the Lowe's store closest to $near.")
     appendLine("Search for every material on its own, for example: site:lowes.com 2x4x8 stud. Turn contractor wording into the words a store uses, and don't stop after the first few materials.")
@@ -231,22 +234,37 @@ internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String)
     appendLine("unit_cost is the USD price for one of the unit given. If the store sells it by the pack or by another length, work out the price for one unit. If you found the product but not its price, set unit_cost to 0 and still give its number. If you didn't find the product, leave that material out. Never guess.")
     appendLine("When lowes_item_number is numeric, price that exact Lowe's Item #. When it starts with CUSTOM-, find this item or its closest standard equivalent at Lowe's, in the same size, and put its numeric Lowe's Item # in discovered_lowes_item_number.")
     appendLine("The Item # is the one written after \"Item #\" on the lowes.com product page. It is not the model #, the UPC, or the number at the end of the web address. If you didn't see it, leave it empty.")
+    if (withChoices) {
+        appendLine("In `lowes_choices`, also list up to 3 lowes.com products of the same size and kind for each CUSTOM- material, best first, with the Item # you saw for each. If you aren't sure which one is meant, list them anyway: the contractor picks. Leave out any whose Item # you didn't see, and use price 0 when no price was shown.")
+        appendLine("Left hand and right hand doors are different items. When the material doesn't say which hand, list both.")
+    }
     appendLine("Only if Lowe's doesn't carry it, use Home Depot or Menards and leave discovered_lowes_item_number empty.")
     appendLine()
     appendLine("Materials:")
     items.forEach { appendLine(JSONObject().put("lowes_item_number", it.lowesItemNumber).put("item_name", it.itemName).put("category", it.category).put("unit", it.unit)) }
 }
 
+/** The Lowe's items one answer gives for [itemName]. A door of the other hand is left out when the name says which one it is. */
+private fun lowesChoices(answer: JSONObject, number: String, title: String, price: Double, itemName: String, sources: List<GroundingSource>): List<LowesCandidate> {
+    val seenLowes = LowesFirstLookup.hasLowesEvidence(sources, null)
+    val listed = LowesFind.products(answer.optJSONArray("lowes_choices"), mutableListOf()) { _, _ -> seenLowes }
+    val main = LowesFind.products(JSONArray().put(JSONObject().put("title", title).put("item_number", number).put("price", if (price.isNaN()) 0.0 else price)), mutableListOf()) { _, _ -> seenLowes }
+    return (main.filter { it.title.isNotBlank() && listed.none { l -> PriceBookIdNormalizer.sameNumber(l.itemNumber, it.itemNumber) } } + listed)
+        .filterNot { it.title.isBlank() || DoorHand.isOpposite(itemName, it.title) }.take(4)
+}
+
 /**
  * Reads the prices out of an answer. With more than one item asked for, a price only counts when its number is one that
  * was asked for and the name that came back with it is that item's, so prices can't land on each other's items. The store's
  * own title counts as the name when that item is the closest one to it. [queries] and [sources] are what the search looked at.
+ * [withChoices] also keeps the Lowe's items that aren't sure enough to use, for the contractor to pick from.
  */
 internal fun parsePriceResults(
     jsonString: String,
     reqs: List<PriceLookupRequest>,
     queries: List<String> = emptyList(),
-    sources: List<GroundingSource> = emptyList()
+    sources: List<GroundingSource> = emptyList(),
+    withChoices: Boolean = false
 ): List<PriceLookupResult> {
     val array = JSONObject(jsonString).optJSONArray("items") ?: throw IllegalStateException("Missing items array in price lookup response.")
     val single = reqs.singleOrNull()
@@ -267,23 +285,28 @@ internal fun parsePriceResults(
             } ?: continue
             val itemId = if (single != null) answeredId else PriceBookIdNormalizer.normalize(req.lowesItemNumber)
             val cost = obj.optDouble("unit_cost", 0.0)
-            val discovered = StoreNumbers.trusted(obj.optString("discovered_lowes_item_number", "").trim(), queries, sources)
+            val rawNumber = obj.optString("discovered_lowes_item_number", "").trim()
+            val storeName = obj.optString("store_product_name", "").trim()
+            val choices = if (withChoices && PriceBookIdNormalizer.isCustomId(req.lowesItemNumber)) lowesChoices(obj, rawNumber, storeName, cost, req.itemName, sources) else emptyList()
+            val title = storeName.ifBlank { choices.firstOrNull { PriceBookIdNormalizer.sameNumber(it.itemNumber, rawNumber) }?.title.orEmpty() }
+            val discovered = StoreNumbers.trusted(rawNumber, queries, sources).takeIf { DoorHand.fits(req.itemName, title) }.orEmpty()
             // The product was found without a price: its number is still worth keeping
             val price = if (cost.isNaN() || cost < 0.0) 0.0 else cost
-            if (itemId.isBlank() || (price <= 0.0 && discovered.isBlank())) continue
+            if (itemId.isBlank() || (price <= 0.0 && discovered.isBlank() && choices.isEmpty())) continue
             if (single == null && !seen.add(itemId)) continue
             add(
                 PriceLookupResult(
                     lowesItemNumber = itemId,
                     itemName = name.ifBlank { req.itemName },
                     unitCost = price,
-                    standardSpec = listOf(obj.optString("store_product_name", "").trim(), obj.optString("standard_spec", "").trim())
+                    standardSpec = listOf(storeName, obj.optString("standard_spec", "").trim())
                         .filter { it.isNotBlank() }.distinct().joinToString(" • ").take(180),
                     unit = obj.optString("unit", "").trim().ifBlank { req.unit },
                     defaultLaborHrs = if (obj.has("default_labor_hrs") && !obj.isNull("default_labor_hrs")) {
                         obj.optDouble("default_labor_hrs", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
                     } else null,
-                    discoveredLowesItemNumber = discovered
+                    discoveredLowesItemNumber = discovered,
+                    choices = choices
                 )
             )
         }
@@ -551,9 +574,20 @@ class GeminiAiService {
                         "unit_cost" to Schema.double(description = "Current store price in USD for one unit; 0 if the product was found but its price wasn't"),
                         "standard_spec" to Schema.string(description = "Standard retail spec or pack size found"),
                         "unit" to Schema.string(description = "Pricing unit (board, sheet, box, each, sq ft, ln ft)"),
-                        "default_labor_hrs" to Schema.double(description = "Typical labor hours per unit if applicable, else 0")
+                        "default_labor_hrs" to Schema.double(description = "Typical labor hours per unit if applicable, else 0"),
+                        "lowes_choices" to Schema.array(
+                            items = Schema.obj(
+                                properties = mapOf(
+                                    "title" to Schema.string(description = "Product title on lowes.com"),
+                                    "item_number" to Schema.string(description = "The number after 'Item #'"),
+                                    "price" to Schema.double(description = "Price in USD for one unit, or 0 if no price was shown"),
+                                    "url" to Schema.string(description = "Address of the lowes.com product page")
+                                )
+                            ),
+                            description = "Only when asked for: Lowe's products that could be this material, best first"
+                        )
                     ),
-                    optionalProperties = listOf("default_labor_hrs", "discovered_lowes_item_number", "store_product_name")
+                    optionalProperties = listOf("default_labor_hrs", "discovered_lowes_item_number", "store_product_name", "lowes_choices")
                 ),
                 description = "Updated retail material price lookup results"
             )
@@ -915,6 +949,7 @@ class GeminiAiService {
                 appendLine("- Check the Company Price Book below FIRST for every material. When a listed item fits, use that item: copy its exact `lowes_item_number` (preserving leading zeros) into `matched_lowes_item_number`, use its item_name as the line's item_name, and use its unit. Only write a new item of your own when nothing listed fits, and leave `matched_lowes_item_number` empty for it. Never skip a needed item because it is not in the Price Book.")
             }
             appendLine("- For a material, item_name is the product as a store sells it (type and size), without where it goes on this job: \"2x4x8 SPF Stud\", not \"2x4x8 SPF Stud for Bathroom Partition Walls\". Never carry a room or wall from a Price Book name onto a job that doesn't have it.")
+            appendLine("- When the notes or answers give a prehung door's hand, put it in its item_name (\"36-in x 80-in Prehung Interior Door, Left Hand\"). Doors of different hands are separate items. Never guess the hand: leave it out of the name when it isn't given.")
             if (walkThrough) appendLine(com.example.domain.WalkEstimate.RULES)
             if (existingLines.isNotEmpty()) {
                 appendLine("ALREADY ON THE QUOTE (item_name | quantity | what it still needs). The contractor put these there himself. These rules override every rule above:")
@@ -1263,6 +1298,7 @@ class GeminiAiService {
         requests: List<PriceLookupRequest>,
         localZipCode: String = "",
         localRegionHint: String = "",
+        withChoices: Boolean = false,
         onPage: suspend (results: List<PriceLookupResult>, queries: List<String>, sources: List<GroundingSource>) -> Unit,
         onSkipped: (BatchRefreshSkippedItem) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
@@ -1271,7 +1307,7 @@ class GeminiAiService {
             fun skip(req: PriceLookupRequest, reason: String) =
                 onSkipped(BatchRefreshSkippedItem(lowesItemNumber = req.lowesItemNumber, itemName = req.itemName, reason = reason))
             try {
-                val page = askForPrices(pricesTogetherPrompt(batch, near), batch, PRICE_CALL_TIMEOUT_MS)
+                val page = askForPrices(pricesTogetherPrompt(batch, near, withChoices), batch, PRICE_CALL_TIMEOUT_MS, withChoices)
                 onPage(page.results, page.queries, page.sources)
                 val priced = page.results.filter { it.unitCost > 0.0 }.map { it.lowesItemNumber }.toSet()
                 batch.filter { PriceBookIdNormalizer.normalize(it.lowesItemNumber) !in priced }.forEach { skip(it, "No price found") }
@@ -1348,7 +1384,8 @@ class GeminiAiService {
     private suspend fun askForPrices(
         promptText: String,
         reqs: List<PriceLookupRequest>,
-        timeoutMs: Long
+        timeoutMs: Long,
+        withChoices: Boolean = false
     ): PriceLookupPage {
         val what = reqs.singleOrNull()?.itemName ?: "${reqs.size} items"
         val customApiKey = requestApiKeyIfReachable()
@@ -1390,7 +1427,7 @@ class GeminiAiService {
                 .distinctBy { it.uri }
         }
 
-        return PriceLookupPage(results = parsePriceResults(jsonString, reqs, queries, sources), queries = queries, sources = sources)
+        return PriceLookupPage(results = parsePriceResults(jsonString, reqs, queries, sources, withChoices), queries = queries, sources = sources)
     }
 
     private fun parseAddOnSuggestions(root: JSONObject): List<AddOnSuggestion> {

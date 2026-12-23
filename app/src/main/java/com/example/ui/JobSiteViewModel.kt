@@ -69,6 +69,7 @@ import com.example.domain.ActiveMarginHealthCalculator
 import com.example.domain.ActiveMarginHealthSummary
 import com.example.domain.ActiveMarginSort
 import com.example.domain.BarcodeMaterialParser
+import com.example.domain.DoorHand
 import com.example.domain.LowesCandidate
 import com.example.domain.LowesFind
 import com.example.domain.ChangeOrderCalculator
@@ -2876,9 +2877,11 @@ class JobSiteViewModel(
         val match = PriceBookMatcher.findBestMatch(
             itemName = ext.itemName,
             category = ext.category,
-            skuHint = ext.matchedLowesItemNumber,
+            // The AI may point at a saved door of either hand when nobody said which one it is
+            skuHint = ext.matchedLowesItemNumber?.takeIf { hint -> PriceBookMatcher.findByNumber(hint, priceBook)?.let { DoorHand.mayMatch(ext.itemName, it) } ?: true },
             priceBook = priceBook
         )
+        val checkHand = match != null && !match.isCustomItemId && !ext.isLaborOnly && DoorHand.isPrehung(ext.itemName) && DoorHand.of(ext.itemName) == null
         StagedScopeReviewItem(
             draftId = UUID.randomUUID().toString(),
             isIncluded = true,
@@ -2898,8 +2901,8 @@ class JobSiteViewModel(
                 (match?.defaultLaborHrs ?: 0.0) * ext.qty
             }.coerceAtLeast(0.0),
             confidence = ext.confidence,
-            needsVerification = ext.needsVerification,
-            verificationNote = ext.verificationNote,
+            needsVerification = ext.needsVerification || checkHand,
+            verificationNote = listOfNotNull(ext.verificationNote.ifBlank { null }, "Check that this item number is for the way this door swings.".takeIf { checkHand }).joinToString(" "),
             matchedSkuCode = match?.lowes_item_number,
             matchedPriceBookName = match?.itemName,
             priceSource = when {
@@ -2937,6 +2940,7 @@ class JobSiteViewModel(
                 requests = requests,
                 localZipCode = zip,
                 localRegionHint = settings.formattedCityStateZip,
+                withChoices = true,
                 onPage = { results, _, _ -> results.forEach { r -> draftIds[r.lowesItemNumber]?.let { found[it] = r } } },
                 onSkipped = { problems += it.reason }
             )
@@ -2946,13 +2950,28 @@ class JobSiteViewModel(
             Log.w(TAG, "Takeoff live pricing skipped: ${e.message}")
             problems += e.message.orEmpty()
         }
-        val noNumber = toPrice.count { found[it.draftId]?.discoveredLowesItemNumber.isNullOrBlank() }
+        val nowMs = System.currentTimeMillis()
+        val priced = items.map { item -> found[item.draftId]?.let { StoreNumbers.apply(item, it, priceBook, nowMs) } ?: item }
+        val lookedUp = toPrice.map { it.draftId }.toSet()
+        val (toPick, noNumber) = priced.filter { it.draftId in lookedUp && it.lowesItemNumber.isNullOrBlank() }.partition { it.lowesChoices.isNotEmpty() }
         if (found.isEmpty()) {
             _snackbarEvents.tryEmit("Lowe's lookup didn't work: ${problems.firstOrNull { it.isNotBlank() } ?: "nothing came back"}. Prices are AI guesses.")
-        } else if (noNumber > 0) {
-            _snackbarEvents.tryEmit("$noNumber of ${toPrice.size} item(s) have no Lowe's # yet. They're marked below.")
+        } else if (toPick.isNotEmpty()) {
+            _snackbarEvents.tryEmit("${toPick.size} item(s) need your pick from Lowe's" + (if (noNumber.isNotEmpty()) ", and ${noNumber.size} had no Lowe's # at all." else "."))
+        } else if (noNumber.isNotEmpty()) {
+            _snackbarEvents.tryEmit("${noNumber.size} of ${toPrice.size} item(s) have no Lowe's # yet. They're marked below.")
         }
-        return items.map { item -> found[item.draftId]?.let { StoreNumbers.apply(item, it) } ?: item }
+        return priced
+    }
+
+    /** Puts the Lowe's item the contractor picked on a staged item. */
+    fun pickLowesForStagedItem(draftId: String, choice: LowesCandidate) {
+        viewModelScope.launch {
+            val priceBook = repository.getPriceBookSnapshot()
+            _pendingScopeReview.update { session ->
+                session?.copy(items = session.items.map { if (it.draftId == draftId) StoreNumbers.pick(it, choice, priceBook, System.currentTimeMillis()) else it })
+            }
+        }
     }
 
     fun setSaveNewItemsToPriceBook(enabled: Boolean) {
@@ -3074,6 +3093,8 @@ class JobSiteViewModel(
                             ?.coerceAtLeast(0.0) ?: item.laborHours
                         item.copy(
                             unitMaterialCost = safeCost,
+                            // His own price is the one to keep from here on
+                            costBeforeLowes = if (unitMaterialCost != null) null else item.costBeforeLowes,
                             wastePct = safeWaste,
                             laborHours = safeLabor
                         )
@@ -3100,7 +3121,9 @@ class JobSiteViewModel(
                             unit = priceBookItem.unit.ifBlank { item.unit },
                             laborHours = updatedLabor.coerceAtLeast(0.0),
                             matchedSkuCode = priceBookItem.lowes_item_number,
-                            matchedPriceBookName = priceBookItem.itemName
+                            matchedPriceBookName = priceBookItem.itemName,
+                            pickedAtLowes = false,
+                            costBeforeLowes = null
                         )
                     } else {
                         item
@@ -3301,9 +3324,7 @@ class JobSiteViewModel(
                     confidence = staged.confidence.wireValue,
                     needsVerification = staged.needsVerification,
                     verificationNote = staged.verificationNote,
-                    matchedSkuCode = staged.matchedSkuCode
-                        ?: newPriceBookLinks[staged.draftId]
-                        ?: staged.lowesItemNumber,
+                    matchedSkuCode = StoreNumbers.lineNumber(staged, newPriceBookLinks),
                     sortOrder = nextOrder++
                 )
             }
@@ -5236,7 +5257,7 @@ class JobSiteViewModel(
         lowesFindJob = viewModelScope.launch {
             val settings = uiState.value.settings
             val found = aiService.findAtLowes(name, line.unit, settings.cleanZipCode, settings.formattedCityStateZip)
-            val sure = found.sure
+            val sure = found.sureFor(name)
             if (sure != null) {
                 useLowesItem(line, sure)
             } else {
@@ -5257,7 +5278,22 @@ class JobSiteViewModel(
             val bookPrice = StoreNumbers.currentPrice(item.itemNumber, priceBook, System.currentTimeMillis())
             val searchPrice = if (bookPrice != null) 0.0 else item.price
             var number = item.itemNumber
-            if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
+            val name = DoorHand.named(now.itemName, item.title)
+            if (DoorHand.isPrehung(name) || DoorHand.of(item.title) != null) {
+                // The Price Book item and the other drafts may be for the other hand, so this door gets a row of its own
+                val picked = StagedScopeReviewItem(
+                    draftId = "door", category = now.category, itemName = name, qty = now.qty, unit = now.unit, wastePct = 0.0,
+                    unitMaterialCost = searchPrice.takeIf { it > 0.0 } ?: now.unitMaterialCost, laborHours = now.laborHours,
+                    priceSource = if (searchPrice > 0.0) ScopePriceSource.LOCAL_WEB else ScopePriceSource.AI_ESTIMATE, lowesItemNumber = number, pickedAtLowes = true
+                )
+                val changes = StoreNumbers.bookChanges(listOf(picked), priceBook, System.currentTimeMillis())
+                number = StoreNumbers.lineNumber(picked, changes.links) ?: number
+                val save = changes.save.filter { it.unitCost > 0.0 }
+                if (save.isNotEmpty() && changes.renumbered.isEmpty()) {
+                    repository.upsertPriceBookItems(save)
+                    runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(save) }
+                }
+            } else if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
                 val found = PriceLookupResult(ownId, StoreNumbers.productName(now.itemName), searchPrice, item.title, now.unit, null, item.itemNumber)
                 val changes = StoreNumbers.refreshed(listOf(found), emptyMap(), priceBook, System.currentTimeMillis())
                 number = changes.renumbered[ownId] ?: number
@@ -5267,7 +5303,7 @@ class JobSiteViewModel(
                 runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(changes.save) }
             }
             val fresh = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
-            repository.updateLineItem(fresh.copy(matchedSkuCode = number, unitMaterialCost = bookPrice ?: item.price.takeIf { it > 0.0 } ?: fresh.unitMaterialCost))
+            repository.updateLineItem(fresh.copy(itemName = DoorHand.named(fresh.itemName, item.title), matchedSkuCode = number, unitMaterialCost = bookPrice ?: item.price.takeIf { it > 0.0 } ?: fresh.unitMaterialCost))
             _snackbarEvents.tryEmit(
                 if (bookPrice != null) "Lowe's #$number is on, with your Price Book's price."
                 else if (item.price > 0.0) "Lowe's #$number is on. Check the price against your store."

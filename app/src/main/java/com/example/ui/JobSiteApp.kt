@@ -175,6 +175,7 @@ fun JobSiteApp(
             onSwapPriceBookMatch = { draftId, pb ->
                 viewModel.swapStagedScopeItemPriceBookMatch(draftId, pb)
             },
+            onPickLowes = { draftId, choice -> viewModel.pickLowesForStagedItem(draftId, choice) },
             onSelectCommitMode = { mode -> viewModel.setStagedScopeCommitMode(mode) },
             onCompile = { viewModel.commitStagedScopeReview() },
             onDismiss = { viewModel.dismissStagedScopeReview() },

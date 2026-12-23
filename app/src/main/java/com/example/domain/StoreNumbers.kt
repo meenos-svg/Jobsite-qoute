@@ -83,16 +83,19 @@ object StoreNumbers {
      * Puts what the lookup found on a staged item. The number stays even when the price is missing or looks off; the
      * price then gets flagged for the contractor to check.
      */
-    fun apply(item: StagedScopeReviewItem, found: PriceLookupResult): StagedScopeReviewItem {
+    fun apply(item: StagedScopeReviewItem, found: PriceLookupResult, priceBook: List<PriceBookItemEntity> = emptyList(), nowMs: Long = 0L): StagedScopeReviewItem {
+        // A number nothing ties to Lowe's waits for a tap
         val number = found.discoveredLowesItemNumber.ifBlank { null }
+            ?.takeUnless { n -> found.choices.any { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) && !it.confirmed } }
+        if (number == null && found.unitCost <= 0.0) return item.copy(lowesChoices = found.choices)
         val before = item.unitMaterialCost
         val note = when {
-            found.unitCost <= 0.0 -> "Found at Lowe's, but not its price. Check the price."
+            found.unitCost <= 0.0 -> NO_STORE_PRICE
             before > 0.0 && (found.unitCost > before * PRICE_GAP || found.unitCost < before / PRICE_GAP) ->
                 "Store price ${EstimateCalculator.formatCurrency(found.unitCost)} is far from the ${EstimateCalculator.formatCurrency(before)} expected. Check the pack size."
             else -> null
         }
-        return item.copy(
+        val updated = item.copy(
             unitMaterialCost = if (found.unitCost > 0.0) found.unitCost else before,
             priceSource = if (found.unitCost > 0.0) ScopePriceSource.LOCAL_WEB else item.priceSource.takeIf { it != ScopePriceSource.PRICE_BOOK } ?: ScopePriceSource.AI_ESTIMATE,
             lowesItemNumber = number,
@@ -100,9 +103,51 @@ object StoreNumbers {
             matchedSkuCode = null,
             matchedPriceBookName = null,
             needsVerification = item.needsVerification || note != null,
-            verificationNote = listOfNotNull(item.verificationNote.ifBlank { null }, note).joinToString(" ")
+            verificationNote = listOfNotNull(item.verificationNote.ifBlank { null }, note).joinToString(" "),
+            lowesChoices = found.choices,
+            costBeforeLowes = before
+        )
+        return withBookPrice(item, updated, priceBook, nowMs)
+    }
+
+    /** Puts the Lowe's item the contractor tapped on a staged item. A current Price Book price for it beats the search's. */
+    fun pick(item: StagedScopeReviewItem, choice: LowesCandidate, priceBook: List<PriceBookItemEntity>, nowMs: Long): StagedScopeReviewItem {
+        val note = item.verificationNote.replace(NO_STORE_PRICE, "").replace(FAR_PRICE, "").replace(Regex(" {2,}"), " ").trim()
+        val clean = item.copy(
+            itemName = DoorHand.named(item.itemName, choice.title),
+            unitMaterialCost = item.costBeforeLowes ?: item.unitMaterialCost,
+            priceSource = if (item.costBeforeLowes != null && item.priceSource != ScopePriceSource.SUPPLIER_LIST) ScopePriceSource.AI_ESTIMATE else item.priceSource,
+            verificationNote = note,
+            // Only the last pick's price was in question
+            needsVerification = item.needsVerification && (note.isNotBlank() || item.verificationNote.isBlank())
+        )
+        val picked = apply(clean, PriceLookupResult("", clean.itemName, choice.price, choice.title, clean.unit, null, choice.itemNumber))
+            .copy(lowesChoices = item.lowesChoices, pickedAtLowes = true)
+        return withBookPrice(clean, picked, priceBook, nowMs)
+    }
+
+    /** [found] with the Price Book's own price for its number while that's current, as nothing then needs checking. */
+    private fun withBookPrice(before: StagedScopeReviewItem, found: StagedScopeReviewItem, priceBook: List<PriceBookItemEntity>, nowMs: Long): StagedScopeReviewItem {
+        val book = PriceBookMatcher.findByNumber(found.lowesItemNumber, priceBook)?.takeIf { !it.isStale(nowMs) && it.unitCost > 0.0 } ?: return found
+        return found.copy(
+            unitMaterialCost = book.unitCost,
+            priceSource = ScopePriceSource.PRICE_BOOK,
+            matchedSkuCode = book.lowes_item_number,
+            matchedPriceBookName = book.itemName,
+            needsVerification = before.needsVerification,
+            verificationNote = before.verificationNote
         )
     }
+
+    /** The number a staged item's line gets. What he picked beats an older Price Book item that only shares its name. */
+    fun lineNumber(item: StagedScopeReviewItem, links: Map<String, String>): String? {
+        val link = links[item.draftId]
+        if (item.pickedAtLowes && item.matchedSkuCode == null && !PriceBookIdNormalizer.sameNumber(link.orEmpty(), item.lowesItemNumber.orEmpty())) return item.lowesItemNumber
+        return item.matchedSkuCode ?: link ?: item.lowesItemNumber
+    }
+
+    private const val NO_STORE_PRICE = "Found at Lowe's, but not its price. Check the price."
+    private val FAR_PRICE = Regex("Store price \\S+ is far from the \\S+ expected\\. Check the pack size\\.")
 
     private const val PRICE_GAP = 3.0
 
