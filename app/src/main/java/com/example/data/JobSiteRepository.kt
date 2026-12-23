@@ -1001,6 +1001,16 @@ class JobSiteRepository(
 
     suspend fun upsertPriceBookItems(items: List<PriceBookItemEntity>) = priceBookDao.upsertItems(items)
 
+    /** Saves items read off a Lowe's page to the Price Book. Cloud sync sends them on, now or when the app next opens. */
+    suspend fun addScannedPrices(found: List<com.example.domain.ScannedPrices.Found>, nowMs: Long): com.example.domain.ScannedPrices.Changes =
+        database.withTransaction {
+            val changes = com.example.domain.ScannedPrices.changes(found, getPriceBookSnapshot(), nowMs)
+            upsertPriceBookItems(changes.save)
+            renumberPriceBookItems(changes.renumbered)
+            applyPriceBookUpdatesToDrafts(changes.forDrafts)
+            changes
+        }
+
     suspend fun deletePriceBookItem(lowesItemNumber: String) =
         priceBookDao.deleteByLowesItemNumber(lowesItemNumber)
 
