@@ -38,7 +38,9 @@ data class StagedScopeReviewItem(
     /** The contractor tapped [lowesItemNumber] himself. */
     val pickedAtLowes: Boolean = false,
     /** The unit price before Lowe's changed it, so picking another item doesn't keep the last one's price. */
-    val costBeforeLowes: Double? = null
+    val costBeforeLowes: Double? = null,
+    /** How [laborHours] was figured. */
+    val laborReason: LaborReason? = null
 ) {
     /** [lowesChoices] without the one that's already on. */
     val otherLowesChoices: List<LowesCandidate>

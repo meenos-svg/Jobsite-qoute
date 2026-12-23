@@ -44,6 +44,7 @@ private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
 private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 // Room for deck takeoffs and quote checks, which add hardware and connector lines.
 private const val SCOPE_MAX_OUTPUT_TOKENS = 8192
+internal const val LABOR_MATH_FIELD = "Your short math for labor_hours in minutes: count x time each, then each extra and what it is for, like \"34 studs x 5 min + 20 min layout\"; empty string when labor_hours is 0"
 private val SCOPE_EXTRACTION_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(120_000L)
 private val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS: Long get() = LocalAi.scaleTimeout(70_000L)
 private val PRIMARY_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
@@ -462,6 +463,7 @@ class GeminiAiService {
             "labor_hours" to Schema.double(
                 description = "Estimated crew labor hours to install or complete this line item"
             ),
+            "labor_hours_math" to Schema.string(description = LABOR_MATH_FIELD),
             "confidence" to Schema.enumeration(
                 values = listOf("high", "medium", "low"),
                 description = "Estimator confidence based on clarity of photos and notes"
@@ -482,7 +484,7 @@ class GeminiAiService {
                 description = "Exact lowes_item_number (preserving leading zeros) from the provided Company Price Book if this item matches a saved catalog material; empty string otherwise"
             )
         ),
-        optionalProperties = listOf("matched_lowes_item_number", "estimated_unit_cost", "is_labor_only")
+        optionalProperties = listOf("matched_lowes_item_number", "estimated_unit_cost", "is_labor_only", "labor_hours_math")
     )
 
     private val scopeResponseSchema = Schema.obj(
@@ -503,9 +505,11 @@ class GeminiAiService {
                         "qty" to Schema.double(description = "Quantity"),
                         "unit" to Schema.string(description = "Unit of measure"),
                         "labor_hours" to Schema.double(description = "Total labor hours to install"),
+                        "labor_hours_math" to Schema.string(description = LABOR_MATH_FIELD),
                         "estimated_unit_cost" to Schema.double(description = "Typical US retail price per unit in USD"),
                         "reason" to Schema.string(description = "One short sentence on why the client may want it")
-                    )
+                    ),
+                    optionalProperties = listOf("labor_hours_math")
                 ),
                 description = "3 to 5 optional upgrades the contractor could offer the client; NOT part of the required scope"
             )
@@ -937,6 +941,7 @@ class GeminiAiService {
             appendLine("- Break the work into clear material and trade line items with realistic quantities and units (board, sheet, sq ft, ln ft, box, bag, bucket, roll, each).")
             appendLine("- Set waste_pct = 10 for lumber, decking boards, drywall sheets, plywood/OSB, sheathing, and trim; set waste_pct = 0 for fasteners, screws, nails, hangers, brackets, boxes, and hardware.")
             appendLine("- Provide realistic total labor_hours for installing each line item.")
+            appendLine("- labor_hours_math: after you set labor_hours, show how you got it in under 100 characters, in minutes: the count x the time each, then + each extra and what it's for (\"34 studs x 5 min + 20 min layout\"). It must add up to labor_hours. Leave it empty when labor_hours is 0. It explains the hours; it never changes them.")
             appendLine("- Set confidence to 'high' when clearly visible or stated, 'medium' when inferred from standard code, and 'low' when uncertain.")
             appendLine("- Set needs_verification = true with a brief verification_note whenever hidden framing, footing depth, exact dimensions, permits, or finishes must be confirmed on site.")
             appendLine("- When a size, model, or finish is unknown, still add the line item with a typical standard choice (e.g., 60 in alcove tub), but set confidence = low, mark needs_verification, and ask about it in clarifying_questions. Never present a guess as certain.")
@@ -1161,7 +1166,8 @@ class GeminiAiService {
                             },
                             matchedLowesItemNumber = matchedLowes,
                             estimatedUnitCost = estimatedUnitCost,
-                            isLaborOnly = isLaborOnly
+                            isLaborOnly = isLaborOnly,
+                            laborMath = obj.optString("labor_hours_math", "")
                         )
                     )
                 }
@@ -1445,7 +1451,8 @@ class GeminiAiService {
                         unit = obj.optString("unit", "each").ifBlank { "each" },
                         laborHours = obj.optDouble("labor_hours", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
                         estimatedUnitCost = obj.optDouble("estimated_unit_cost", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
-                        reason = obj.optString("reason", "").trim()
+                        reason = obj.optString("reason", "").trim(),
+                        laborMath = obj.optString("labor_hours_math", "")
                     )
                 )
             }

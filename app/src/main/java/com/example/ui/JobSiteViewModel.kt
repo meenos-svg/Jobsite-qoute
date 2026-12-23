@@ -12,9 +12,11 @@ import com.example.data.InvoiceEntity
 import kotlinx.coroutines.delay
 import com.example.domain.LaborInsightsSummary
 import com.example.domain.LaborInsightsCalculator
+import com.example.domain.LaborReason
 import com.example.domain.LaborDefaults
 import kotlinx.coroutines.flow.map
 import com.example.data.LaborEntryEntity
+import com.example.data.LaborReasonEntity
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.domain.ScopePriceSource
 import android.net.Uri
@@ -2911,7 +2913,9 @@ class JobSiteViewModel(
                 ext.estimatedUnitCost > 0.0 -> ScopePriceSource.AI_ESTIMATE
                 else -> ScopePriceSource.NONE
             },
-            isLaborOnly = ext.isLaborOnly
+            isLaborOnly = ext.isLaborOnly,
+            laborReason = if (ext.laborHours > 0.0) LaborReason.fromAi(ext.laborMath, ext.laborHours, ext.qty)
+                else LaborReason.fromPriceBook(match?.defaultLaborHrs ?: 0.0, ext.qty, match?.unit ?: ext.unit)
         )
     }
 
@@ -3039,7 +3043,8 @@ class JobSiteViewModel(
                 pbMatch != null -> ScopePriceSource.PRICE_BOOK
                 suggestion.estimatedUnitCost > 0.0 -> ScopePriceSource.AI_ESTIMATE
                 else -> ScopePriceSource.NONE
-            }
+            },
+            laborReason = LaborReason.fromAi(suggestion.laborMath, suggestion.laborHours, suggestion.qty)
         )
         _pendingScopeReview.value = session.copy(
             items = session.items + staged,
@@ -3111,7 +3116,8 @@ class JobSiteViewModel(
             session?.copy(
                 items = session.items.map { item ->
                     if (item.draftId == draftId) {
-                        val updatedLabor = if (item.laborHours <= 0.0 && priceBookItem.defaultLaborHrs > 0.0) {
+                        val bookLabor = item.laborHours <= 0.0 && priceBookItem.defaultLaborHrs > 0.0
+                        val updatedLabor = if (bookLabor) {
                             priceBookItem.defaultLaborHrs * item.qty
                         } else {
                             item.laborHours
@@ -3120,6 +3126,7 @@ class JobSiteViewModel(
                             unitMaterialCost = priceBookItem.unitCost.coerceAtLeast(0.0),
                             unit = priceBookItem.unit.ifBlank { item.unit },
                             laborHours = updatedLabor.coerceAtLeast(0.0),
+                            laborReason = if (bookLabor) LaborReason.fromPriceBook(priceBookItem.defaultLaborHrs, item.qty, priceBookItem.unit) else item.laborReason,
                             matchedSkuCode = priceBookItem.lowes_item_number,
                             matchedPriceBookName = priceBookItem.itemName,
                             pickedAtLowes = false,
@@ -3309,10 +3316,15 @@ class JobSiteViewModel(
 
             // These fill blanks on lines already there. A line deleted since then stays deleted.
             if (!useReplace) includedItems.filter { it.fillsLineId != null }.forEach { s ->
-                existingLines.firstOrNull { it.id == s.fillsLineId }?.let { repository.updateLineItem(com.example.domain.WalkEstimate.fill(it, s)) }
+                existingLines.firstOrNull { it.id == s.fillsLineId }?.let { line ->
+                    repository.updateLineItem(com.example.domain.WalkEstimate.fill(line, s))
+                    if (com.example.domain.WalkEstimate.needsHours(line)) s.laborReason?.let { repository.saveLaborReasons(listOf(LaborReasonEntity.of(line, it))) }
+                }
             }
+            val reasons = mutableListOf<LaborReasonEntity>()
             val entities = includedItems.filter { useReplace || it.fillsLineId == null }.map { staged ->
                 EstimateLineItemEntity(
+                    id = UniqueIds.next(),
                     estimateId = targetId,
                     category = staged.category.ifBlank { "General" },
                     itemName = staged.itemName.trim().ifBlank { "Material Item" },
@@ -3326,7 +3338,7 @@ class JobSiteViewModel(
                     verificationNote = staged.verificationNote,
                     matchedSkuCode = StoreNumbers.lineNumber(staged, newPriceBookLinks),
                     sortOrder = nextOrder++
-                )
+                ).also { line -> staged.laborReason?.let { reasons += LaborReasonEntity.of(line, it) } }
             }
 
             if (useReplace) {
@@ -3334,6 +3346,7 @@ class JobSiteViewModel(
             } else {
                 repository.addLineItems(entities)
             }
+            repository.saveLaborReasons(reasons)
 
             if (session.quickNoteIdsToMarkConverted.isNotEmpty()) {
                 repository.markQuickNotesConverted(session.quickNoteIdsToMarkConverted)
@@ -5379,6 +5392,10 @@ class JobSiteViewModel(
 
     val laborEntries: StateFlow<List<LaborEntryEntity>> = repository.observeLaborEntries()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** How each line's labor hours were figured, by line id. */
+    val laborReasons: StateFlow<Map<Long, LaborReason>> = repository.laborReasons
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** Estimated labor hours per estimate (sum of its line items' labor hours). */
     val estimatedLaborHoursByEstimate: StateFlow<Map<Long, Double>> =

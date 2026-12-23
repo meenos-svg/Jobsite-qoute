@@ -421,6 +421,8 @@ internal fun AiScopeReviewItemCard(
                 )
             }
 
+            LaborReasonNote(item.laborReason, item.laborHours, item.qty)
+
             // Expandable Waste Presets & Field Verification Note
             AnimatedVisibility(
                 visible = showPresetsAndNotes,

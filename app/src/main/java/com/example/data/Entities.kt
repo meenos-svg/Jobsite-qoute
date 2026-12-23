@@ -241,6 +241,38 @@ data class EstimateLineItemEntity(
     fun confidenceLevel(): ConfidenceLevel = ConfidenceLevel.fromWire(confidence)
 }
 
+/**
+ * How a line's labor hours were figured ([com.example.domain.LaborReason]). Kept on this phone only: the published cloud
+ * rules turn away a line with a field they don't know, and keeping it off the line keeps it off every client copy.
+ */
+@Entity(
+    tableName = "labor_reasons",
+    foreignKeys = [
+        ForeignKey(
+            entity = EstimateEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["estimateId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["estimateId"])]
+)
+data class LaborReasonEntity(
+    @PrimaryKey val lineItemId: Long,
+    val estimateId: Long,
+    val steps: String,
+    val hours: Double,
+    val qty: Double,
+    val fromPriceBook: Boolean = false
+) {
+    fun reason() = com.example.domain.LaborReason(steps, hours, qty, fromPriceBook)
+
+    companion object {
+        fun of(line: EstimateLineItemEntity, r: com.example.domain.LaborReason) =
+            LaborReasonEntity(line.id, line.estimateId, r.steps, r.hours, r.qty, r.fromPriceBook)
+    }
+}
+
 @Entity(
     tableName = "offline_quick_notes",
     foreignKeys = [
@@ -842,7 +874,9 @@ data class ExtractedLineItem(
     /** AI's typical US retail price per unit (fallback when not in the Price Book). */
     val estimatedUnitCost: Double = 0.0,
     /** True for pure labor lines (demo, install, haul-away) with no material to buy. */
-    val isLaborOnly: Boolean = false
+    val isLaborOnly: Boolean = false,
+    /** The AI's math for [laborHours], like "34 studs x 5 min + 20 min layout". */
+    val laborMath: String = ""
 )
 
 /** Optional upgrade the AI suggests after a takeoff (e.g. shower niche, grab bar). */
@@ -853,7 +887,8 @@ data class AddOnSuggestion(
     val unit: String,
     val laborHours: Double,
     val estimatedUnitCost: Double,
-    val reason: String
+    val reason: String,
+    val laborMath: String = ""
 )
 
 data class PriceLookupRequest(

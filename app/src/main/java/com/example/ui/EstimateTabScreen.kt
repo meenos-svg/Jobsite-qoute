@@ -145,6 +145,9 @@ import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
 import com.example.domain.StoreNumbers
+import com.example.domain.JobActuals
+import com.example.domain.LaborCheck
+import com.example.domain.LaborReason
 import com.example.domain.PriceBookMatcher
 import com.example.domain.ProjectPhotoGalleryOrganizer
 import com.example.domain.TemplateApplyMode
@@ -243,6 +246,8 @@ fun EstimateTabScreen(
     var showFieldGuide by rememberSaveable { mutableStateOf(false) }
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
     val laborEntries by viewModel.laborEntries.collectAsState()
+    val laborReasons by viewModel.laborReasons.collectAsState()
+    val changeOrders by viewModel.changeOrders.collectAsState()
     val savedInvoices by viewModel.invoices.collectAsState()
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var showRefineQuote by rememberSaveable { mutableStateOf(false) }
@@ -840,11 +845,12 @@ fun EstimateTabScreen(
                                     )
                                 }
                                 if (isSentLocked) {
-                                    ReadOnlyLineItemCard(calcLine = calcLine)
+                                    ReadOnlyLineItemCard(calcLine = calcLine, laborReason = laborReasons[calcLine.item.id])
                                 } else EditableLineItemCard(
                                     calcLine = calcLine,
                                     hourlyRate = state.calculation.effectiveHourlyRate.toDouble(),
                                     isAdmin = isAdmin,
+                                    laborReason = laborReasons[calcLine.item.id],
                                     attachedPhotos = itemPhotos,
                                     onAddPhoto = {
                                         addPhotoTarget = PhotoAttachmentTarget(
@@ -1220,6 +1226,13 @@ fun EstimateTabScreen(
                                 val myRunningElsewhere = laborEntries.firstOrNull {
                                     it.isRunning && it.workerUid == myUid && it.estimateId != activeEstimate.id
                                 }
+                                val laborCheck = remember(activeEstimate, state.lineItems, changeOrders, laborEntries) {
+                                    if (!JobActuals.isFinished(activeEstimate) || activeEstimate.isTimeAndMaterials) null
+                                    else LaborCheck.forJob(
+                                        state.lineItems, changeOrders.filter { it.estimateId == activeEstimate.id },
+                                        laborEntries.filter { it.estimateId == activeEstimate.id }, System.currentTimeMillis(), ::laborTaskOf
+                                    )
+                                }
                                 LaborTimeCard(
                                     entries = laborEntries.filter { it.estimateId == activeEstimate.id },
                                     myUid = myUid,
@@ -1230,6 +1243,9 @@ fun EstimateTabScreen(
                                     },
                                     estimatedHours = state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta,
                                     isAdmin = isAdmin,
+                                    finished = laborCheck,
+                                    howFigured = state.lineItems.filter { it.laborHours > 0.0 }.sortedByDescending { it.laborHours }
+                                        .map { it to laborReasons[it.id] },
                                     onStart = {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -2434,7 +2450,7 @@ private fun SentEstimateTotalsCard(calculation: com.example.domain.EstimateCalcu
 
 /** Non-editable line item row shown while a sent estimate is locked. */
 @Composable
-private fun ReadOnlyLineItemCard(calcLine: com.example.domain.CalculatedLineItem) {
+private fun ReadOnlyLineItemCard(calcLine: com.example.domain.CalculatedLineItem, laborReason: LaborReason? = null) {
     val item = calcLine.item
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -2467,6 +2483,7 @@ private fun ReadOnlyLineItemCard(calcLine: com.example.domain.CalculatedLineItem
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            LaborReasonNote(laborReason, item.laborHours, item.qty)
         }
     }
 }
@@ -2477,7 +2494,7 @@ private fun LineItemFieldGuide() {
         "Qty" to "How much the job needs, in the item's unit (boards, sq ft, boxes…).",
         "Waste %" to "Extra material for cuts and mistakes. 10% is typical for lumber and tile. Billed qty rounds up to whole units.",
         "Unit $" to "Your cost per unit, before markup. Markup and tax are added from Rates & Tax.",
-        "Labor Hr" to "Total hours of work for this line (not per unit), billed at your hourly rate."
+        "Labor Hr" to "Total hours of work for this line (not per unit), billed at your hourly rate. On AI Estimate items, the line under it shows how the hours were figured. Only you see that."
     )
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -2562,6 +2579,7 @@ private fun EditableLineItemCard(
     calcLine: CalculatedLineItem,
     hourlyRate: Double,
     isAdmin: Boolean = true,
+    laborReason: LaborReason? = null,
     attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
     onAddPhoto: () -> Unit = {},
     onOpenPhoto: (ProjectPhotoEntity) -> Unit = {},
@@ -2877,6 +2895,8 @@ private fun EditableLineItemCard(
                             modifier = Modifier.weight(0.95f)
                         )
                     }
+
+                    LaborReasonNote(laborReason, item.laborHours, item.qty)
 
                     // Verification Note Banner if flagged
                     if (item.needsVerification) {

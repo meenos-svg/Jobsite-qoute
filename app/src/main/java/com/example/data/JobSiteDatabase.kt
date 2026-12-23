@@ -161,6 +161,15 @@ interface EstimateDao {
     @Update
     suspend fun updateLineItem(item: EstimateLineItemEntity)
 
+    @Query("SELECT * FROM labor_reasons")
+    fun observeLaborReasons(): Flow<List<LaborReasonEntity>>
+
+    @Query("SELECT * FROM labor_reasons WHERE estimateId = :estimateId")
+    suspend fun getLaborReasons(estimateId: Long): List<LaborReasonEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLaborReasons(reasons: List<LaborReasonEntity>)
+
     @Query("SELECT estimateId FROM estimate_line_items WHERE id = :itemId LIMIT 1")
     suspend fun getEstimateIdForLineItem(itemId: Long): Long?
 
@@ -487,9 +496,10 @@ interface ChangeOrderDao {
         EstimateTemplateItemEntity::class,
         LaborEntryEntity::class,
         InvoiceEntity::class,
-        CalendarEventEntity::class
+        CalendarEventEntity::class,
+        LaborReasonEntity::class
     ],
-    version = 26,
+    version = 27,
     exportSchema = false
 )
 abstract class JobSiteDatabase : RoomDatabase() {
@@ -823,6 +833,26 @@ abstract class JobSiteDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `labor_reasons` (
+                        `lineItemId` INTEGER NOT NULL,
+                        `estimateId` INTEGER NOT NULL,
+                        `steps` TEXT NOT NULL,
+                        `hours` REAL NOT NULL,
+                        `qty` REAL NOT NULL,
+                        `fromPriceBook` INTEGER NOT NULL,
+                        PRIMARY KEY(`lineItemId`),
+                        FOREIGN KEY(`estimateId`) REFERENCES `estimates`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_labor_reasons_estimateId` ON `labor_reasons` (`estimateId`)")
+            }
+        }
+
         val MIGRATION_25_26 = object : Migration(25, 26) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE estimates ADD COLUMN lockedRates TEXT NOT NULL DEFAULT ''")
@@ -982,7 +1012,8 @@ abstract class JobSiteDatabase : RoomDatabase() {
                         MIGRATION_22_23,
                         MIGRATION_23_24,
                         MIGRATION_24_25,
-                        MIGRATION_25_26
+                        MIGRATION_25_26,
+                        MIGRATION_26_27
                     )
                     .build()
                     .also { INSTANCE = it }
