@@ -185,6 +185,10 @@ object StoreNumbers {
         return RefreshChanges(save, renumbered)
     }
 
+    /** The Price Book's own price for [number] while it's still current: it beats one off a web search, which may be another store's. */
+    fun currentPrice(number: String, priceBook: List<PriceBookItemEntity>, nowMs: Long): Double? =
+        PriceBookMatcher.findByNumber(number, priceBook)?.takeUnless { it.isStale(nowMs) }?.unitCost
+
     /** The Price Book after a price refresh. */
     data class RefreshChanges(val save: List<PriceBookItemEntity>, val renumbered: Map<String, String>)
 

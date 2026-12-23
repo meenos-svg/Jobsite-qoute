@@ -1,7 +1,9 @@
 package com.example.data
 
 import android.util.Log
+import com.example.domain.LowesFind
 import com.example.domain.LowesFirstLookup
+import com.example.domain.PageRead
 import com.example.domain.RawScopeModificationResult
 import com.example.domain.RawScopeModificationUpdate
 import com.example.domain.RetailStore
@@ -14,6 +16,7 @@ import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
+import com.google.firebase.ai.type.UrlRetrievalStatus
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -54,6 +57,7 @@ internal const val PRICES_PER_CALL = 15
 private const val PRICE_CALL_TIMEOUT_MS = 90_000L
 // Thinking counts toward this too, and an answer cut off partway loses every item in it
 private const val PRICE_CALL_MAX_TOKENS = 16_384
+private const val LOWES_FIND_MAX_TOKENS = 8_192
 internal const val BATCH_ITEM_PACE_DELAY_MS = 650L
 internal const val BATCH_ITEM_FAILURE_PAUSE_MS = 500L
 internal const val RATE_LIMIT_RETRY_DELAY_MS = 1_500L
@@ -518,6 +522,23 @@ class GeminiAiService {
         )
     )
 
+    private val lowesFindSchema = Schema.obj(
+        properties = mapOf(
+            "products" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(description = "Product title on lowes.com"),
+                        "item_number" to Schema.string(description = "The number after 'Item #' on the page, or empty string if it wasn't seen"),
+                        "price" to Schema.double(description = "Price in USD shown for one, or 0 if no price was shown"),
+                        "url" to Schema.string(description = "Address of the lowes.com product page")
+                    )
+                ),
+                description = "Matching Lowe's products, best first"
+            ),
+            "note" to Schema.string(description = "One short sentence on what was seen")
+        )
+    )
+
     private val batchPriceResponseSchema = Schema.obj(
         properties = mapOf(
             "items" to Schema.array(
@@ -727,6 +748,17 @@ class GeminiAiService {
             }
         )
     }
+
+    private fun lowesFindModel(openPages: Boolean) = Firebase.ai.generativeModel(
+        modelName = PRIMARY_MODEL_NAME,
+        tools = listOfNotNull(Tool.googleSearch(), if (openPages) Tool.urlContext() else null),
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = lowesFindSchema
+            maxOutputTokens = LOWES_FIND_MAX_TOKENS
+            thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+        }
+    )
 
     private val receiptModel by lazy {
         Firebase.ai.generativeModel(
@@ -1254,6 +1286,62 @@ class GeminiAiService {
                 batch.forEach { skip(it, reason) }
             }
         } }
+    }
+
+    /**
+     * Looks for one item's Lowe's Item #, opening the product pages the search turns up. Never throws for a failed
+     * search: what went wrong comes back in the result, so the screen can say it.
+     */
+    suspend fun findAtLowes(itemName: String, unit: String, localZipCode: String, localRegionHint: String): LowesFind = withContext(Dispatchers.IO) {
+        val near = localZipCode.trim().let { if (it.isNotBlank()) "ZIP code $it" else localRegionHint.trim() }
+        val prompt = LowesFind.prompt(itemName, unit, near)
+        try {
+            try {
+                askLowesFind(prompt, openPages = true)
+            } catch (e: Exception) {
+                // Google refuses opening pages for some keys and models. A refused call isn't billed, so search without it
+                if ("HTTP 400" !in e.message.orEmpty()) throw e
+                Log.w(TAG, "Opening pages was refused: ${e.message}")
+                val plain = askLowesFind(prompt, openPages = false)
+                plain.copy(rejected = plain.rejected + "opening pages: ${e.message.orEmpty().take(120)}")
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            LowesFind(error = "it took longer than ${PRICE_CALL_TIMEOUT_MS / 1000} seconds")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Find at Lowe's failed: ${e.message}")
+            LowesFind(error = formatApiError(e, "no answer").take(240))
+        }
+    }
+
+    private suspend fun askLowesFind(prompt: String, openPages: Boolean): LowesFind {
+        val key = requestApiKeyIfReachable()
+        if (key != null) {
+            val res = GeminiByokRestClient.generateContent(
+                apiKey = key,
+                modelName = PRIMARY_MODEL_NAME,
+                parts = listOf(GeminiRestPart(text = prompt)),
+                responseSchema = GeminiByokRestClient.lowesFindSchemaJson(),
+                maxOutputTokens = LOWES_FIND_MAX_TOKENS,
+                useGoogleSearch = true,
+                thinkingLevel = "LOW",
+                timeoutMs = PRICE_CALL_TIMEOUT_MS,
+                openPages = openPages
+            )
+            return LowesFind.parse(res.text, res.searchQueries, res.sources, res.pages)
+        }
+        val response = withTimeout(PRICE_CALL_TIMEOUT_MS) { lowesFindModel(openPages).generateContent(prompt) }
+        val candidate = response.candidates.firstOrNull()
+        val sources = candidate?.groundingMetadata?.groundingChunks.orEmpty().mapNotNull { chunk ->
+            val uri = chunk.web?.uri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            GroundingSource(title = chunk.web?.title?.takeIf { it.isNotBlank() } ?: uri, uri = uri)
+        }
+        val pages = candidate?.urlContextMetadata?.urlMetadata.orEmpty().map {
+            PageRead(it.retrievedUrl.orEmpty(), opened = it.urlRetrievalStatus == UrlRetrievalStatus.SUCCESS, status = it.urlRetrievalStatus.name.lowercase())
+        }
+        return LowesFind.parse(response.text.orEmpty(), candidate?.groundingMetadata?.webSearchQueries.orEmpty(), sources, pages)
     }
 
     /** Sends one search-backed price call and reads every price in the answer. */

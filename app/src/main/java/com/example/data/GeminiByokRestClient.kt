@@ -30,7 +30,8 @@ data class GeminiRestResponse(
     val text: String,
     val httpCode: Int,
     val searchQueries: List<String> = emptyList(),
-    val sources: List<GroundingSource> = emptyList()
+    val sources: List<GroundingSource> = emptyList(),
+    val pages: List<com.example.domain.PageRead> = emptyList()
 )
 
 data class GeminiKeyTestResult(
@@ -55,7 +56,8 @@ internal object GeminiByokRestClient {
         maxOutputTokens: Int = 4096,
         useGoogleSearch: Boolean = false,
         thinkingLevel: String? = "LOW",
-        timeoutMs: Long = 45_000L
+        timeoutMs: Long = 45_000L,
+        openPages: Boolean = false
     ): GeminiRestResponse = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         require(cleanKey.isNotBlank()) { "Custom Gemini API key is blank." }
@@ -84,7 +86,8 @@ internal object GeminiByokRestClient {
             responseSchema = responseSchema,
             maxOutputTokens = maxOutputTokens,
             useGoogleSearch = useGoogleSearch,
-            thinkingLevel = thinkingLevel
+            thinkingLevel = thinkingLevel,
+            openPages = openPages
         )
 
         // The socket read timeout is set a little LONGER than the overall time budget, so a slow answer
@@ -225,7 +228,8 @@ internal object GeminiByokRestClient {
         responseSchema: JSONObject?,
         maxOutputTokens: Int,
         useGoogleSearch: Boolean,
-        thinkingLevel: String?
+        thinkingLevel: String?,
+        openPages: Boolean = false
     ): JSONObject {
         val partsArray = JSONArray()
         parts.forEach { part ->
@@ -261,7 +265,9 @@ internal object GeminiByokRestClient {
             .put("generationConfig", genConfig)
 
         if (useGoogleSearch) {
-            body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            val tools = JSONArray().put(JSONObject().put("google_search", JSONObject()))
+            if (openPages) tools.put(JSONObject().put("url_context", JSONObject()))
+            body.put("tools", tools)
         }
         return body
     }
@@ -308,11 +314,19 @@ internal object GeminiByokRestClient {
             }
         }.distinctBy { it.uri }
 
+        val pageArray = firstCandidate?.optJSONObject("urlContextMetadata")?.optJSONArray("urlMetadata")
+        val pages = (0 until (pageArray?.length() ?: 0)).mapNotNull { i ->
+            val page = pageArray?.optJSONObject(i) ?: return@mapNotNull null
+            val status = page.optString("urlRetrievalStatus").removePrefix("URL_RETRIEVAL_STATUS_")
+            com.example.domain.PageRead(page.optString("retrievedUrl"), opened = status == "SUCCESS", status = status.lowercase())
+        }
+
         return GeminiRestResponse(
             text = textBuilder.toString(),
             httpCode = httpCode,
             searchQueries = queries,
-            sources = sources
+            sources = sources,
+            pages = pages
         )
     }
 
@@ -531,6 +545,25 @@ internal object GeminiByokRestClient {
             )
         ),
         required = listOf("items")
+    )
+
+    fun lowesFindSchemaJson(): JSONObject = objSchema(
+        properties = mapOf(
+            "products" to arraySchema(
+                items = objSchema(
+                    properties = mapOf(
+                        "title" to stringSchema("Product title on lowes.com"),
+                        "item_number" to stringSchema("The number after 'Item #' on the page, or empty string if it wasn't seen"),
+                        "price" to numberSchema("Price in USD shown for one, or 0 if no price was shown"),
+                        "url" to stringSchema("Address of the lowes.com product page")
+                    ),
+                    required = listOf("title", "item_number", "price", "url")
+                ),
+                description = "Matching Lowe's products, best first"
+            ),
+            "note" to stringSchema("One short sentence on what was seen")
+        ),
+        required = listOf("products", "note")
     )
 
     fun receiptResponseSchemaJson(): JSONObject = objSchema(
