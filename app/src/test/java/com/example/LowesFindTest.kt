@@ -75,4 +75,18 @@ class LowesFindTest {
         assertEquals(listOf(PageRead(page, true, "success"), PageRead(page, false, "error")), pages)
         assertFalse(pages[1].opened)
     }
+
+    @Test
+    fun aCurrentPriceBookPriceBeatsTheSearchs() {
+        val now = 1_800_000_000_000L
+        fun row(age: Long) = listOf(com.example.data.PriceBookItemEntity("6005", "Stud", "Framing", "each", 4.25, 0.0, now - age * 86_400_000L, "Read off Lowe's by Verax"))
+        assertEquals(4.25, com.example.domain.StoreNumbers.currentPrice("0006005", row(1), now)!!, 0.0)
+        assertNull("an old one doesn't", com.example.domain.StoreNumbers.currentPrice("6005", row(20), now))
+        assertNull(com.example.domain.StoreNumbers.currentPrice("7001", row(1), now))
+        // The search found the number for his own-code stud: it joins the row read off the page and keeps that price
+        val own = com.example.data.PriceBookItemEntity("CUSTOM-91BB", "2x4x8 Studs", "Framing", "board", 3.85, 0.1, now, "AI Estimate")
+        val changes = com.example.domain.StoreNumbers.refreshed(listOf(com.example.data.PriceLookupResult("CUSTOM-91BB", "2x4x8 Studs", 0.0, "", "board", null, "6005")), emptyMap(), row(1) + own, now)
+        assertEquals(mapOf("CUSTOM-91BB" to "6005"), changes.renumbered)
+        assertEquals(listOf(4.25 to "Read off Lowe's by Verax"), changes.save.map { it.unitCost to it.sourceNote })
+    }
 }

@@ -5254,9 +5254,11 @@ class JobSiteViewModel(
             if (now.clientItemNumber != null || isQuoteLocked(line.estimateId)) return@launch
             val ownId = PriceBookIdNormalizer.normalize(now.matchedSkuCode.orEmpty())
             val priceBook = repository.getPriceBookSnapshot()
+            val bookPrice = StoreNumbers.currentPrice(item.itemNumber, priceBook, System.currentTimeMillis())
+            val searchPrice = if (bookPrice != null) 0.0 else item.price
             var number = item.itemNumber
             if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
-                val found = PriceLookupResult(ownId, StoreNumbers.productName(now.itemName), item.price, item.title, now.unit, null, item.itemNumber)
+                val found = PriceLookupResult(ownId, StoreNumbers.productName(now.itemName), searchPrice, item.title, now.unit, null, item.itemNumber)
                 val changes = StoreNumbers.refreshed(listOf(found), emptyMap(), priceBook, System.currentTimeMillis())
                 number = changes.renumbered[ownId] ?: number
                 repository.upsertPriceBookItems(changes.save)
@@ -5265,9 +5267,10 @@ class JobSiteViewModel(
                 runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(changes.save) }
             }
             val fresh = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
-            repository.updateLineItem(fresh.copy(matchedSkuCode = number, unitMaterialCost = item.price.takeIf { it > 0.0 } ?: fresh.unitMaterialCost))
+            repository.updateLineItem(fresh.copy(matchedSkuCode = number, unitMaterialCost = bookPrice ?: item.price.takeIf { it > 0.0 } ?: fresh.unitMaterialCost))
             _snackbarEvents.tryEmit(
-                if (item.price > 0.0) "Lowe's #$number is on. Check the price against your store."
+                if (bookPrice != null) "Lowe's #$number is on, with your Price Book's price."
+                else if (item.price > 0.0) "Lowe's #$number is on. Check the price against your store."
                 else "Lowe's #$number is on. It didn't show a price, so check that yourself."
             )
         }
