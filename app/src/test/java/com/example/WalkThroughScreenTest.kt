@@ -68,6 +68,14 @@ class WalkThroughScreenTest {
     }
 
     @Test
+    fun showsTheSizeTheCountsWillUse() {
+        rule.setContent { WalkThroughContent("", WalkSheet(listOf(WalkSheet.Room("Den", "", "a"))), {}, { _, _ -> }, {}, {}, {}) }
+        rule.onNodeWithTag("walk_heard", useUnmergedTree = true).assertTextContains("Type the size like 12x14", substring = true)
+        rule.onNodeWithTag("walk_notes").performScrollTo().performTextInput("12x14, 9 ft ceilings, paint")
+        rule.onNodeWithTag("walk_heard", useUnmergedTree = true).assertTextContains("Counts use 12 x 14 ft, 9 ft walls, 1 door, 1 window: paint walls and ceiling.")
+    }
+
+    @Test
     fun picturesStayWithTheirRoom() {
         val sheet = WalkSheet().addRoom("Kitchen").addRoom("Hall")
         val (kitchen, hall) = sheet.rooms

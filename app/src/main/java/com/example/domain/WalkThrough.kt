@@ -21,8 +21,8 @@ data class WalkSheet(val rooms: List<Room> = emptyList()) {
         return copy(rooms = rooms + Room(name, id = newId()))
     }
 
-    /** Room by room in his words. A room with nothing typed is left out. */
-    fun scope(): String = rooms.filter { it.notes.isNotBlank() }.joinToString("\n\n") { "${it.name.trim().ifBlank { "Room" }}\n${it.notes.trim()}" }
+    /** Room by room in his words, a blank line between rooms and none inside one. A room with nothing typed is left out. */
+    fun scope(): String = rooms.filter { it.notes.isNotBlank() }.joinToString("\n\n") { "${it.name.trim().ifBlank { "Room" }}\n${it.notes.trim().replace(BLANK_LINES, "\n")}" }
 
     fun encode(): String = buildString {
         rooms.forEach { r ->
@@ -35,6 +35,7 @@ data class WalkSheet(val rooms: List<Room> = emptyList()) {
     companion object {
         val ROOM_KINDS = listOf("Living room", "Kitchen", "Bathroom", "Bedroom", "Dining room", "Hall", "Closet", "Laundry", "Basement", "Garage", "Outside", "Whole job")
 
+        private val BLANK_LINES = Regex("""\n\s*\n""")
         internal fun newId() = java.util.UUID.randomUUID().toString()
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\t", " ").replace("\r", "").replace("\n", "\\n")
         internal fun unesc(s: String) = Regex("""\\(.)""").replace(s) { if (it.groupValues[1] == "n") "\n" else it.groupValues[1] }
@@ -62,6 +63,9 @@ object WalkNotes {
     private const val END = "--- End of walk-through ---"
 
     fun has(notes: String): Boolean = notes.indexOf(START).let { it >= 0 && notes.indexOf(END) > it }
+
+    /** Only the walk-through's part, "" when there isn't one. */
+    fun inside(notes: String): String = if (has(notes)) notes.substring(notes.indexOf(START) + START.length, notes.indexOf(END)).trim() else ""
 
     /** The notes with the walk-through taken out. It can have his hours and costs in it, so clients never get it as typed. */
     fun forClient(notes: String): String {

@@ -4041,7 +4041,7 @@ class JobSiteViewModel(
                 ?: com.example.domain.TradeDetect.detect(estimate.projectTitle, estimate.scopeNotes, lines)
             val notes = estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative
             val book = repository.getPriceBookSnapshot()
-            val result = when (kind) {
+            val checked = when (kind) {
                 com.example.domain.CheckKind.DOOR -> com.example.domain.DoorChecker.check(
                     lines = lines, clientName = estimate.clientName, scopeNarrative = estimate.proposalScopeNarrative, priceBook = book,
                     plan = com.example.data.DeckPlanStore.loadDoor(targetId)
@@ -4062,6 +4062,9 @@ class JobSiteViewModel(
                     lines = lines, clientName = estimate.clientName, scopeNarrative = estimate.proposalScopeNarrative,
                     priceBook = book, facts = facts, plan = plan)
             }
+            // Rooms from the walk-through it had to leave out, unless he typed the list himself
+            val savedList = checked.roomPlan?.fromQuote == false || checked.floorPlan?.fromQuote == false
+            val result = if (savedList) checked else checked.copy(warnings = checked.warnings + com.example.domain.WalkSizes.missing(estimate.scopeNotes, kind))
             when {
                 auto && !result.hasFixes -> Unit
                 asKind == null && !auto && result.isClean -> _snackbarEvents.tryEmit("${result.kind.title}: nothing to fix.")
