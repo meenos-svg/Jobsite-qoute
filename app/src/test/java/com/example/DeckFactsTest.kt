@@ -30,8 +30,10 @@ class DeckFactsTest {
         assertEquals(16, f.fromVeraxNames.size)
         // framing depth changes with every build: a Verax card for it is ignored
         assertEquals(DeckFacts.DEFAULT.framingDepthFt, DeckFacts.fromVerax(listOf(Card("deckframing", "depth", "30", "inches"))).framingDepthFt, 0.0)
-        assertTrue(f.sourceLine()!!.startsWith("Deck facts from Verax"))
+        // rules equal to the built-in values aren't named; a changed one is
+        assertNull(f.sourceLine())
         assertNull(DeckFacts.DEFAULT.sourceLine())
+        assertEquals("Your deck rules: baluster gap. The rest are built in.", DeckFacts.fromVerax(listOf(Card("baluster", "gap", "3", "inches"))).sourceLine())
         assertTrue(DeckFacts.missing(seeds).isEmpty())
     }
 
@@ -144,6 +146,6 @@ class DeckFactsTest {
         val r = DeckChecker.check(lines, clientName = "Pat Smith", facts = facts)
         assertTrue(r.updates.any { it.newItemName?.contains("6-in x 6-in") == true && it.reason.contains("7 ft") })
         assertTrue(r.additions.any { it.itemName.contains("BC6Z") })
-        assertTrue(r.toPending(1L).assistantNote.startsWith("Deck facts from Verax"))
+        assertTrue(r.toPending(1L).assistantNote.startsWith("Your deck rules: 4x4 max height, 6x6 cap"))
     }
 }

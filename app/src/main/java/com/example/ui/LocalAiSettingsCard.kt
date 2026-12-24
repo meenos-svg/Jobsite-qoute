@@ -120,8 +120,8 @@ fun LocalAiSettingsCard(modifier: Modifier = Modifier) {
                     Column(Modifier.weight(1f)) {
                         Text("Use Verax's checked facts", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "AI answers get Verax's checked cards (team mode), and the deck check reads its deck cards. " +
-                                "Without Verax, the deck check uses its built-in facts.",
+                            "AI answers get Verax's checked cards (team mode). The deck check uses JobSite's own deck rules, " +
+                                "with or without Verax.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

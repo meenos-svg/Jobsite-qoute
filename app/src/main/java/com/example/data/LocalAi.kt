@@ -209,25 +209,22 @@ object LocalAi {
         }.getOrNull()
     }
 
-    /** The deck check's facts: Verax's checked deck cards over the built-in ones, or the built-in set alone. */
+    /**
+     * The deck check's facts: JobSite's own deck rules ([DeckRulesStore]) over the built-in ones. The deck check no
+     * longer depends on Verax (Phillip, 24 Dec). Until his Verax deck cards have been copied in once, this tries that
+     * copy first; Verax not running is fine, it's tried again next time.
+     */
     suspend fun deckFacts(): com.example.domain.DeckFacts {
-        val cards = cards("deck") ?: return com.example.domain.DeckFacts.DEFAULT
-        suggestMissing(cards)
-        return com.example.domain.DeckFacts.fromVerax(cards)
+        if (!DeckRulesStore.importedFromVerax) DeckRulesStore.importOnce(veraxDeckCards())
+        return DeckRulesStore.facts()
     }
 
-    @Volatile private var suggested = false
-
-    /**
-     * Once per app run, the built-in deck facts Verax has no checked card for go to Verax's unchecked pile
-     * (POST /v1/cards/suggest). They wait there for Phillip's OK; nothing is filed without it.
-     */
-    private suspend fun suggestMissing(have: List<com.example.domain.DeckFacts.Card>) = withContext(Dispatchers.IO) {
-        if (suggested) return@withContext
-        suggested = true
-        for (c in com.example.domain.DeckFacts.missing(have)) runCatching {
-            suggestCard(c.thing, c.kind, c.value, "built into JobSite's deck check; Verax had no checked card for it")
-        }
+    /** Verax's checked deck cards (whatever the "Use Verax's checked facts" switch says), or null when it doesn't answer. */
+    suspend fun veraxDeckCards(): List<com.example.domain.DeckFacts.Card>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, body) = get("/v1/cards?zone=deck", 5_000)
+            if (code == 200) parseCards(body).filter { it.checked } else null
+        }.getOrNull()
     }
 
     /** Suggests one card to Verax's unchecked pile. True when Verax took it (it still needs Phillip's OK). */
