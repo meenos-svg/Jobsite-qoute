@@ -27,9 +27,9 @@ import com.example.domain.BlueprintAnswers
 import com.example.domain.DeckFacts
 
 /**
- * The questions the blueprint asks before Verax draws (Phillip, 21 Dec: "add it to ask questions for the cad after it
+ * The questions the blueprint asks before it draws (Phillip, 21 Dec: "add it to ask questions for the cad after it
  * reads the quote"). Each starts on his rule or the quote's value, so Draw with no changes is "ok" to all of them.
- * With "Save as my rules" on, any answer Verax has no checked card for goes to Verax's OK pile.
+ * With "Save my answers" on, any answer that isn't his rule yet becomes one.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,7 +53,7 @@ fun BlueprintAskDialog(
     val postsOk = beamLevels.all { b -> posts[b.index]?.toIntOrNull()?.let { it in 2..20 } == true }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Before Verax draws it") },
+        title = { Text("Before I draw it") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (attached && widthFt > 0 && depthFt > 0 && widthFt != depthFt) {

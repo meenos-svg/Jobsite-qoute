@@ -1,14 +1,10 @@
 package com.example.domain
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.example.cad.Cad
+import com.example.cad.Deck
+import kotlin.math.abs
 
-/**
- * A blueprint of the deck plan, drawn by Verax's CAD hands (POST /v1/cad on Verax's Local API). JobSite sends the plan
- * with its own takeoff numbers (posts per beam, post size, guard post spacing), so the drawing shows the same posts
- * the quote prices. Verax sends back a PDF; nothing leaves the phone.
- */
-/** What the blueprint asks before Verax draws ([com.example.ui.BlueprintAskDialog]); each starts on the current rule. */
+/** What the blueprint asks before it draws ([com.example.ui.BlueprintAskDialog]); each starts on the current rule. */
 data class BlueprintAnswers(
     val structuralPost: Int,
     val railSectionsFt: List<Int>,
@@ -28,14 +24,14 @@ data class BlueprintAnswers(
     /** The facts with these answers in. */
     fun apply(f: DeckFacts): DeckFacts = f.copy(structuralPost = structuralPost, railSectionsFt = railSectionsFt, balusterGapIn = balusterGapIn)
 
-    /** The answers as Verax cards (thing, kind, value), for the OK pile. */
+    /** The answers as deck rules (thing, kind, value). */
     fun cards(): List<DeckFacts.Card> = listOf(
         DeckFacts.Card("deckpost", "size", "${structuralPost}x$structuralPost"),
         DeckFacts.Card("guardpost", "railsections", railSectionsFt.joinToString(", ") + " ft"),
         DeckFacts.Card("baluster", "gap", "${DeckPlan.n(balusterGapIn)} inches"),
     )
 
-    /** The answers that are new rules: Verax has no checked card for them, or the answer differs from it. */
+    /** The answers that are new rules: none is saved for them yet, or the answer differs from it. */
     fun newRules(before: DeckFacts): List<DeckFacts.Card> {
         val had = before.fromVeraxNames.toSet()
         return listOfNotNull(
@@ -62,43 +58,95 @@ data class BlueprintAnswers(
     }
 }
 
+/**
+ * The deck plan as a numbered set of prints, drawn here on the phone by the CAD's own deck code ([Deck]). It gets the
+ * takeoff's numbers (posts per beam, post size, rail sections and spacing), so the prints show what the quote prices.
+ */
 object DeckBlueprint {
-    /** The POST /v1/cad body for [plan]. */
-    fun request(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front"): JSONObject {
+    /** The PDF of a set, or null and [why] it can't be drawn. */
+    class Result(val pdf: ByteArray?, val file: String, val why: String = "")
+
+    /** Draws [plan]. [date] goes in each page's title block. */
+    fun pdf(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front", date: String = ""): Result {
+        val p = deck(plan, facts, title, stairSide)
+        Deck.check(p).firstOrNull { it.stops }?.let { w ->
+            return Result(null, "", "Can't draw ${p.levels[w.level].name}: ${w.why} Fix it in Deck plan.")
+        }
+        val d = Deck.draw(p) ?: return Result(null, "", "That deck plan can't be drawn yet. Check its sizes in Deck plan.")
+        return Result(Cad.pdf(d, date), d.fileName.ifBlank { "deck" } + "-blueprint")
+    }
+
+    /** [plan] with the takeoff's numbers in, as the CAD takes it (inches). Landings come after the levels, standing on their own posts. */
+    fun deck(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front"): Deck.Plan {
         // stacked levels with one footprint share the tallest level's posts (as in the takeoff)
         val stacked = plan.sharedPosts && plan.levels.size > 1 &&
             plan.levels.all { it.widthFt == plan.levels[0].widthFt && it.depthFt == plan.levels[0].depthFt }
         val tallest = plan.levels.maxByOrNull { it.heightFt }
-        val rail = facts.railing(plan.railing)
-        val levels = JSONArray()
-        val opens = DeckTakeoff.stairOpenings(plan)
-        plan.levels.forEachIndexed { i, l ->
-            val postsFrom = if (stacked && tallest != null) tallest else l
-            levels.put(JSONObject()
-                .put("name", l.name).put("width_ft", l.widthFt).put("depth_ft", l.depthFt).put("height_ft", l.heightFt)
-                .put("attached", l.attached).put("joist", l.joist).put("beam", l.beam).put("beam_plies", l.beamPlies)
-                .put("posts_per_beam", DeckTakeoff.postsPerBeam(postsFrom))
-                .put("post_size", DeckTakeoff.postSize(postsFrom, facts))
-                .put("stair_openings", opens[i]))
+        val levels = plan.levels.mapIndexed { i, l ->
+            val from = if (stacked && tallest != null) tallest else l
+            Deck.Level(l.name.ifBlank { "Level ${i + 1}" }, l.widthFt * 12, l.depthFt * 12, l.heightFt * 12, l.attached, l.joist, l.beam, l.beamPlies,
+                from.beamPosts, post = DeckTakeoff.postSize(from, facts))
         }
-        val flights = JSONArray()
-        plan.flights.forEach { f -> flights.put(JSONObject().put("rise_ft", f.riseFt).put("width_ft", f.widthFt).put("to", f.to)) }
-        val landings = JSONArray()
-        plan.landings.forEach { g ->
+        // the takeoff frames every landing the same way: 2x8 joists on two 2-ply 2x8 beams and four posts
+        val landings = plan.landings.mapIndexed { i, g ->
             val postFt = g.heightFt - (facts.lumberDepthIn[8] ?: 7.25) / 12.0 - 1.0 / 12.0
-            landings.put(JSONObject().put("width_ft", g.widthFt).put("depth_ft", g.depthFt).put("height_ft", g.heightFt)
-                .put("post_size", if (facts.structuralPost >= 6 || postFt > facts.max4x4PostFt) 6 else 4))
+            Deck.Level(if (plan.landings.size == 1) "Landing" else "Landing ${i + 1}", g.widthFt * 12, g.depthFt * 12, g.heightFt * 12,
+                attached = false, joist = 8, beam = 8, plies = 2, posts = 2, post = if (facts.structuralPost >= 6 || postFt > facts.max4x4PostFt) 6 else 4)
         }
-        val deck = JSONObject()
-            .put("title", title).put("joist_oc_in", plan.joistOcIn).put("guard_spacing_ft", rail.postSpacingFt)
-            .put("guard_over_ft", DeckTakeoff.Rules.GUARD_OVER_FT)
-            .put("railing", plan.railing.word).put("stair_width_ft", plan.flights.firstOrNull()?.widthFt ?: 3.0)
-            .put("baluster_gap_in", facts.balusterGapIn).put("baluster_max_gap_in", facts.balusterMaxGapIn)
-            .put("baluster_width_in", facts.balusterWidthIn).put("cable_runs", rail.cableRuns)
-            .put("stair_side", stairSide)
-            .put("levels", levels).put("flights", flights).put("landings", landings)
-        if (plan.railing == DeckFacts.Railing.WOOD && facts.railSectionsFt.isNotEmpty())
-            deck.put("rail_sections_ft", JSONArray(facts.railSectionsFt))
-        return JSONObject().put("deck", deck)
+        val all = levels + landings
+        val side = Deck.Side.of(stairSide) ?: Deck.Side.FRONT
+        val open = mutableListOf<String>()
+        if (plan.fromQuote) open += "The sizes were read from the quote's words. Check each one."
+        val rail = facts.railing(plan.railing)
+        val rule = facts.decking(plan.decking)
+        val base = Deck.Plan(all, emptyList(), plan.joistOcIn.toDouble(),
+            when (plan.decking) { DeckFacts.Decking.WOOD -> Deck.Decking.WOOD; DeckFacts.Decking.COMPOSITE -> Deck.Decking.COMPOSITE; DeckFacts.Decking.PVC -> Deck.Decking.PVC },
+            when (plan.railing) { DeckFacts.Railing.WOOD -> Deck.Rail.WOOD; DeckFacts.Railing.CABLE -> Deck.Rail.CABLE; DeckFacts.Railing.GLASS -> Deck.Rail.GLASS; DeckFacts.Railing.ALUMINUM -> Deck.Rail.ALUMINUM },
+            sections = facts.railSectionsFt.ifEmpty { listOf(6, 8) }, gap = facts.balusterGapIn, railOc = rail.postSpacingFt * 12,
+            riser = DeckTakeoff.Rules.RISER_IN, tread = DeckTakeoff.Rules.TREAD_RUN_IN, baluster = facts.balusterWidthIn, mostGap = facts.balusterMaxGapIn,
+            cables = rail.cableRuns, stringer = rule.stringerOcIn, board = rule.boardFaceIn, title = title,
+            unset = levels.filter { it.posts == null }.map { "${it.name} posts" }, stacked = if (stacked) levels.size else 0, open = open)
+        // each flight goes on the side picked; where two won't fit there, one goes around to the next side that has room
+        val flights = mutableListOf<Deck.Flight>()
+        ends(plan, all).forEachIndexed { i, (from, to) ->
+            val f = plan.flights[i]
+            val made = (all[from].h - (to?.let { all[it].h } ?: 0.0)) / 12
+            if (abs(made - f.riseFt) > 0.1) open += "ST${i + 1} is ${Cad.ftIn(f.riseFt * 12)} of rise in the deck plan, but the heights at its ends make ${Cad.ftIn(made * 12)}. It's drawn to the heights."
+            fun sides(level: Int?, first: Deck.Side) = if (level == null) listOf(first) else (listOf(first) + Deck.Side.entries).distinct().filter { it != Deck.Side.BACK || !all[level].attached }
+            val leave = if (from < levels.size) side else Deck.Side.FRONT
+            val land = if (to != null && to >= levels.size) Deck.Side.BACK else side
+            val ways = sides(from, leave).flatMap { a -> sides(to, land).map { b -> Deck.Flight(from, to, a, wide = f.widthFt * 12, toSide = b) } }
+            val way = ways.firstOrNull { w -> Deck.check(base.copy(flights = flights + w)).none { it.stops } } ?: ways[0]
+            if (way.side != leave) open += "ST${i + 1} leaves ${all[from].name}'s ${way.side.word}: it doesn't fit on the ${leave.word}."
+            if (to != null && way.toSide != land) open += "ST${i + 1} lands on ${all[to].name}'s ${way.toSide.word}: it doesn't fit on the ${land.word}."
+            flights += way
+        }
+        return base.copy(flights = flights, open = open)
+    }
+
+    /**
+     * The level each flight leaves and the one it lands on (null: the ground), by index in [all]. The deck plan only has a
+     * flight's rise and a few words ("lower deck", "grade to mid landing"), so this takes the two heights that make that
+     * rise, and lets the words and the flights before it settle a tie.
+     */
+    private fun ends(plan: DeckPlan, all: List<Deck.Level>): List<Pair<Int, Int?>> {
+        val done = mutableListOf<Pair<Int, Int?>>()
+        for (f in plan.flights) {
+            val words = f.to.lowercase()
+            val named = all.indices.filter { i -> if (i < plan.levels.size) all[i].name.lowercase() in words else "landing" in words }
+            val ground = Regex("""\b(grade|ground|yard)\b""").containsMatchIn(words)
+            val pairs = all.indices.flatMap { a -> (all.indices.filter { all[it].h < all[a].h - 1e-6 } + null).map { a to it } }
+            done += pairs.minBy { (a, b) ->
+                var cost = abs(all[a].h - (b?.let { all[it].h } ?: 0.0) - f.riseFt * 12) / 12
+                if (named.isNotEmpty() && named.none { it == a || it == b }) cost += 2
+                if (ground && b != null) cost += 2
+                if ((a to b) in done) cost += 1
+                // stairs carry on from where the last ones landed, and a landing is there for stairs
+                if (done.none { it.second == a || it.first == b }) cost += 0.2
+                listOfNotNull(a, b).forEach { if (it >= plan.levels.size && it !in named && done.none { d -> d.first == it || d.second == it }) cost += 0.1 }
+                cost
+            }
+        }
+        return done
     }
 }

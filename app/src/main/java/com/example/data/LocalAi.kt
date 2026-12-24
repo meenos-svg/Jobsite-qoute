@@ -245,36 +245,6 @@ object LocalAi {
         }.getOrDefault(false)
     }
 
-    /** A blueprint from Verax: the PDF bytes and Verax's one-line summary, or null and why it failed. */
-    data class Blueprint(val pdf: ByteArray?, val file: String, val message: String)
-
-    /** Has Verax's CAD hands draw the deck (POST /v1/cad, [com.example.domain.DeckBlueprint]). Never throws. */
-    suspend fun blueprint(request: JSONObject): Blueprint = withContext(Dispatchers.IO) {
-        runCatching {
-            val conn = (URL("${base()}/v1/cad").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; doOutput = true
-                connectTimeout = 1_500; readTimeout = 30_000
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("User-Agent", "JobSite Quote")
-                apiKey.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", "Bearer $it") }
-            }
-            try {
-                conn.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val body = ((if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }).orEmpty()
-                when {
-                    code == 404 -> Blueprint(null, "", "This Verax can't draw blueprints yet. Update Verax (Field Brain).")
-                    code != 200 -> Blueprint(null, "", runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrDefault("Verax said $code."))
-                    else -> {
-                        val o = JSONObject(body)
-                        Blueprint(android.util.Base64.decode(o.getString("pdf_base64"), android.util.Base64.DEFAULT),
-                            o.optString("file", "verax-deck").ifBlank { "verax-deck" }, o.optString("summary"))
-                    }
-                }
-            } finally { conn.disconnect() }
-        }.getOrElse { Blueprint(null, "", "Can't reach Verax on port $port. Open Verax and turn on the Local API.") }
-    }
-
     /** Quick check for the settings screen. */
     suspend fun check(): String = withContext(Dispatchers.IO) {
         try {

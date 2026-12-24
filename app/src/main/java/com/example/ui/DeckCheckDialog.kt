@@ -112,7 +112,7 @@ fun DeckCheckDialog(
                     TextButton(onClick = onEditPlan) { Text(if (result.plan == null) "Type in the deck plan" else "Change the deck plan") }
                     if (onEditRules != null) TextButton(onClick = onEditRules) { Text("Deck rules") }
                     if (result.plan != null && onBlueprint != null) {
-                        Text("Want a blueprint? Verax's CAD draws this plan: framing per level, posts, guard posts, stairs.",
+                        Text("Want a blueprint? It draws this plan as a full set: rail plan, framing and side view for each level, stairs and a material list.",
                             style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = onBlueprint) { Text("Build a blueprint") }
                     }
