@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         com.example.data.LocalAi.init(applicationContext)
         com.example.data.DeckPlanStore.init(applicationContext)
+        com.example.data.DeckRulesStore.init(applicationContext)
         com.example.data.AppUpdateCheckWorker.schedule(applicationContext)
 
         enableEdgeToEdge()

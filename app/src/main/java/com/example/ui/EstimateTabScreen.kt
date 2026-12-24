@@ -1524,6 +1524,7 @@ fun EstimateTabScreen(
 
     // Opens by itself after AI changes are applied when the rules find something to fix
     var deckPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var deckRulesEditing by remember { mutableStateOf(false) }
     var doorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var roomPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var sidingPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
@@ -1548,7 +1549,7 @@ fun EstimateTabScreen(
                 coroutineScope.launch {
                     android.widget.Toast.makeText(context, "Asking Verax to draw it…", android.widget.Toast.LENGTH_SHORT).show()
                     if (save) for (c in answers.newRules(facts)) {
-                        com.example.data.LocalAi.suggestCard(c.thing, c.kind, c.value, "your answer in JobSite's blueprint questions")
+                        com.example.data.DeckRulesStore.put(c)
                     }
                     val bp = com.example.data.LocalAi.blueprint(com.example.domain.DeckBlueprint.request(answers.applyTo(plan), answers.apply(facts), stairSide = answers.stairSide))
                     val pdf = bp.pdf
@@ -1567,7 +1568,7 @@ fun EstimateTabScreen(
         )
     }
     deckCheck?.let { result ->
-        if (!showRefineQuote && blueprintAsk == null && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
+        if (!showRefineQuote && blueprintAsk == null && !deckRulesEditing && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
             roofPlanEditing == null && floorPlanEditing == null && framePlanEditing == null && concretePlanEditing == null) {
             DeckCheckDialog(
                 result = result,
@@ -1582,6 +1583,7 @@ fun EstimateTabScreen(
                 onEditFrame = { framePlanEditing = result },
                 onEditConcrete = { concretePlanEditing = result },
                 onCheckAs = { k -> viewModel.runDeckCheck(asKind = k) },
+                onEditRules = { deckRulesEditing = true },
                 onBlueprint = result.plan?.let { plan -> {
                     coroutineScope.launch { blueprintAsk = plan to com.example.data.LocalAi.deckFacts() }
                 } }
@@ -1643,6 +1645,9 @@ fun EstimateTabScreen(
             onUseQuote = { doorPlanEditing = null; viewModel.saveDoorPlan(null) },
             onClose = { doorPlanEditing = null }
         )
+    }
+    if (deckRulesEditing) {
+        DeckRulesDialog(onDone = { deckRulesEditing = false; viewModel.dismissDeckCheck(); viewModel.runDeckCheck() })
     }
     deckPlanEditing?.let { result ->
         DeckPlanDialog(

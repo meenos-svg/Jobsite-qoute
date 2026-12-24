@@ -33,6 +33,7 @@ fun DeckCheckDialog(
     onEditFrame: () -> Unit = {},
     onEditConcrete: () -> Unit = {},
     onBlueprint: (() -> Unit)? = null,
+    onEditRules: (() -> Unit)? = null,
     onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null
 ) {
     AlertDialog(
@@ -109,6 +110,7 @@ fun DeckCheckDialog(
                         style = MaterialTheme.typography.bodySmall
                     )
                     TextButton(onClick = onEditPlan) { Text(if (result.plan == null) "Type in the deck plan" else "Change the deck plan") }
+                    if (onEditRules != null) TextButton(onClick = onEditRules) { Text("Deck rules") }
                     if (result.plan != null && onBlueprint != null) {
                         Text("Want a blueprint? Verax's CAD draws this plan: framing per level, posts, guard posts, stairs.",
                             style = MaterialTheme.typography.bodySmall)

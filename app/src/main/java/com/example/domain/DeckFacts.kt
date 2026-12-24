@@ -48,9 +48,11 @@ data class DeckFacts(
     val balusterSpacingIn: Double get() = balusterWidthIn + minOf(balusterGapIn, balusterMaxGapIn)
 
     /** One line for the deck check window: where its facts came from. */
-    fun sourceLine(): String? = when {
-        fromVeraxNames.isEmpty() -> null
-        else -> "Deck facts from Verax (checked cards): ${fromVeraxNames.joinToString(", ")}. The rest are built in."
+    fun sourceLine(): String? {
+        // only the rules that differ from the built-in value are worth naming
+        val mine = allRules(this).toMap()
+        val changed = allRules(DEFAULT).filter { (name, c) -> name in fromVeraxNames && mine[name]?.text != c.text }.map { it.first }
+        return if (changed.isEmpty()) null else "Your deck rules: ${changed.joinToString(", ")}. The rest are built in."
     }
 
     fun decking(d: Decking): DeckingRule = decking[d] ?: d.builtIn
@@ -216,6 +218,32 @@ data class DeckFacts(
                 "baluster width" to Card("baluster", "width", "${n(f.balusterWidthIn)} inches"),
                 "handrail brackets" to Card("handrail", "brackets", "${f.handrailBracketsPerFlight} per flight"),
             )
+        }
+
+        /**
+         * Every rule the deck rules screen can edit, with its name: [asCards] plus each decking and railing type's own
+         * numbers. Same names [fromVerax] gives, so a saved rule maps back to its row.
+         */
+        fun allRules(f: DeckFacts = DEFAULT): List<Pair<String, Card>> {
+            fun n(x: Double) = if (x % 1.0 == 0.0) x.toInt().toString() else x.toString()
+            val decking = Decking.entries.flatMap { d ->
+                val r = f.decking(d); val t = "${d.word}decking"
+                listOf(
+                    "${d.word} joist spacing" to Card(t, "joistspacing", "${n(r.maxJoistOcIn)} inches"),
+                    "${d.word} stringer spacing" to Card(t, "stringerspacing", "${n(r.stringerOcIn)} inches"),
+                    "${d.word} board width" to Card(t, "boardface", "${n(r.boardFaceIn)} inches"),
+                    "${d.word} fastener coverage" to Card(t, "fastenercoverage", "${n(r.sqFtPerBox)} sq ft per box"),
+                )
+            }
+            val rails = Railing.entries.filter { it != Railing.WOOD }.flatMap { rt ->
+                val r = f.railing(rt); val t = "${rt.word}rail"
+                listOfNotNull(
+                    "${rt.word} rail post spacing" to Card(t, "postspacing", "${n(r.postSpacingFt)} feet"),
+                    if (rt == Railing.CABLE) "cable runs" to Card(t, "cableruns", "${r.cableRuns} per opening") else null,
+                    if (r.sectionFt > 0) "${rt.word} section width" to Card(t, "sectionwidth", "${n(r.sectionFt)} feet") else null,
+                )
+            }
+            return asCards(f) + decking + rails
         }
 
         /** The built-in facts Verax has no checked card for: what JobSite suggests to Verax's OK pile. */

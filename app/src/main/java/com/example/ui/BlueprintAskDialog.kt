@@ -97,7 +97,7 @@ fun BlueprintAskDialog(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(save, { save = it })
-                    Text("Save my answers as rules in Verax (they wait for my OK)", style = MaterialTheme.typography.bodySmall)
+                    Text("Save my answers as my deck rules", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
