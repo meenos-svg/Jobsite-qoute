@@ -324,7 +324,7 @@ object Cad {
         return pdfFile(d.title, pages.mapIndexed { i, p ->
             val back = home?.takeIf { it != i + 1 }
             Page(p.no, p.body, p.links + listOfNotNull(back?.let { Link(x - 4, 49.0, x + 70, 63.0, "PG $it") }), "0 0 0 rg\nBT /F1 7 Tf ${plain(x)} 43 Td ${pdfText("Page ${i + 1} of ${pages.size}")} Tj ET\n" +
-                (if (back == null) "" else "${PDF_COLORS[DIM]} rg\nBT /F1 7 Tf ${plain(x)} 53 Td ${pdfText("Floor plan: PG $back")} Tj ET\n"))
+                (if (back == null) "" else "${PDF_COLORS[DIM]} rg\nBT /F1 7 Tf ${plain(x)} 53 Td ${pdfText("${if (d.kind == Deck.WORD) "Overall" else "Floor"} plan: PG $back")} Tj ET\n"))
         })
     }
 

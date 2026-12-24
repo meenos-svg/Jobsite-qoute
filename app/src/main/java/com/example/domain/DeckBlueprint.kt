@@ -14,8 +14,13 @@ data class BlueprintAnswers(
     /** true when the house is on the other pair of sides than the quote read (width and depth swap). */
     val swapSides: Boolean = false,
     /** Posts under each beam typed here, by level index (the designer's number from his span chart). */
-    val beamPosts: Map<Int, Int> = emptyMap()
+    val beamPosts: Map<Int, Int> = emptyMap(),
+    /** Where the other levels sit from the first one, by level index. Not asked for levels straight above one another. */
+    val places: Map<Int, LevelPlace> = emptyMap()
 ) {
+    /** [side]: left, right, front or over. [ft]: the space between them, or for "over" how far right its left end is; null when it wasn't typed. */
+    data class LevelPlace(val side: String, val ft: Double? = null)
+
     /** The plan with the house on the side picked here and the beam posts typed here. */
     fun applyTo(plan: DeckPlan): DeckPlan = plan.copy(levels = plan.levels.mapIndexed { i, l ->
         val turned = if (swapSides) l.copy(widthFt = l.depthFt, depthFt = l.widthFt) else l
@@ -44,11 +49,18 @@ data class BlueprintAnswers(
     companion object {
         /** The levels whose beams carry posts (stacked levels share the tallest one's), as (index, level). */
         fun postLevels(plan: DeckPlan): List<Pair<Int, DeckPlan.Level>> {
-            val stacked = plan.sharedPosts && plan.levels.size > 1 &&
-                plan.levels.all { it.widthFt == plan.levels[0].widthFt && it.depthFt == plan.levels[0].depthFt }
+            val stacked = stacked(plan)
             val all = plan.levels.withIndex().map { it.index to it.value }
             return if (stacked) listOf(all.maxBy { it.second.heightFt }) else all
         }
+
+        /** The levels sit straight above one another on one set of posts. */
+        fun stacked(plan: DeckPlan): Boolean = plan.sharedPosts && plan.levels.size > 1 &&
+            plan.levels.all { it.widthFt == plan.levels[0].widthFt && it.depthFt == plan.levels[0].depthFt }
+
+        /** The levels whose place has to be asked, as (index, level): every one after the first, unless they're stacked. */
+        fun placeLevels(plan: DeckPlan): List<Pair<Int, DeckPlan.Level>> =
+            if (stacked(plan)) emptyList() else plan.levels.withIndex().drop(1).map { it.index to it.value }
 
         fun from(f: DeckFacts) = BlueprintAnswers(f.structuralPost, f.railSectionsFt, f.balusterGapIn)
 
@@ -67,8 +79,9 @@ object DeckBlueprint {
     class Result(val pdf: ByteArray?, val file: String, val why: String = "")
 
     /** Draws [plan]. [date] goes in each page's title block. */
-    fun pdf(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front", date: String = ""): Result {
-        val p = deck(plan, facts, title, stairSide)
+    fun pdf(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front", date: String = "",
+            places: Map<Int, BlueprintAnswers.LevelPlace> = emptyMap()): Result {
+        val p = deck(plan, facts, title, stairSide, places)
         Deck.check(p).firstOrNull { it.stops }?.let { w ->
             return Result(null, "", "Can't draw ${p.levels[w.level].name}: ${w.why} Fix it in Deck plan.")
         }
@@ -77,15 +90,18 @@ object DeckBlueprint {
     }
 
     /** [plan] with the takeoff's numbers in, as the CAD takes it (inches). Landings come after the levels, standing on their own posts. */
-    fun deck(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front"): Deck.Plan {
+    fun deck(plan: DeckPlan, facts: DeckFacts = DeckFacts.DEFAULT, title: String = "Deck", stairSide: String = "front",
+             places: Map<Int, BlueprintAnswers.LevelPlace> = emptyMap()): Deck.Plan {
         // stacked levels with one footprint share the tallest level's posts (as in the takeoff)
-        val stacked = plan.sharedPosts && plan.levels.size > 1 &&
-            plan.levels.all { it.widthFt == plan.levels[0].widthFt && it.depthFt == plan.levels[0].depthFt }
+        val stacked = BlueprintAnswers.stacked(plan)
         val tallest = plan.levels.maxByOrNull { it.heightFt }
         val levels = plan.levels.mapIndexed { i, l ->
             val from = if (stacked && tallest != null) tallest else l
             Deck.Level(l.name.ifBlank { "Level ${i + 1}" }, l.widthFt * 12, l.depthFt * 12, l.heightFt * 12, l.attached, l.joist, l.beam, l.beamPlies,
-                from.beamPosts, post = DeckTakeoff.postSize(from, facts))
+                from.beamPosts, post = DeckTakeoff.postSize(from, facts),
+                place = if (stacked || i == 0) null else places[i]?.let { q ->
+                    if (q.side == "over") Deck.Place(0, null, over = q.ft?.times(12)) else Deck.Side.of(q.side)?.let { Deck.Place(0, it, q.ft?.times(12)) }
+                })
         }
         // the takeoff frames every landing the same way: 2x8 joists on two 2-ply 2x8 beams and four posts
         val landings = plan.landings.mapIndexed { i, g ->
@@ -113,12 +129,18 @@ object DeckBlueprint {
             val made = (all[from].h - (to?.let { all[it].h } ?: 0.0)) / 12
             if (abs(made - f.riseFt) > 0.1) open += "ST${i + 1} is ${Cad.ftIn(f.riseFt * 12)} of rise in the deck plan, but the heights at its ends make ${Cad.ftIn(made * 12)}. It's drawn to the heights."
             fun sides(level: Int?, first: Deck.Side) = if (level == null) listOf(first) else (listOf(first) + Deck.Side.entries).distinct().filter { it != Deck.Side.BACK || !all[level].attached }
-            val leave = if (from < levels.size) side else Deck.Side.FRONT
-            val land = if (to != null && to >= levels.size) Deck.Side.BACK else side
+            // straight on: the side facing the one it left, unless that's on the house or the levels are stacked
+            val leave = side
+            val land = if (to == null || stacked && from < levels.size && to < levels.size || all[to].attached && side.facing == Deck.Side.BACK) side else side.facing
             val ways = sides(from, leave).flatMap { a -> sides(to, land).map { b -> Deck.Flight(from, to, a, wide = f.widthFt * 12, toSide = b) } }
-            val way = ways.firstOrNull { w -> Deck.check(base.copy(flights = flights + w)).none { it.stops } } ?: ways[0]
-            if (way.side != leave) open += "ST${i + 1} leaves ${all[from].name}'s ${way.side.word}: it doesn't fit on the ${leave.word}."
-            if (to != null && way.toSide != land) open += "ST${i + 1} lands on ${all[to].name}'s ${way.toSide.word}: it doesn't fit on the ${land.word}."
+            // one that can be drawn, and that reaches if any does
+            val way = ways.filter { w -> Deck.check(base.copy(flights = flights + w)).none { it.stops } }.minByOrNull { w ->
+                val p = base.copy(flights = flights + w)
+                // a landing is always where its stairs put it, so stairs that leave it nowhere don't do
+                Deck.check(p).count { it.key == "place" } + (if (to != null && to >= levels.size && !Deck.spots(p)[to].set && Deck.spots(p)[from].set) 1 else 0)
+            } ?: ways[0]
+            if (way.side != leave) open += "ST${i + 1} leaves ${all[from].name}'s ${way.side.word}: it doesn't fit or reach from the ${leave.word}."
+            if (to != null && way.toSide != land) open += "ST${i + 1} lands on ${all[to].name}'s ${way.toSide.word}: it doesn't fit or reach on the ${land.word}."
             flights += way
         }
         return base.copy(flights = flights, open = open)

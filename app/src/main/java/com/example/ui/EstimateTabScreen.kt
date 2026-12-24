@@ -1543,6 +1543,8 @@ fun EstimateTabScreen(
             beamLevels = com.example.domain.BlueprintAnswers.postLevels(plan).map { (i, l) ->
                 BeamAsk(i, "${l.name} beam" + if (l.attached) "" else " (each of 2)", l.beamPosts, com.example.domain.DeckTakeoff.guessPostsPerBeam(l))
             },
+            placeLevels = com.example.domain.BlueprintAnswers.placeLevels(plan).map { (i, l) -> PlaceAsk(i, l.name, l.attached) },
+            firstLevel = plan.levels.firstOrNull()?.name.orEmpty(),
             onClose = { blueprintAsk = null },
             onDraw = { answers, save ->
                 blueprintAsk = null
@@ -1555,7 +1557,7 @@ fun EstimateTabScreen(
                         runCatching {
                             com.example.domain.DeckBlueprint.pdf(
                                 answers.applyTo(plan), answers.apply(facts),
-                                title = activeEstimate?.projectTitle.orEmpty().ifBlank { "Deck" }, stairSide = answers.stairSide,
+                                title = activeEstimate?.projectTitle.orEmpty().ifBlank { "Deck" }, stairSide = answers.stairSide, places = answers.places,
                                 date = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US).format(java.util.Date())
                             )
                         }.getOrElse { e -> com.example.domain.DeckBlueprint.Result(null, "", "Couldn't draw it: ${e.message}") }

@@ -27,6 +27,7 @@ import kotlin.math.roundToLong
  */
 object Deck {
     const val WORD = "deck"
+    internal const val OVERALL = "overall plan"
     internal const val RAILS = "rail plan"
     internal const val FRAMING = "deck framing"
     internal const val SIDE = "side view"
@@ -37,6 +38,7 @@ object Deck {
         FRONT("front"), LEFT("left"), RIGHT("right"), BACK("back");
         val across get() = this == FRONT || this == BACK
         /** The corner a spot on it is measured from. */
+        val facing get() = when (this) { FRONT -> BACK; BACK -> FRONT; LEFT -> RIGHT; RIGHT -> LEFT }
         val corner get() = if (across) "left corner" else "front corner"
         companion object { fun of(w: String?) = entries.firstOrNull { it.word == w } }
     }
@@ -45,7 +47,12 @@ object Deck {
     enum class Rail(val word: String, val say: String) { WOOD("wood", "Wood balusters"), CABLE("cable", "Cable"), GLASS("glass", "Glass panels"), ALUMINUM("aluminum", "Aluminum kit") }
 
     /** One deck or landing: [w] along the house, [d] out from it, [h] from the ground to the top of the decking. [posts]: under each beam, null when nobody said. [back]: the front beam's face in from the front edge. [post]: 6 for a 6x6, or 4 where he picked 4x4s for short ones. */
-    data class Level(val name: String, val w: Double, val d: Double, val h: Double, val attached: Boolean = true, val joist: Int = 10, val beam: Int = 10, val plies: Int = 3, val posts: Int? = null, val back: Double = 0.0, val post: Int = 6)
+    data class Level(val name: String, val w: Double, val d: Double, val h: Double, val attached: Boolean = true, val joist: Int = 10, val beam: Int = 10, val plies: Int = 3, val posts: Int? = null, val back: Double = 0.0, val post: Int = 6, /** Null: the stairs put it there. */ val place: Place? = null)
+    /**
+     * Where a level sits from level [on]: off its [side], or straight over or under it when that's null. [gap]: the space between them, null for what the stairs
+     * between them take, or touching. [over]: from [on]'s front left corner to this one's, along that side (back from the front, or to the right); null lines the stairs up.
+     */
+    data class Place(val on: Int, val side: Side?, val gap: Double? = null, val over: Double? = null)
     /** Stairs down from level [from] to level [to], or to the ground. [at] and [toAt]: their near edge from that side's [Side.corner], null for the next free spot. */
     data class Flight(val from: Int, val to: Int? = null, val side: Side = Side.FRONT, val at: Double? = null, val wide: Double = 36.0, val toSide: Side = Side.FRONT, val toAt: Double? = null)
     data class Plan(val levels: List<Level>, val flights: List<Flight> = emptyList(), val oc: Double = 16.0, val decking: Decking = Decking.WOOD, val rail: Rail = Rail.WOOD, val sections: List<Int> = listOf(6, 8),
@@ -110,12 +117,66 @@ object Deck {
         for ((n, where, down) in all.sortedBy { it.second.second == null }) {
             val (side, at) = where; val wide = p.flights[n].wide; val end = long(l, side) - CORNER - wide
             fun free(a: Double) = out.none { it.side == side && a < it.b + RAIL_POST - E && it.a < a + wide + RAIL_POST - E }
+            // both on the house: the stairs run along it, so both ends are the same distance out
+            val f = p.flights[n]; val up = p.levels[f.from]; val low = f.to?.let { p.levels[it] }
+            val line = if (at == null && low != null && up.attached && low.attached && up.h > low.h && !side.across && f.toSide == f.side.facing)
+                (if (down) CORNER + max(0.0, up.d - low.d) else holes(p, f.from).first { it.flight == n && it.down }.a + low.d - up.d).takeIf { it >= CORNER - E && it <= end + E && free(it) } else null
             // closer to a corner than a second post has room for is tight to it
             val a = if (full(l, side, wide)) (long(l, side) - wide) / 2 else at?.let { if (it < CORNER + RAIL_POST) CORNER else if (it > end - RAIL_POST && it <= end + CORNER) end else it }
-                ?: (listOf(if (side.across) end else CORNER, if (side.across) CORNER else end) + generateSequence(CORNER) { it + 6 }.takeWhile { it < end }).firstOrNull(::free) ?: end
+                ?: line ?: (listOf(if (side.across) end else CORNER, if (side.across) CORNER else end) + generateSequence(CORNER) { it + 6 }.takeWhile { it < end }).firstOrNull(::free) ?: end
             out += Hole(n, side, a, a + wide, down)
         }
         return out.sortedBy { it.flight }
+    }
+
+    /** Where a level's front left corner is on the whole deck: x along the house, y from the house (minus is out from it). [set]: false when nothing says where it goes, so it's drawn off to the side. */
+    class Spot(val x: Double, val y: Double, val set: Boolean = true)
+
+    private fun mid(p: Plan, i: Int, n: Int, down: Boolean) = holes(p, i).first { it.flight == n && it.down == down }.let { (it.a + it.b) / 2 }
+    /** How far out from the level above the one below starts: the bottom step stands on it. */
+    private fun reach(p: Plan, f: Flight) = stair(p, f).run.let { it - min(it, p.tread) }
+
+    /** Every level's place on the whole deck. The first is where the others are measured from; what's on the house has its back on it. */
+    fun spots(p: Plan): List<Spot> {
+        val out = arrayOfNulls<Spot>(p.levels.size); val first = p.levels[0]; out[0] = Spot(0.0, -first.d)
+        fun put(i: Int, x: Double, y: Double) { val l = p.levels[i]; out[i] = Spot(x, if (l.attached) -l.d else y) }
+        for (i in 1 until min(p.stacked, p.levels.size)) put(i, 0.0, -p.levels[i].d)
+        /** From the corner of the level flight [n] leaves to the corner of the one it lands on, when it can get there straight. */
+        fun step(n: Int): Pair<Double, Double>? { val f = p.flights[n]; val to = f.to ?: return null; if (f.toSide != f.side.facing) return null
+            val a = xy(p.levels[f.from], f.side, mid(p, f.from, n, true), reach(p, f)); val b = xy(p.levels[to], f.toSide, mid(p, to, n, false), 0.0); return a.first - b.first to a.second - b.second }
+        fun placed(i: Int, q: Place, s: Spot) { val l = p.levels[i]; val on = p.levels[q.on]
+            // stairs that already run that way say how far, and line it up
+            val by = p.flights.indices.firstNotNullOfOrNull { n -> val f = p.flights[n]; if (f.from == q.on && f.to == i && f.side == q.side) step(n) else if (f.from == i && f.to == q.on && f.toSide == q.side) step(n)?.let { -it.first to -it.second } else null }
+            when (q.side) {
+                null -> put(i, s.x + (q.over ?: 0.0), s.y + on.d - l.d)
+                Side.LEFT -> put(i, if (q.gap == null && by != null) s.x + by.first else s.x - l.w - (q.gap ?: 0.0), s.y + (q.over ?: by?.second ?: 0.0))
+                Side.RIGHT -> put(i, if (q.gap == null && by != null) s.x + by.first else s.x + on.w + (q.gap ?: 0.0), s.y + (q.over ?: by?.second ?: 0.0))
+                Side.FRONT -> put(i, s.x + (q.over ?: by?.first ?: 0.0), if (q.gap == null && by != null) s.y + by.second else s.y - l.d - (q.gap ?: 0.0))
+                Side.BACK -> put(i, s.x + (q.over ?: by?.first ?: 0.0), if (q.gap == null && by != null) s.y + by.second else s.y + on.d + (q.gap ?: 0.0)) } }
+        for (turn in p.levels.indices) {
+            for (i in p.levels.indices) if (out[i] == null) p.levels[i].place?.let { q -> out.getOrNull(q.on)?.let { placed(i, q, it) } }
+            // one at a time, so a place he gave always goes ahead of the stairs
+            p.flights.indices.firstOrNull { n -> val f = p.flights[n]; val a = out[f.from]; val b = f.to?.let { out[it] }; f.to != null && (a == null) != (b == null) && p.levels[if (a == null) f.from else f.to].place == null && step(n) != null }?.let { n ->
+                val f = p.flights[n]; val (dx, dy) = step(n)!!; val a = out[f.from]; if (a != null) put(f.to!!, a.x + dx, a.y + dy) else out[f.to!!]!!.let { put(f.from, it.x - dx, it.y - dy) } }
+        }
+        for (i in out.indices) if (out[i] == null) { val x = out.indices.maxOf { k -> out[k]?.let { it.x + p.levels[k].w } ?: 0.0 } + 36; out[i] = Spot(x, -p.levels[i].d, false) }
+        return out.map { it!! }
+    }
+
+    /** What doesn't go together once the levels are where they're said to be. */
+    private fun fits(p: Plan): List<Wrong> {
+        val out = mutableListOf<Wrong>(); val at = spots(p); fun warn(i: Int, why: String) { out += Wrong(i, "place", why, false) }
+        p.flights.forEachIndexed { n, f -> val to = f.to
+            if (to != null && at[f.from].set && at[to].set) {
+                val (ax, ay) = xy(p.levels[f.from], f.side, mid(p, f.from, n, true), reach(p, f)); val (bx, by) = xy(p.levels[to], f.toSide, mid(p, to, n, false), 0.0)
+                val off = hypot(at[f.from].x + ax - at[to].x - bx, at[f.from].y + ay - at[to].y - by); val who = if (to == 0) f.from else to
+                if (f.toSide != f.side.facing) warn(who, "${mark(n)} leaves ${p.levels[f.from].name}'s ${f.side.word} and lands on ${p.levels[to].name}'s ${f.toSide.word}. Straight stairs can't do that: they need a landing to turn on, or another side.")
+                else if (off > 1) warn(who, "${mark(n)} ends ${ft(off)} from where it lands on ${p.levels[to].name}. Move the stairs or the level.") } }
+        for (i in p.levels.indices) for (k in 0 until i) if (at[i].set && at[k].set) { val a = p.levels[i]; val b = p.levels[k]
+            val over = min(at[i].x + a.w, at[k].x + b.w) - max(at[i].x, at[k].x) > 1 && min(at[i].y + a.d, at[k].y + b.d) - max(at[i].y, at[k].y) > 1
+            val top = if (a.h > b.h) a else b; val low = if (a.h > b.h) b else a; val room = top.h - BOARD - deep(top.joist) - deep(top.beam) - low.h
+            if (over && room < 80) warn(i, if (room <= 0) "${a.name} and ${b.name} are in the same spot, ${ft(top.h - low.h)} apart in height. Move one." else "There's only ${ft(room)} of headroom on ${low.name} under ${top.name}'s beam.") }
+        return out
     }
 
     private fun guard(p: Plan, i: Int): Guard? {
@@ -175,6 +236,9 @@ object Deck {
             else if (r > 240) out += Wrong(f.from, "to", "That's ${ft(r)} in one flight. I can draw 20'.", flight = n)
             else if (r > 151) out += Wrong(f.from, "to", "That's ${ft(r)} in one flight. The IRC wants a landing every 151\" (R311.7.3).", false, n)
         }
+        p.levels.forEachIndexed { i, l -> if (l.attached && (l.place?.side == Side.FRONT || l.place?.side == Side.BACK)) out += Wrong(i, "place", "${l.name}'s back is on the house, so it goes left, right, over or under.") }
+        // measured only when everything can be drawn
+        if (out.none { it.stops } && p.riser in 4.0..12.0 && p.tread in 6.0..24.0) out += fits(p)
         if (p.riser !in 4.0..12.0) out += Wrong(0, "riser", "I can draw risers 4\" to 12\".") else if (p.riser > 7.75 + E) out += Wrong(0, "riser", "The IRC stops at 7 3/4\" (R311.7.5.1).", false)
         if (p.tread !in 6.0..24.0) out += Wrong(0, "tread", "I can draw treads 6\" to 24\".") else if (p.tread < 10 - E) out += Wrong(0, "tread", "The IRC wants 10\" or more (R311.7.5.2).", false)
         if (p.railHigh !in 24.0..60.0) out += Wrong(0, "railhigh", "I can draw a rail 24\" to 60\" high.") else if (p.railHigh < 36 - E) out += Wrong(0, "railhigh", "The IRC wants 36\" or more (R312.1.2).", false)
@@ -194,6 +258,54 @@ object Deck {
         val (x0, y0) = xy(l, h.side, h.a, 0.0); val (x1, y1) = xy(l, h.side, h.b, run); return doubleArrayOf(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)) }
     private fun to(p: Plan, f: Flight) = f.to?.let { p.levels[it].name } ?: "ground"
     private fun mark(n: Int) = "ST${n + 1}"
+
+    /** Sheet numbers: the overall plan is A-1, then a rail plan a level; framing and a side view a level, then a section a stair. */
+    private fun rail(i: Int) = "A-${i + 2}"
+    private fun frame(i: Int) = "S-${2 * i + 1}"
+    private fun section(p: Plan, n: Int) = "S-${2 * p.levels.size + n + 1}"
+
+    /** Every level together from above, where each one sits, and which sheets build it (Phillip, 24 Dec 2026: all blueprints need their overview). */
+    fun overall(p: Plan): Cad.Drawing {
+        val at = spots(p); val ls = p.levels; val holes = ls.indices.map { holes(p, it) }
+        val x0 = ls.indices.minOf { at[it].x }; val x1 = ls.indices.maxOf { at[it].x + ls[it].w }; val y0 = ls.indices.minOf { at[it].y }; val y1 = ls.indices.maxOf { at[it].y + ls[it].d }
+        val c = Cad.Pen(Cad.textFor(max(x1 - x0, y1 - y0)) * 1.1); val boxes = mutableListOf<DoubleArray>()
+        /** A line at height [h]: dashed where a higher level is over it. */
+        fun line(ax: Double, ay: Double, bx: Double, by: Double, h: Double) {
+            val up = ls.indices.filter { ls[it].h > h + E }.map { doubleArrayOf(at[it].x, at[it].y, at[it].x + ls[it].w, at[it].y + ls[it].d) }; val flat = abs(ay - by) < E
+            val lo = if (flat) min(ax, bx) else min(ay, by); val hi = if (flat) max(ax, bx) else max(ay, by)
+            val cuts = (listOf(lo, hi) + up.flatMap { if (flat) listOf(it[0], it[2]) else listOf(it[1], it[3]) }.filter { it > lo + E && it < hi - E }).sorted()
+            for ((a, b) in cuts.zipWithNext()) if (b - a > E) { val m = (a + b) / 2; val mx = if (flat) m else ax; val my = if (flat) ay else m
+                val under = up.any { mx > it[0] + E && mx < it[2] - E && my > it[1] + E && my < it[3] - E }
+                if (flat) c.line(a, ay, b, ay, if (under) Cad.HIDDEN else Cad.FRAME) else c.line(ax, a, ax, b, if (under) Cad.HIDDEN else Cad.FRAME) }
+        }
+        fun box(x: Double, y: Double, w: Double, d: Double, h: Double) { line(x, y, x + w, y, h); line(x, y + d, x + w, y + d, h); line(x, y, x, y + d, h); line(x + w, y, x + w, y + d, h) }
+        for (i in ls.indices) box(at[i].x, at[i].y, ls[i].w, ls[i].d, ls[i].h)
+        p.flights.forEachIndexed { n, f -> val l = ls[f.from]; val s = at[f.from]; val h = holes[f.from].first { it.flight == n && it.down }; val st = stair(p, f)
+            fun q(a: Double, o: Double, b: Double, e: Double) { val (ax, ay) = xy(l, h.side, a, o); val (bx, by) = xy(l, h.side, b, e); line(s.x + ax, s.y + ay, s.x + bx, s.y + by, l.h - 1) }
+            for (k in 1 until st.risers) q(h.a, k * p.tread, h.b, k * p.tread); q(h.a, 0.0, h.a, st.run); q(h.b, 0.0, h.b, st.run)
+            val (mx, my) = xy(l, h.side, (h.a + h.b) / 2, (max(1, st.risers / 2) - 0.5) * p.tread); val z = c.text * 0.8; val w = 8 * z * 0.6; val (hw, hh) = if (h.side.across) w / 2 to z else z to w / 2
+            c.label(s.x + mx, s.y + my, "${mark(n)} DOWN", z, if (h.side.across) 0.0 else 90.0); boxes += doubleArrayOf(s.x + mx - hw, s.y + my - hh, s.x + mx + hw, s.y + my + hh) }
+        // the highest first: it has the middle, and what's under it goes where there's room
+        for (i in ls.indices.sortedByDescending { ls[it].h }) { val l = ls[i]; val s = at[i]; val words = listOf(l.name.uppercase(), "${ft(l.h)} UP", "${rail(i)}, ${frame(i)}")
+            val z = min(c.text, l.w * 0.95 / (words.maxOf { it.length } * 0.72)); val hw = words.maxOf { it.length } * z * 0.36; val hh = z * 2.2; val up = ls.indices.filter { ls[it].h > l.h }
+            fun hit(x: Double, y: Double, b: DoubleArray) = x - hw < b[2] && x + hw > b[0] && y - hh < b[3] && y + hh > b[1]
+            val spots = listOf(0.5, 0.8, 0.2).flatMap { fy -> listOf(0.5, 0.25, 0.75).map { fx -> s.x + max(hw, min(l.w - hw, l.w * fx)) to s.y + max(hh, min(l.d - hh, l.d * fy)) } }.filter { (x, y) -> boxes.none { hit(x, y, it) } }
+            val (x, y) = spots.firstOrNull { (x, y) -> up.none { hit(x, y, doubleArrayOf(at[it].x, at[it].y, at[it].x + ls[it].w, at[it].y + ls[it].d)) } } ?: spots.firstOrNull() ?: (s.x + l.w / 2 to s.y + l.d / 2)
+            boxes += doubleArrayOf(x - hw, y - hh, x + hw, y + hh); words.forEachIndexed { k, t -> c.label(x, y + z * 1.4 * (1 - k), t, z) } }
+        val on = ls.indices.filter { ls[it].attached }
+        if (on.isNotEmpty()) { val a = on.minOf { at[it].x }; val b = on.maxOf { at[it].x + ls[it].w }; c.line(a - 12, 0.0, b + 12, 0.0, Cad.HIDDEN); c.label((a + b) / 2, c.text * 1.4, "HOUSE", c.text) }
+        // stairs can run out past the levels: the sizes go outside of them too
+        val low = min(y0, c.segs.minOf { min(it.y1, it.y2) }); val left = min(x0, c.segs.minOf { min(it.x1, it.x2) })
+        c.dim(x1, y0, x0, y0, y0 - low + c.text * 3); c.dim(x0, y0, x0, y1, x0 - left + c.text * 3)
+        val back = if (on.isEmpty()) y1 else 0.0; val from = if (on.isEmpty()) "the back of it all" else "the house"
+        val sits = if (ls.size < 2) null else Cad.Table("Where each level sits", listOf("Level", "Sheets", "Size", "Left end", "Front edge", "Top of decking"), listOf(24, 18, 24, 24, 24, 16), ls.indices.map { i -> val l = ls[i]
+            listOf(l.name, "${rail(i)}, ${frame(i)}, S-${2 * i + 2}", size(l), if (!at[i].set) "Not set" else (at[i].x - x0).let { if (it < 1.0 / 16) "The left end of it all" else "${ft(it)} over" }, if (!at[i].set) "Not set" else "${ft(back - at[i].y)} from $from", "${ft(l.h)} up") })
+        val stairs = if (p.flights.isEmpty()) null else Cad.Table("Stairs", listOf("Stairs", "Sheet", "From", "To", "Steps", "Wide"), listOf(16, 14, 30, 30, 20, 16), p.flights.mapIndexed { n, f -> val s = stair(p, f); listOf(mark(n), section(p, n), ls[f.from].name, to(p, f).replaceFirstChar { it.uppercase() }, "${s.risers} at ${ft(s.each)}", ft(f.wide)) })
+        val notes = ls.indices.filter { !at[it].set }.map { "⚠ Where ${ls[it].name} sits isn't set, so it's drawn off to the side." } + check(p).filter { it.key == "place" && !it.stops }.map { "⚠ " + it.why } +
+            listOfNotNull(if (ls.size > 1) "Left end: measured along the house from the left end of the deck. Dashed: under a higher level." else null,
+                if (p.flights.any { it.to != null }) "Where stairs land on another level, it starts one tread in under the bottom step, so the stringers stand on it." else null, "Seen from above${if (on.isEmpty()) "" else ", house at the top"}. The rail, posts and joists are on the sheets named on each level.")
+        return Cad.Drawing(WORD, "${p.title.ifBlank { ls[0].name }}, $OVERALL", c.segs, c.labels, OVERALL, notes, "", tables = listOfNotNull(sits, stairs))
+    }
 
     /** From above: the edge, the rail with its posts, the posts below and the stairs. It's also what the page drags on. */
     fun rails(p: Plan, i: Int): Cad.Drawing {
@@ -222,7 +334,7 @@ object Deck {
         fun out(s: Side) = hs.filter { it.side == s && it.down }.maxOfOrNull { stair(p, p.flights[it.flight]).run } ?: 0.0
         c.dim(l.w, 0.0, 0.0, 0.0, max(out(Side.FRONT), c.text * 2.5) + c.text * 3); c.dim(0.0, 0.0, 0.0, l.d, max(out(Side.LEFT), c.text * 2.5) + c.text * 3)
         c.label(l.w / 2, l.d / 2 + c.text, l.name.uppercase(), c.text * 1.3); c.label(l.w / 2, l.d / 2 - c.text, "TOP OF DECKING ${ft(l.h)} UP", c.text)
-        for (w in check(p)) if (!w.stops && (w.flight?.let { p.flights[it].from == i } ?: (w.level == i && w.key !in SHARED))) notes += "⚠ " + w.why
+        for (w in check(p)) if (!w.stops && (w.flight?.let { p.flights[it].from == i } ?: (w.level == i && w.key !in SHARED && w.key != "place"))) notes += "⚠ " + w.why
         if (g == null) notes += "No rail drawn: ${ft(l.h)} up is not over 30\", where the IRC starts wanting one (R312.1.1)."
         else {
             val b = g.bays.groupBy { it.clear to it.stock }.map { (k, v) -> "${v.size} at ${ft(k.first)}" + if (p.rail == Rail.WOOD) " from ${k.second}' sections" else "" }
@@ -337,8 +449,9 @@ object Deck {
     /** The set; null while something [check] found stops it. */
     fun draw(p: Plan): Cad.Drawing? {
         if (p.levels.isEmpty() || check(p).any { it.stops }) return null
-        val a = p.levels.indices.map { rails(p, it) }; val s = p.levels.indices.flatMap { listOf(framing(p, it), side(p, it)) } + p.flights.indices.mapNotNull { flight(p, it) }
-        val name = p.title.ifBlank { p.levels[0].name }; val stamp = if (p.unset.isEmpty()) "" else if (p.unset.size > 4) "NOT SET YET: ${p.unset.size} SIZES, LISTED ON G-1" else "NOT SET YET: " + p.unset.joinToString(", ").uppercase()
+        val a = listOf(overall(p)) + p.levels.indices.map { rails(p, it) }; val s = p.levels.indices.flatMap { listOf(framing(p, it), side(p, it)) } + p.flights.indices.mapNotNull { flight(p, it) }
+        val name = p.title.ifBlank { p.levels[0].name }; val loose = p.levels.zip(spots(p)).filter { !it.second.set }.map { "where ${it.first.name} sits" }; val not = p.unset + loose
+        val stamp = if (not.isEmpty()) "" else if (not.size > 4) "NOT SET YET: ${not.size} SIZES, LISTED ON G-1" else "NOT SET YET: " + not.joinToString(", ").uppercase()
         val list = Cad.Drawing(WORD, "Material list", emptyList(), emptyList(), MATERIALS, listOf("Counted off these drawings, with no waste except where it says. Screws, bolts, flashing and tape aren't counted."), "", no = "G-2",
             tables = listOf(Cad.Table("What it takes", listOf("What", "How many", "Of what"), listOf(38, 16, 56), materials(p))))
         val sheets = listOf(list) + a.mapIndexed { i, d -> d.copy(no = "A-${i + 1}") } + s.mapIndexed { i, d -> d.copy(no = "S-${i + 1}") }
@@ -349,15 +462,15 @@ object Deck {
 
     private fun cover(p: Plan, name: String, sheets: List<Cad.Drawing>, pages: Map<String, Int>): Cad.Drawing {
         val code = Cad.CODES.firstOrNull { it.key == p.code }
-        val open = p.unset.map { listOf("", "$it. The number drawn is only a starting one.") } + p.open.map { listOf("", it) } + sheets.flatMap { d -> d.notes.filter { it.startsWith("⚠") && "isn't set" !in it && "under the beam aren't set" !in it }.map { d.no to it.removePrefix("⚠ ") } }.groupBy { it.second }.map { (w, on) -> listOf(on.joinToString(", ") { it.first }, w) } +
+        val open = p.unset.map { listOf("", "$it. The number drawn is only a starting one.") } + p.open.map { listOf("", it) } + sheets.flatMap { d -> d.notes.filter { it.startsWith("⚠") && ("isn't set" !in it || "sits isn't set" in it) && "under the beam aren't set" !in it }.map { d.no to it.removePrefix("⚠ ") } }.groupBy { it.second }.map { (w, on) -> listOf(on.joinToString(", ") { it.first }, w) } +
             (SHARED.let { k -> check(p).filter { it.key in k && !it.stops }.map { listOf("", it.why) } }) + (if (code == null) listOf(listOf("", "Which state it's in, so the cover can name its code.")) else emptyList())
         return Cad.Drawing("cover", name, emptyList(), emptyList(), "cover", emptyList(), "", no = "G-1", tables = listOfNotNull(
             Cad.Table("Sheets in this set", listOf("Sheet", "Page", "Drawing", "What it shows"), listOf(8, 8, 40, 54), listOf(listOf("G-1", "PG 1", "Cover", "Index, how to read the set, what's still open")) + sheets.map { d -> listOf(d.no, "PG ${pages[d.no] ?: 10}", d.title, when (d.summary) {
-                RAILS -> "Rail posts, rail cuts, stairs and their openings"; FRAMING -> "Joists, beam and where every post goes"; SIDE -> "Heights, and how long the posts are"; STAIRS -> "Risers, treads and stringers to cut"; else -> "Lumber and hardware, counted off the drawings" }) }),
+                OVERALL -> "The whole deck from above: where each level and stair goes, and its sheets"; RAILS -> "Rail posts, rail cuts, stairs and their openings"; FRAMING -> "Joists, beam and where every post goes"; SIDE -> "Heights, and how long the posts are"; STAIRS -> "Risers, treads and stringers to cut"; else -> "Lumber and hardware, counted off the drawings" }) }),
             Cad.Table("Still open: settle these first", listOf("Sheet", "What"), listOf(14, 96), open),
             Cad.Table("Read this first", listOf(""), listOf(100), listOf("Go by the written sizes; don't scale off the paper. If something on site doesn't match, stop and ask.",
                 "The house is at the top of every plan. Left and right are as you stand in the yard facing the house.", p.levels.map { it.post }.distinct().singleOrNull().let { if (it != null) "Every post that carries load is a ${it}x$it. Rail posts are 4x4." else "The framing plans say which posts are 6x6 and which are 4x4. Rail posts are 4x4." },
-                "Heights are from level ground to the top of the decking.", (if (p.stacked > 1) p.levels.take(p.stacked).let { s -> "${s.joinToString(" and ") { it.name }} sit one above the other, and ${s.maxBy { it.h }.name}'s posts carry them all. " } else if (p.levels.size > 1) "Each level is drawn on its own. Where one sits from the next isn't drawn. " else "") + "Not in this set: footings, bracing, the ledger's fasteners, connectors, and any check of spans or loads.").map { listOf(it) }),
+                "Heights are from level ground to the top of the decking.", (if (p.stacked > 1) p.levels.take(p.stacked).let { s -> "${s.joinToString(" and ") { it.name }} sit one above the other, and ${s.maxBy { it.h }.name}'s posts carry them all. " } else "") + (if (p.levels.size > 1) "A-1 shows where every level sits. " else "") + "Not in this set: footings, bracing, the ledger's fasteners, connectors, and any check of spans or loads.").map { listOf(it) }),
             if (code == null) null else Cad.Table("Code", listOf("What", "Edition"), listOf(16, 94), listOf(listOf("State", code.state), listOf("House", code.home), listOf("Locally", code.local), listOf("Checked against", "The 2021 IRC, whatever the state's edition is, and only what a note names.")))))
     }
 }

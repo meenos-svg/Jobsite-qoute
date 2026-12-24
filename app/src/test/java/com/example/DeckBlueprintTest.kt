@@ -55,7 +55,9 @@ class DeckBlueprintTest {
             listOf(DeckPlan.Landing(4.0, 4.0, 4.0)))
         val d = DeckBlueprint.deck(p, stairSide = "left")
         assertEquals(listOf(1 to null, 0 to 1), d.flights.map { it.from to it.to })
-        assertEquals("left", d.flights[1].side.word); assertEquals("back", d.flights[1].toSide.word)
+        assertEquals("left", d.flights[1].side.word); assertEquals("right", d.flights[1].toSide.word)
+        // the stairs put the landing out to the left of the deck
+        Deck.spots(d)[1].let { assertTrue(it.set); assertTrue(it.x < -48) }
         // a rise that doesn't fit the heights is asked about on the cover
         assertTrue(DeckBlueprint.deck(p.copy(flights = listOf(DeckPlan.Flight(8.0)), landings = emptyList())).open.any { it.startsWith("ST1") })
     }
@@ -83,6 +85,21 @@ class DeckBlueprintTest {
         assertEquals(2, d.stacked); assertEquals(listOf(4, 4, 2), d.levels.map { it.posts })
         // the same posts the quote counts: 4 under the stacked levels and 4 under the landing
         assertEquals(listOf("Upper deck: posts" to "4", "Landing: posts" to "4"), Deck.materials(d).filter { it[0].endsWith(": posts") }.map { it[0] to it[1] })
+    }
+
+    @Test fun everySetHasAnOverallPlan() {
+        val one = DeckBlueprint.deck(DeckPlan(listOf(DeckPlan.Level("Deck", 16.0, 12.0, 6.0, beamPosts = 3))))
+        assertEquals("A-1" to Deck.OVERALL, Deck.draw(one)!!.sheets[1].let { it.no to it.summary })
+        // stacked levels are never asked about; others are, and stay marked until it's answered
+        assertEquals(emptyList<Int>(), BlueprintAnswers.placeLevels(plan).map { it.first })
+        val p = DeckPlan(listOf(DeckPlan.Level("Upper", 12.0, 8.0, 10.0, beamPosts = 3), DeckPlan.Level("Lower", 16.0, 10.0, 4.0, beamPosts = 3)), listOf(DeckPlan.Flight(6.0, 3.0, "lower")))
+        assertEquals(listOf(1), BlueprintAnswers.placeLevels(p).map { it.first })
+        assertTrue("WHERE LOWER SITS" in Deck.draw(DeckBlueprint.deck(p))!!.stamp)
+        // told it's on the right, the stairs go off the right to reach it
+        val d = DeckBlueprint.deck(p, places = mapOf(1 to BlueprintAnswers.LevelPlace("right")))
+        assertEquals("right" to "left", d.flights[0].let { it.side.word to it.toSide.word })
+        assertTrue(Deck.spots(d)[1].x > 144); assertEquals("", Deck.draw(d)!!.stamp)
+        assertEquals(168.0, Deck.spots(DeckBlueprint.deck(p.copy(flights = emptyList()), places = mapOf(1 to BlueprintAnswers.LevelPlace("right", 2.0))))[1].x, 1e-9)
     }
 
     @Test fun railRulesGoToTheDrawing() {
