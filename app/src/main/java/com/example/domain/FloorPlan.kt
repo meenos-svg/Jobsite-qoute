@@ -55,7 +55,9 @@ data class FloorPlan(
 
 object FloorPlanReader {
     fun read(lines: List<EstimateLineItemEntity>, scopeText: String = ""): FloorPlan? {
-        val text = (scopeText + "\n" + lines.joinToString("\n") { it.itemName + ". " + it.verificationNote }).lowercase(Locale.US)
+        val all = (scopeText + "\n" + lines.joinToString("\n") { it.itemName + ". " + it.verificationNote }).lowercase(Locale.US)
+        val walk = WalkSizes.rooms(scopeText)
+        val text = if (walk.isEmpty()) all else WalkSizes.newWork(all)
         if (!FloorChecker.isFloorJob(text)) return null
         val type = when {
             Regex("""\b(tile|porcelain|ceramic)\b""").containsMatchIn(text) -> FloorPlan.Type.TILE
@@ -63,7 +65,10 @@ object FloorPlanReader {
             Regex("""\b(hardwood|oak flooring|engineered wood)\b""").containsMatchIn(text) -> FloorPlan.Type.HARDWOOD
             else -> FloorPlan.Type.LVP
         }
-        var rooms = RoomPlanReader.rooms(text).map { it.copy(windows = 0) }
+        // Once he says which rooms get a floor, only those do
+        val said = walk.any { it.floor && !it.isWholeJob } && walk.none { it.floor && it.isWholeJob }
+        val fromWalk = RoomPlanReader.walkRooms(walk, WalkNotes.forClient(scopeText).lowercase(Locale.US)) { r, _, plan -> plan.copy(windows = 0).takeIf { r.hasSize && (r.floor || !said) } }
+        var rooms = fromWalk + RoomPlanReader.rooms(text).filter { o -> walk.none { it.lengthFt == o.lengthFt && it.widthFt == o.widthFt } }.map { it.copy(windows = 0) }
         if (rooms.isEmpty()) {
             val area = Regex("""\b(\d{2,5})\s*(?:sq\.?\s*ft|square feet|sf)\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
             val side = kotlin.math.sqrt(area)

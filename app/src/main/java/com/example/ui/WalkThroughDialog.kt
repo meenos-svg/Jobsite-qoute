@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.WalkSheet
+import com.example.domain.WalkSizes
 import java.util.Locale
 
 /**
@@ -178,6 +179,7 @@ private fun RoomCard(r: WalkSheet.Room, open: Boolean, pictures: Int, onToggle: 
             OutlinedTextField(r.name, { onChange(r.copy(name = it)) }, Modifier.fillMaxWidth().testTag("walk_name"), label = { Text("Room") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
             OutlinedTextField(r.notes, { onChange(r.copy(notes = it)) }, Modifier.fillMaxWidth().testTag("walk_notes"), label = { Text("What's up in here?") }, minLines = 5,
+                supportingText = WalkSizes.heard(r.name, r.notes).takeIf { it.isNotBlank() }?.let { said -> { Text(said, Modifier.testTag("walk_heard")) } },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
             OutlinedButton(onTalk, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("walk_talk")) { Icon(Icons.Default.Mic, contentDescription = null); Text(" Talk instead of typing") }
             pictureStrip()

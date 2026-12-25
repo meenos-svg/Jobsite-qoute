@@ -104,11 +104,25 @@ object RoomPlanReader {
     private val roomWords = """bed(?:room)?|bath(?:room)?|kitchen|living(?:\s+room)?|family(?:\s+room)?|dining(?:\s+room)?|office|den|hall(?:way)?|closet|laundry|basement|garage|room|foyer|entry|bonus\s+room|master"""
 
     fun read(lines: List<EstimateLineItemEntity>, scopeText: String = ""): RoomPlan? {
-        val text = (scopeText + "\n" + lines.joinToString("\n") { it.itemName + ". " + it.verificationNote }).lowercase(Locale.US)
-        val dw = Regex("""\b(drywall|sheetrock|gypsum|wallboard)\b""").containsMatchIn(text)
-        val paint = Regex("""\b(paint|primer|repaint)\b""").containsMatchIn(text)
+        val all = (scopeText + "\n" + lines.joinToString("\n") { it.itemName + ". " + it.verificationNote }).lowercase(Locale.US)
+        val walk = WalkSizes.rooms(scopeText)
+        val text = if (walk.isEmpty()) all else WalkSizes.newWork(all)
+        val board = walk.any { it.board != null || it.patches }
+        val painted = walk.any { it.paint != null }
+        val dw = board || Regex("""\b(drywall|sheetrock|gypsum|wallboard)\b""").containsMatchIn(text)
+        val paint = painted || Regex("""\b(paint|primer|repaint)\b""").containsMatchIn(text)
         if (!dw && !paint) return null
-        val rooms = rooms(text)
+        val fromWalk = walkRooms(walk, WalkNotes.forClient(scopeText).lowercase(Locale.US)) { r, job, plan ->
+            // Once he says which rooms get the work, only those do. Until then the quote's words go for all of them.
+            fun has(any: Boolean, own: WalkSizes.Faces?, whole: WalkSizes.Faces?, face: (WalkSizes.Faces) -> Boolean) = if (any) (own ?: whole)?.let(face) ?: false else null
+            val trims = walk.any { it.trim }
+            plan.copy(
+                drywallWalls = has(board, r.board, job?.board) { it.walls }, drywallCeiling = has(board, r.board, job?.board) { it.ceiling },
+                paintWalls = has(painted, r.paint, job?.paint) { it.walls }, paintCeiling = has(painted, r.paint, job?.paint) { it.ceiling },
+                paintTrim = if (trims) r.trim || job?.trim == true else null, patchSqFt = r.patchSqFt
+            ).takeIf { (it.hasSize && listOf(it.drywallWalls, it.drywallCeiling, it.paintWalls, it.paintCeiling).any { on -> on != false }) || it.patchSqFt > 0 }
+        }
+        val rooms = fromWalk + rooms(text).filter { o -> walk.none { it.lengthFt == o.lengthFt && it.widthFt == o.widthFt } }
         if (rooms.isEmpty()) return null
         val noCeiling = Regex("""\b(walls only|ceilings? (?:not included|excluded)|exclud\w* ceilings?)\b""").containsMatchIn(text)
         val coats = Regex("""\b(one|two|three|1|2|3)\s+(?:finish\s+)?coats?\b""").find(text)?.groupValues?.get(1)
@@ -122,13 +136,26 @@ object RoomPlanReader {
         ).takeIf { it.isUsable }
     }
 
+    /**
+     * The walk-through's rooms as [make] wants them. It gets the room, what was typed for the whole job, and the
+     * room's sizes. A ceiling height in the quote's other [notes] (lower case) goes for rooms with none of their own.
+     */
+    internal fun walkRooms(walk: List<WalkSizes.Room>, notes: String, make: (WalkSizes.Room, WalkSizes.Room?, RoomPlan.Room) -> RoomPlan.Room?): List<RoomPlan.Room> {
+        val job = walk.firstOrNull { it.isWholeJob }
+        val height = job?.heightFt ?: height(notes) ?: 8.0
+        return walk.filter { !it.isWholeJob && !it.isOutside }.mapNotNull { make(it, job, it.plan(height)) }
+    }
+
+    private fun height(text: String): Double? =
+        Regex("""\b(\d{1,2}(?:\.\d+)?)\s*-?\s*(?:ft|foot|')\s*(?:high\s+)?(?:ceilings?|walls?)\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it in 7.0..20.0 }
+
     /** Rooms named with a size in [text] (lower case): "12x14 bedroom", "10 x 12 ft kitchen". */
     fun rooms(text: String): List<RoomPlan.Room> {
-        val height = Regex("""\b(\d{1,2}(?:\.\d+)?)\s*-?\s*(?:ft|foot|')\s*(?:high\s+)?(?:ceilings?|walls?)\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
-            ?.takeIf { it in 7.0..20.0 } ?: 8.0
+        val height = height(text) ?: 8.0
         val seen = mutableSetOf<String>()
         return Regex("""\b(\d{1,2}(?:\.\d+)?)\s*(?:-?\s*(?:ft|'))?\s*x\s*(\d{1,2}(?:\.\d+)?)\s*(?:-?\s*(?:ft|'))?\s*(?:\(\s*\d+\s*sq\s*ft\s*\)\s*)?($roomWords)\b""")
-            .findAll(text).mapNotNull { m ->
+            // a size at the end of one line doesn't go with a room at the start of the next
+            .findAll(text.replace("\n", " ; ")).mapNotNull { m ->
                 val key = m.value
                 if (!seen.add(key)) return@mapNotNull null
                 val l = m.groupValues[1].toDouble()
