@@ -27,9 +27,9 @@ import com.example.domain.BlueprintAnswers
 import com.example.domain.DeckFacts
 
 /**
- * The questions the blueprint asks before Verax draws (Phillip, 21 Dec: "add it to ask questions for the cad after it
+ * The questions the blueprint asks before it draws (Phillip, 21 Dec: "add it to ask questions for the cad after it
  * reads the quote"). Each starts on his rule or the quote's value, so Draw with no changes is "ok" to all of them.
- * With "Save as my rules" on, any answer Verax has no checked card for goes to Verax's OK pile.
+ * With "Save my answers" on, any answer that isn't his rule yet becomes one.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -42,6 +42,10 @@ fun BlueprintAskDialog(
     attached: Boolean = true,
     /** Levels whose beams carry posts: (index, name, posts per beam set in the plan or null, rough guess). */
     beamLevels: List<BeamAsk> = emptyList(),
+    /** Levels whose place on the overall plan has to be asked: (index, name, on the house). */
+    placeLevels: List<PlaceAsk> = emptyList(),
+    /** The level the others are placed from. */
+    firstLevel: String = "",
     onDraw: (BlueprintAnswers, Boolean) -> Unit,
     onClose: () -> Unit
 ) {
@@ -50,10 +54,12 @@ fun BlueprintAskDialog(
     var gap by remember { mutableStateOf(DeckBlueprintText.n(a.balusterGapIn)) }
     var save by remember { mutableStateOf(true) }
     var posts by remember { mutableStateOf(beamLevels.associate { it.index to (it.set?.toString() ?: "") }) }
+    var far by remember { mutableStateOf(emptyMap<Int, String>()) }
+    val farOk = far.values.all { it.isBlank() || it.trim().toDoubleOrNull() != null }
     val postsOk = beamLevels.all { b -> posts[b.index]?.toIntOrNull()?.let { it in 2..20 } == true }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Before Verax draws it") },
+        title = { Text("Before I draw it") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (attached && widthFt > 0 && depthFt > 0 && widthFt != depthFt) {
@@ -72,6 +78,23 @@ fun BlueprintAskDialog(
                         posts = posts + (b.index to t)
                         a = a.copy(beamPosts = posts.mapNotNull { (k, v) -> v.toIntOrNull()?.takeIf { it in 2..20 }?.let { k to it } }.toMap())
                     }, label = { Text(b.name) }, placeholder = { Text("rough guess ${b.guess}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                for (l in placeLevels) {
+                    val at = a.places[l.index]
+                    Text("Where is ${l.name} from $firstLevel?", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((word, label) in listOfNotNull("left" to "Left of it", "right" to "Right of it", if (l.attached) null else "front" to "In front of it", "over" to "Over or under it"))
+                            FilterChip(at?.side == word, {
+                                far = far - l.index
+                                a = a.copy(places = if (at?.side == word) a.places - l.index else a.places + (l.index to BlueprintAnswers.LevelPlace(word)))
+                            }, { Text(label) })
+                    }
+                    if (at != null) OutlinedTextField(far[l.index].orEmpty(), { t ->
+                        far = far + (l.index to t)
+                        a = a.copy(places = a.places + (l.index to at.copy(ft = t.trim().toDoubleOrNull())))
+                    }, label = { Text(if (at.side == "over") "Its left end, ft to the right" else "Space between them, ft") },
+                        placeholder = { Text(if (at.side == "over") "blank: lined up" else "blank: what the stairs take, or touching") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    else Text("Left and right as you stand in the yard looking at the house. Skip it and the overall plan says it isn't set.", style = MaterialTheme.typography.bodySmall)
                 }
                 Text("Structural posts (hold up the beams; rail posts are separate)", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -101,10 +124,13 @@ fun BlueprintAskDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onDraw(a, save) }, enabled = postsOk) { Text("Draw it") } },
+        confirmButton = { TextButton(onClick = { onDraw(a, save) }, enabled = postsOk && farOk) { Text("Draw it") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
     )
 }
+
+/** One level whose place the blueprint asks about. */
+data class PlaceAsk(val index: Int, val name: String, val attached: Boolean)
 
 /** One beam the blueprint asks about. */
 data class BeamAsk(val index: Int, val name: String, val set: Int?, val guess: Int)

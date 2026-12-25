@@ -1543,18 +1543,28 @@ fun EstimateTabScreen(
             beamLevels = com.example.domain.BlueprintAnswers.postLevels(plan).map { (i, l) ->
                 BeamAsk(i, "${l.name} beam" + if (l.attached) "" else " (each of 2)", l.beamPosts, com.example.domain.DeckTakeoff.guessPostsPerBeam(l))
             },
+            placeLevels = com.example.domain.BlueprintAnswers.placeLevels(plan).map { (i, l) -> PlaceAsk(i, l.name, l.attached) },
+            firstLevel = plan.levels.firstOrNull()?.name.orEmpty(),
             onClose = { blueprintAsk = null },
             onDraw = { answers, save ->
                 blueprintAsk = null
                 coroutineScope.launch {
-                    android.widget.Toast.makeText(context, "Asking Verax to draw it…", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, "Drawing it…", android.widget.Toast.LENGTH_SHORT).show()
                     if (save) for (c in answers.newRules(facts)) {
                         com.example.data.DeckRulesStore.put(c)
                     }
-                    val bp = com.example.data.LocalAi.blueprint(com.example.domain.DeckBlueprint.request(answers.applyTo(plan), answers.apply(facts), stairSide = answers.stairSide))
+                    val bp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        runCatching {
+                            com.example.domain.DeckBlueprint.pdf(
+                                answers.applyTo(plan), answers.apply(facts),
+                                title = activeEstimate?.projectTitle.orEmpty().ifBlank { "Deck" }, stairSide = answers.stairSide, places = answers.places,
+                                date = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US).format(java.util.Date())
+                            )
+                        }.getOrElse { e -> com.example.domain.DeckBlueprint.Result(null, "", "Couldn't draw it: ${e.message}") }
+                    }
                     val pdf = bp.pdf
                     if (pdf == null) {
-                        android.widget.Toast.makeText(context, bp.message, android.widget.Toast.LENGTH_LONG).show()
+                        android.widget.Toast.makeText(context, bp.why, android.widget.Toast.LENGTH_LONG).show()
                     } else runCatching {
                         val f = java.io.File(java.io.File(context.cacheDir, "shared_proposals").apply { mkdirs() }, bp.file + ".pdf")
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.writeBytes(pdf) }
