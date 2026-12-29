@@ -11,10 +11,13 @@ import com.example.data.StarterPriceBook
  * AI said it saw. It stays "check this number" until a person says it's right.
  */
 object NumberCheck {
-    /** Price Book notes that mean the app put the item in, or a search did. Receipts, lists, scans and typing leave others. */
+    /**
+     * Price Book notes that don't show where the number came from: the app or a search put it in, or only the price was
+     * typed ("Manual Entry" went over a search's note). Receipts, lists and scans leave others, and a typed number is marked.
+     */
     private val SEARCH_NOTES = listOf(
         "AI Estimate", OldPrices.AI_GUESS_NOTE, "Search:", "Google Search Grounded", "AI Find:", "Starter Catalog",
-        StarterPriceBook.NEVER_CHECKED, OldPrices.NO_LOWES_PRICE
+        StarterPriceBook.NEVER_CHECKED, OldPrices.NO_LOWES_PRICE, "Manual Entry", "Added from Quote", " • Scan ("
     )
 
     fun unchecked(item: PriceBookItemEntity, marks: Map<String, Boolean>): Boolean {
@@ -31,7 +34,7 @@ object NumberCheck {
             val item = book[key]
             when {
                 item != null && ProductKind.notTheSame(line.itemName, item.itemName) -> line.id to "Your Price Book has this number as \"${item.itemName}\", which is a different product."
-                item?.let { unchecked(it, marks) } ?: (marks[key] == false) -> line.id to "It came from a search, and nobody has checked it."
+                item?.let { unchecked(it, marks) } ?: (marks[key] != true) -> line.id to "Nobody has checked this number yet."
                 else -> null
             }
         }.toMap()

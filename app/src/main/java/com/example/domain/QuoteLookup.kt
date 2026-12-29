@@ -111,7 +111,7 @@ object QuoteLookup {
             val bookPrices = choices.mapNotNull { c -> StoreNumbers.currentPrice(c.itemNumber, priceBook, nowMs)?.let { c.itemNumber to it } }.toMap()
             val row = Row(req.lowesItemNumber, lines, choices, if (custom) bookPrices else emptyMap()).pick(0)
             // With its number already on and no new price there's nothing to put on until one is typed
-            row.copy(use = !row.farOff && !ProductKind.sizesDiffer(row.name, row.choice.title) && (if (!custom) row.price != null else PriceBookIdNormalizer.sameNumber(choices[0].itemNumber, found.discoveredLowesItemNumber)))
+            row.copy(use = !row.farOff && !(custom && ProductKind.either(row.name)) && !ProductKind.sizesDiffer(row.name, row.choice.title) && (if (!custom) row.price != null else PriceBookIdNormalizer.sameNumber(choices[0].itemNumber, found.discoveredLowesItemNumber)))
         }
     }
 

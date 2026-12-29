@@ -89,8 +89,11 @@ object StoreNumbers {
     fun apply(item: StagedScopeReviewItem, found: PriceLookupResult, priceBook: List<PriceBookItemEntity> = emptyList(), nowMs: Long = 0L): StagedScopeReviewItem {
         // A number nothing ties to Lowe's waits for a tap
         val number = found.discoveredLowesItemNumber.ifBlank { null }
-            ?.takeUnless { n -> found.choices.any { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) && !it.confirmed } }
-        if (number == null && found.unitCost <= 0.0) return item.copy(lowesChoices = found.choices)
+            ?.takeUnless { n -> ProductKind.either(item.itemName) || found.choices.any { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) && !it.confirmed } }
+        // "Composite / Wood" is two products, so what was found is only offered
+        val left = found.discoveredLowesItemNumber.takeIf { n -> number == null && n.isNotBlank() && found.choices.none { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) } }
+        val choices = listOfNotNull(left?.let { LowesCandidate(found.standardSpec.ifBlank { found.itemName }, it, found.unitCost, "", false) }) + found.choices
+        if (number == null && found.unitCost <= 0.0) return item.copy(lowesChoices = choices)
         val before = item.unitMaterialCost
         val note = when {
             found.unitCost <= 0.0 -> NO_STORE_PRICE
@@ -107,7 +110,7 @@ object StoreNumbers {
             matchedPriceBookName = null,
             needsVerification = item.needsVerification || note != null,
             verificationNote = listOfNotNull(item.verificationNote.ifBlank { null }, note).joinToString(" "),
-            lowesChoices = found.choices,
+            lowesChoices = choices,
             costBeforeLowes = before
         )
         return withBookPrice(item, updated, priceBook, nowMs)

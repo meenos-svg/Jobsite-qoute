@@ -47,11 +47,29 @@ class NumberCheckTest {
     fun numbersAlreadyOnAQuoteAreFlaggedByWhereTheyCameFrom() {
         val lines = listOf(line(1, "Sill gasket", "14681"), line(2, "Stud", "6005"), line(3, "Bead", "11822"), line(4, "Poly", "CUSTOM-00AA"), line(5, "Typed by hand", "999"), line(6, "Found", "0777"))
         val priceBook = listOf(book("14681", "Sill gasket", "Search: Sill gasket"), book("6005", "Stud", "Receipt: Lowe's"), book("11822", "Bead", "Manual Entry"), book("CUSTOM-00AA", "Poly", "AI Estimate"), book("777", "Found", "AI Find: Lowe's"))
-        assertEquals(setOf(1L, 6L), NumberCheck.unchecked(lines, priceBook, marks()).keys)
-        repo.numberChecks.confirm(listOf("14681", "777"))
+        // "Manual Entry" can be a search's number whose price was typed, and nothing shows where 999 came from
+        assertEquals(setOf(1L, 3L, 5L, 6L), NumberCheck.unchecked(lines, priceBook, marks()).keys)
+        repo.numberChecks.confirm(listOf("14681", "777", "11822", "999"))
         assertTrue(NumberCheck.unchecked(lines, priceBook, marks()).isEmpty())
         repo.numberChecks.fromSearch("14681")
         assertTrue("a checked number stays checked", NumberCheck.unchecked(lines, priceBook, marks()).isEmpty())
+    }
+
+    @Test
+    fun aNameForTwoProductsWaitsForAPick() {
+        val name = "Heavy Duty Composite / Wood Door Shim Pack (12-pack)"
+        val shims = book("90064", "Composite Door Shim Pack (12-pack)", "Receipt: Lowe's")
+        assertNull(com.example.domain.PriceBookMatcher.findBestMatch(name, "Hardware", "90064", listOf(shims)))
+        assertEquals(shims, com.example.domain.PriceBookMatcher.findBestMatch(shims.itemName, "Hardware", null, listOf(shims)))
+        val found = PriceLookupResult("CUSTOM-1", name, 1.98, "Wood Shims", "each", null, "90064", emptyList())
+        val staged = com.example.domain.StagedScopeReviewItem(draftId = "a", category = "Hardware", itemName = name, qty = 1.0, unit = "each", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = 0.0, confidence = ConfidenceLevel.MEDIUM)
+        val put = com.example.domain.StoreNumbers.apply(staged, found)
+        assertNull(put.lowesItemNumber)
+        assertEquals(listOf("90064"), put.lowesChoices.map { it.itemNumber })
+        assertFalse(com.example.domain.ProductKind.either("1/2-in x 4-ft Drywall w/ Tape"))
+        val ask = QuoteLookup.ask(listOf(line(1, name, null)))
+        val row = QuoteLookup.rows(ask, listOf(found.copy(lowesItemNumber = ask.requests.single().lowesItemNumber, choices = listOf(LowesCandidate("Wood Shims", "90064", 1.98, "", true)))), emptyList(), 1L).single()
+        assertFalse(row.use)
     }
 
     @Test

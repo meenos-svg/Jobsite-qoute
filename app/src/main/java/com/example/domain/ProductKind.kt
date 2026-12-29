@@ -2,6 +2,11 @@ package com.example.domain
 
 /** Words that make two products different even when the rest of the name is the same. */
 object ProductKind {
+    private val EITHER = Regex("[a-z]{3,}\\s+/\\s+[a-z]{3,}|[a-z]{3,}\\s+or\\s+[a-z]{3,}", RegexOption.IGNORE_CASE)
+
+    /** The name covers two products, like "Composite / Wood Shims" or "nails or screws". A person has to say which one it is. */
+    fun either(name: String): Boolean = EITHER.containsMatchIn(name)
+
     private fun words(list: String) = Regex("""\b(?:$list)\b""", RegexOption.IGNORE_CASE)
 
     private val KINDS = listOf(words("fire|type[- ]x|fire[- ]?code"), words("pressure[- ]treated|treated|pt"), words("cedar"))

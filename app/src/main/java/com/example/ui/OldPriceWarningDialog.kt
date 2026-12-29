@@ -33,7 +33,7 @@ fun OldPriceWarningDialog(
         list(missing).takeIf { missing.isNotEmpty() },
         (if (missing.isEmpty()) oldShown else "Also need a fresh look:\n$oldShown").takeIf { old.isNotEmpty() },
         "These items add \$0 for materials until you price them.".takeIf { missing.isNotEmpty() },
-        ("Item numbers from a search that nobody has checked:\n" + list(numbers.take(5)) + (if (numbers.size > 5) "\n…and ${numbers.size - 5} more" else "") +
+        ("Item numbers nobody has checked:\n" + list(numbers.take(5)) + (if (numbers.size > 5) "\n…and ${numbers.size - 5} more" else "") +
             "\nTap an item on the quote to say its number is right or change it.").takeIf { numbers.isNotEmpty() },
         "Refreshing only looks up these. Check the total after, then send.".takeIf { canRefresh }
     ).joinToString("\n\n")
