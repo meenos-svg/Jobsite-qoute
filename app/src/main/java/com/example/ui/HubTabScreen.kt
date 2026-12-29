@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,6 +126,10 @@ fun HubTabScreen(
     val acceptedJobs = state.acceptedScheduledJobs
     val allSelectableJobs = state.activeEstimateSummaries
     val listState = rememberLazyListState()
+    // Crew see this on the job itself; the whole list is for whoever runs the jobs
+    val hoursAlerts = rememberHoursAlerts(
+        remember(state.allEstimateSummaries, isAdmin) { if (isAdmin) state.allEstimateSummaries.map { it.estimate } else emptyList() }, viewModel
+    )
 
     var showManualLocationDialog by remember { mutableStateOf(false) }
     var schedulingJob by remember { mutableStateOf<EstimateListSummary?>(null) }
@@ -145,8 +150,8 @@ fun HubTabScreen(
     LaunchedEffect(focusedChangeOrderTarget, state.activeEstimate?.id, isAdmin) {
         val target = focusedChangeOrderTarget ?: return@LaunchedEffect
         if (isAdmin && state.activeEstimate?.id == target.estimateId) {
-            // Index 0 = Weather, Index 1 = Accepted & Active Jobs, Index 2 = Change Orders
-            listState.animateScrollToItem(2)
+            // Index 0 = Weather, Index 1 = Accepted & Active Jobs, Index 2 = Change Orders, after any hours warnings
+            listState.animateScrollToItem(2 + hoursAlerts.size)
         }
     }
 
@@ -177,6 +182,16 @@ fun HubTabScreen(
             .fillMaxSize()
             .testTag("hub_tab_screen")
     ) {
+        // 0. Jobs close to their bid's hours or past them
+        items(hoursAlerts, key = { "hub_hours_alert_${it.estimateId}" }) { alert ->
+            HoursAlertCard(
+                alert,
+                onExtraWork = { title, reason -> viewModel.createChangeOrder(alert.estimateId, title, reason, items = emptyList()) },
+                onNoExtraWork = { viewModel.saveNoExtraWork(alert) },
+                onOpenJob = { onOpenEstimate(alert.estimateId) }
+            )
+        }
+
         // 1. Compact Current-Location Weather Card
         item(key = "hub_weather_card") {
             HubWeatherCard(

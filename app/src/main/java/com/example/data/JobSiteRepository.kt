@@ -31,6 +31,7 @@ class JobSiteRepository(
 ) {
     /** Line edits the cloud hasn't confirmed; cloud sync keeps these over its own older copy. */
     val unsentLines = UnsentLines(context)
+    val noExtraWork = NoExtraWork(context)
     val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
 
@@ -168,6 +169,7 @@ class JobSiteRepository(
         templateDao.deleteAllTemplates()
         settingsStore.clearActiveEstimateId()
         unsentLines.clearAll()
+        noExtraWork.clearAll()
         unsentHours.clearAll()
         notDuplicates.clearAll()
     }
