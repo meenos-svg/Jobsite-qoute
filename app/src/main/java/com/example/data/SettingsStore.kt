@@ -53,6 +53,7 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_GEMINI_KEY_COMPANY_ID = stringPreferencesKey("admin_custom_gemini_key_company_id")
         val CUSTOM_GEMINI_TEST_STATUS = stringPreferencesKey("admin_custom_gemini_test_status")
         val CREW_COST_PER_HOUR = doublePreferencesKey("crew_cost_per_hour")
+        val HOURS_CUSHION_PCT = doublePreferencesKey("hours_cushion_pct")
         val JOB_START_HOUR = intPreferencesKey("calendar_job_start_hour")
         val JOB_REMINDER_LEAD_MIN = intPreferencesKey("calendar_job_reminder_lead_min")
         val CREW_COST_UPDATED_AT = longPreferencesKey("crew_cost_updated_at")
@@ -92,6 +93,15 @@ class SettingsStore(private val context: Context) {
     /** What one crew hour costs the company (wages + burden). Used for T&M job profit on the P&L. */
     val crewCostPerHourFlow: Flow<Double> = context.jobSiteDataStore.data.map { prefs ->
         prefs[Keys.CREW_COST_PER_HOUR] ?: 0.0
+    }
+
+    /** The hours cushion new quotes start with, in percent. */
+    val hoursCushionPctFlow: Flow<Double> = context.jobSiteDataStore.data.map { prefs ->
+        prefs[Keys.HOURS_CUSHION_PCT] ?: HoursCushion.STARTING_PCT
+    }
+
+    suspend fun setHoursCushionPct(pct: Double) {
+        context.jobSiteDataStore.edit { it[Keys.HOURS_CUSHION_PCT] = pct.coerceIn(0.0, HoursCushion.MAX_PCT) }
     }
 
     /** Calendar: what time jobs start on their scheduled day, and how long before to remind (-1 = off). */

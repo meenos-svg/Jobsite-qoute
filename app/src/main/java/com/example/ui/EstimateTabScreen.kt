@@ -1207,7 +1207,8 @@ fun EstimateTabScreen(
                                             ?.estimate?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "another job" } } }
                                             ?: "another job"
                                     },
-                                    estimatedHours = state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta,
+                                    estimatedHours = state.calculation.baseLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta,
+                                    cushionHours = if (isAdmin) state.calculation.cushionHours else 0.0,
                                     isAdmin = isAdmin,
                                     finished = laborCheck,
                                     howFigured = state.lineItems.filter { it.laborHours > 0.0 }.sortedByDescending { it.laborHours }
@@ -1533,6 +1534,9 @@ fun EstimateTabScreen(
                 showMoney = state.cloudSyncState.isAdmin,
                 onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
                 onUseHours = { line: com.example.data.EstimateLineItemEntity, hours: Double -> viewModel.useCheckHours(line, hours) }.takeIf { canFix },
+                onTypeHours = { line: com.example.data.EstimateLineItemEntity, hours: Double -> viewModel.useCheckHours(line, hours, typed = true) }.takeIf { canFix },
+                onAskAi = { viewModel.askAiAboutHours(activeEstimate!!.id) }.takeIf { canFix },
+                onSetCushion = { pct: Double, forNewQuotes: Boolean -> viewModel.setHoursCushion(activeEstimate!!.id, pct, forNewQuotes) }.takeIf { canFix },
                 onOkayHours = { line: com.example.data.EstimateLineItemEntity -> viewModel.okayHours(line) }.takeIf { canFix },
                 onAddDump = { dump: com.example.domain.QuoteLaborCheck.Dump, fee: Double, hours: Double -> viewModel.addDump(activeEstimate!!.id, dump, fee, hours) }.takeIf { canFix },
                 onSetRate = { rate: Double, markup: Double -> viewModel.setCheckRate(activeEstimate!!.id, rate, markup) }.takeIf { canFix },
@@ -2377,7 +2381,8 @@ private fun SentEstimateEditingNotice(status: EstimateStatus, onLockAgain: () ->
 private fun SentEstimateTotalsCard(calculation: com.example.domain.EstimateCalculation) {
     val rows = listOf(
         "Line items" to calculation.lines.size.toString(),
-        "Labor hours" to "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs",
+        "Labor hours" to "${EstimateCalculator.formatDecimal(calculation.totalLaborHours)} hrs" +
+            (if (calculation.cushionHours >= 0.005) " (${EstimateCalculator.formatDecimal(calculation.cushionHours)} cushion)" else ""),
         "Labor" to EstimateCalculator.formatCurrency(calculation.laborSubtotal),
         "Materials" to EstimateCalculator.formatCurrency(calculation.materialSubtotal),
         "Markup" to EstimateCalculator.formatCurrency(calculation.totalMarkup),
@@ -2452,7 +2457,8 @@ private fun ReadOnlyLineItemCard(calcLine: com.example.domain.CalculatedLineItem
             Text(
                 text = "${item.category.ifBlank { "General" }} • ${calcLine.billedQty} ${item.unit} × " +
                     EstimateCalculator.formatCurrency(item.unitMaterialCost) +
-                    " • ${EstimateCalculator.formatDecimal(item.laborHours)} labor hrs (" +
+                    " • ${EstimateCalculator.formatDecimal(item.laborHours)}" +
+                    (if (calcLine.chargedHours > item.laborHours) " + ${EstimateCalculator.formatDecimal(calcLine.chargedHours - item.laborHours)} cushion" else "") + " labor hrs (" +
                     EstimateCalculator.formatCurrency(calcLine.lineLaborCost) + ")",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

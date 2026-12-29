@@ -114,7 +114,8 @@ export const encodeRates = (s) => [
 ].join('|');
 
 /** What's saved with a quote when it's sent, won or closed out: its rates, the day it was sent, and whether they're its own. */
-export const lockRates = (s, sentAtMs, own, nowMs) => `${encodeRates(s)}|${sentAtMs || 0}|${!!own}|${nowMs}`;
+export const lockRates = (s, sentAtMs, own, nowMs) => `${encodeRates(s)}|${sentAtMs || 0}|${!!own}|${nowMs}${
+  s.hoursCushion ? `~${s.hoursCushion.pct}~${Object.entries(s.hoursCushion.handSet).map(([id, h]) => `${id}:${h}`).join(',')}` : ''}`;
 
 const lockPart = (billing, i) => {
   const parts = String(billing?.lockedRates || '').split('|');
@@ -125,6 +126,12 @@ export const hasOwnRates = (billing) => lockPart(billing, 7) === 'true';
 
 /** Company settings with a quote's own rates once it's sent, won or closed out, so later rate changes don't move its total. */
 export function ratesFor(billing, settings, status) {
+  const rates = savedRates(billing, settings, status);
+  const cushion = billing?.timeAndMaterials ? null : hoursCushion(billing);
+  return cushion ? { ...rates, hoursCushion: cushion } : rates;
+}
+
+function savedRates(billing, settings, status) {
   const applies = billing?.closedOut || hasOwnRates(billing)
     || (!billing?.timeAndMaterials && estimateStatus(status) !== 'DRAFT');
   const parts = applies ? String(billing?.lockedRates || '').split('|') : [];
@@ -135,6 +142,22 @@ export function ratesFor(billing, settings, status) {
     ...settings, hourlyLaborRate, emergencyRateMultiplier, materialMarkupPct, laborMarkupPct, taxRatePct,
     taxMaterialsOnly: parts[5] === 'true',
   };
+}
+
+/** A quote's hours cushion, "saved at~10~line:hours,line:hours": extra hours on every line but the ones set by hand. Same as HoursCushion in the app. */
+export function hoursCushion(billing) {
+  const parts = lockPart(billing, 8).split('~');
+  const pct = Number(parts[1]);
+  if (parts.length !== 3 || parts[1].trim() === '' || !Number.isFinite(pct)) return null;
+  const handSet = Object.fromEntries(parts[2].split(',').filter(Boolean).map((p) => p.split(':')).map(([id, h]) => [id, Number(h)]));
+  return { pct: Math.min(100, Math.max(0, pct)), handSet };
+}
+
+/** The man-hours a line is charged at. */
+function chargedHours(item, cushion) {
+  const hours = safeNonNeg(item.laborHours);
+  if (!cushion || cushion.pct <= 0 || Math.abs((cushion.handSet[item.localId] ?? Infinity) - hours) < 0.005) return hours;
+  return toNum(round(mul(D(hours), SCALE + div(D(cushion.pct), HUNDRED, 6)), 2));
 }
 
 export function computeBilledQty(rawQty, wastePct) {
@@ -172,11 +195,13 @@ export function calculateEstimate(items, settings) {
   let materialSub = 0n;
   let laborSub = 0n;
   let totalHours = 0;
+  let baseHours = 0;
   let unpriced = 0;
   let lines = items.map((item) => {
     const billedQty = computeBilledQty(item.qty, item.wastePct);
     const unitCost = safeNonNeg(item.unitMaterialCost);
-    const hours = safeNonNeg(item.laborHours);
+    const hours = chargedHours(item, settings.hoursCushion);
+    baseHours += safeNonNeg(item.laborHours);
     if (unitCost <= 0 && billedQty > 0) unpriced += 1;
     const lineMat = round(mul(D(billedQty), D(unitCost)), 2);
     const lineLab = round(mul(D(hours), hourlyRate), 2);
@@ -188,6 +213,7 @@ export function calculateEstimate(items, settings) {
     return {
       item,
       billedQty,
+      chargedHours: hours,
       lineMaterialCost: lineMat,
       lineLaborCost: lineLab,
       lineTotal: lineMat + lineLab,
@@ -242,7 +268,7 @@ export function calculateEstimate(items, settings) {
       lines: ls,
       visibleLines,
       hiddenCount: ls.length - visibleLines.length,
-      laborHours: ls.reduce((a, l) => a + safeNonNeg(l.item.laborHours), 0),
+      laborHours: ls.reduce((a, l) => a + l.chargedHours, 0),
       materialCost: sum(ls, 'lineMaterialCost'),
       laborCost: sum(ls, 'lineLaborCost'),
       clientMaterialTotal: sum(ls, 'clientMaterialTotal'),
@@ -255,6 +281,7 @@ export function calculateEstimate(items, settings) {
     lines,
     sections,
     totalLaborHours: totalHours,
+    baseLaborHours: baseHours,
     effectiveHourlyRate: hourlyRate,
     materialSubtotal: materialSub,
     laborSubtotal: laborSub,
@@ -280,7 +307,7 @@ export const isCoDeclined = (co) => String(co.status || '').trim().toLowerCase()
 export function summarizeChangeOrders(baseCalc, changeOrders, settings) {
   const sorted = [...changeOrders].sort((a, b) =>
     coSeq(a.co_number) - coSeq(b.co_number) || (a.created_at_ms || 0) - (b.created_at_ms || 0) || (a.localId || 0) - (b.localId || 0));
-  const all = sorted.map((co) => ({ co, approved: isCoApproved(co), declined: isCoDeclined(co), calc: calculateEstimate(co.items || [], settings) }));
+  const all = sorted.map((co) => ({ co, approved: isCoApproved(co), declined: isCoDeclined(co), calc: calculateEstimate(co.items || [], { ...settings, hoursCushion: null }) }));
   const approved = all.filter((c) => c.approved);
   const pending = all.filter((c) => !c.approved && !c.declined);
   const sum = (arr, f) => arr.reduce((a, c) => a + f(c), 0n);

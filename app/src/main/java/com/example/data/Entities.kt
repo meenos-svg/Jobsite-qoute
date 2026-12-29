@@ -151,7 +151,11 @@ data class EstimateEntity(
         isClosedOut || hasOwnRates -> QuoteRates.apply(lockedRates, settings)
         isTimeAndMaterials || estimateStatus() == EstimateStatus.DRAFT -> settings
         else -> QuoteRates.apply(lockedRates, settings)
-    }
+    }.copy(hoursCushion = if (isTimeAndMaterials) HoursCushion.NONE else hoursCushion)
+
+    /** Saved with the quote even while its rates follow the company. A time and material job bills the hours worked, so it never uses one. */
+    val hoursCushion: HoursCushion
+        get() = QuoteRates.cushion(lockedRates)
 
     /** The moment a sent quote goes stale: 14 days from the day it was sent (last change, for quotes sent by older versions). */
     val expiresAtMs: Long
@@ -760,7 +764,9 @@ data class GlobalSettings(
     val contractorZip: String = "",
     val contractorWebsite: String = "",
     val contractorLogoPath: String = "",
-    val contractorLogoDataUrl: String = ""
+    val contractorLogoDataUrl: String = "",
+    /** Belongs to one quote, never to the company: [EstimateEntity.ratesFor] puts it in and [SettingsStore] doesn't save it. */
+    val hoursCushion: HoursCushion = HoursCushion.NONE
 ) {
     val cleanLicenses: List<String>
         get() = contractorLicenses.map { it.trim() }.filter { it.isNotBlank() }
@@ -813,9 +819,33 @@ data class GlobalSettings(
 }
 
 /**
+ * Extra man-hours a bid is charged on top of what the work should take. The lines keep the real hours, so what the crew
+ * clocks is compared with those. [handSet] = hours the contractor raised or said are right, by line id; they get nothing
+ * on top. An entry only counts while the line still has those hours.
+ */
+data class HoursCushion(val pct: Double = 0.0, val handSet: Map<Long, Double> = emptyMap()) {
+    fun skips(lineId: Long, hours: Double): Boolean = handSet[lineId]?.let { kotlin.math.abs(it - hours) < 0.005 } == true
+
+    /** What a line with [hours] is charged at, rounded to what gets printed so hours times rate is the price. */
+    fun charged(lineId: Long, hours: Double): Double {
+        if (pct <= 0.0 || !hours.isFinite() || hours <= 0.0 || skips(lineId, hours)) return hours
+        val times = java.math.BigDecimal.ONE.add(java.math.BigDecimal.valueOf(pct).divide(java.math.BigDecimal(100), 6, java.math.RoundingMode.HALF_UP))
+        return java.math.BigDecimal.valueOf(hours).multiply(times).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
+    }
+
+    companion object {
+        val NONE = HoursCushion()
+        const val STARTING_PCT = 10.0
+        const val MAX_PCT = 100.0
+    }
+}
+
+/**
  * The rates that turn a quote's lines into a total, saved with the quote as
  * "rate|emergency|material %|labor %|tax %|materials only|sent at|own|saved at".
  * Quotes closed out before the last three were added have only the first six.
+ * An hours cushion rides on the last part, "saved at~10~line:hours,line:hours": older app versions refuse a tenth part
+ * and would lose the quote's rates with it.
  */
 object QuoteRates {
     fun encode(s: GlobalSettings): String = listOf(
@@ -824,7 +854,19 @@ object QuoteRates {
 
     /** [sentAtMs] null = never sent. [own] = the contractor gave this quote its own rates. */
     fun lock(s: GlobalSettings, sentAtMs: Long?, own: Boolean, nowMs: Long): String =
-        "${encode(s)}|${sentAtMs ?: 0L}|$own|$nowMs"
+        "${encode(s)}|${sentAtMs ?: 0L}|$own|$nowMs" + s.hoursCushion.let { c ->
+            if (c == HoursCushion.NONE) "" else "~${c.pct}~" + c.handSet.entries.joinToString(",") { "${it.key}:${it.value}" }
+        }
+
+    fun cushion(rates: String): HoursCushion {
+        val parts = part(rates, 8)?.split("~")?.takeIf { it.size == 3 } ?: return HoursCushion.NONE
+        val pct = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return HoursCushion.NONE
+        val handSet = parts[2].split(",").mapNotNull { entry ->
+            val (id, hours) = entry.split(":").takeIf { it.size == 2 } ?: return@mapNotNull null
+            (id.toLongOrNull() ?: return@mapNotNull null) to (hours.toDoubleOrNull() ?: return@mapNotNull null)
+        }.toMap()
+        return HoursCushion(pct.coerceIn(0.0, HoursCushion.MAX_PCT), handSet)
+    }
 
     /** [settings] with the saved rates put in; unreadable or blank rates leave it as it is. */
     fun apply(rates: String, settings: GlobalSettings): GlobalSettings {
@@ -842,7 +884,7 @@ object QuoteRates {
 
     fun isOwn(rates: String): Boolean = part(rates, 7) == "true"
 
-    fun savedAtMs(rates: String): Long = part(rates, 8)?.toLongOrNull() ?: 0L
+    fun savedAtMs(rates: String): Long = part(rates, 8)?.substringBefore("~")?.toLongOrNull() ?: 0L
 
     /** The phone's copy and the cloud's copy of one quote's rates: a blank never wipes a saved one, else the newer wins. */
     fun newer(local: String, cloud: String): String = when {

@@ -292,7 +292,7 @@ function renderJob(id) {
         <div class="card"><h2>Hours on site</h2>
           ${totalHours ? `<table>${Object.entries(hoursByWorker).map(([n, h]) => `<tr><td>${esc(n)}</td><td class="num">${h.toFixed(2)} h</td></tr>`).join('')}
             <tr><td><strong>Total</strong></td><td class="num"><strong>${totalHours.toFixed(2)} h</strong></td></tr></table>
-            <div class="muted small">Estimated: ${(calc.totalLaborHours + co.approvedLaborHoursDelta).toFixed(2)} h</div>
+            <div class="muted small">Estimated: ${(calc.baseLaborHours + co.approvedLaborHoursDelta).toFixed(2)} h${admin && calc.totalLaborHours - calc.baseLaborHours >= 0.005 ? `, plus ${(calc.totalLaborHours - calc.baseLaborHours).toFixed(2)} h of cushion in the bid` : ''}</div>
             ${job.labor.some((l) => String(l.note || '').includes(' — ')) ? `<h2 style="margin-top:14px">Work log</h2>
               ${[...job.labor].filter((l) => String(l.note || '').includes(' — ')).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0)).slice(0, 15)
                 .map((l) => `<div class="small" style="margin-bottom:8px"><strong>${fmtDate(l.startedAtMs)} · ${esc(l.workerName || 'Crew')} · ${laborHours(l).toFixed(2)} h</strong>
@@ -1100,6 +1100,13 @@ function itemForm(e, item) {
       const number = itemNumberToSave(typed, item?.matchedSkuCode, typed ? await priceBook() : []);
       const sortOrder = Math.min(10000, list.reduce((m, x) => Math.max(m, x.sortOrder || 0), 0) + 1);
       const { item: saved, estPatch } = await writer.saveLineItem(e, item, { ...v, matchedSkuCode: number, sortOrder });
+      // Hours raised by hand get no cushion on top, same as the app
+      const { hoursCushion: cushion } = ratesFor(S.billing[e.localId], S.settings, e.status);
+      if (item && cushion && saved.laborHours > (Number(item.laborHours) || 0)) {
+        const b = S.billing[e.localId];
+        const rates = { ...ratesFor(b, S.settings, e.status), hoursCushion: { ...cushion, handSet: { ...cushion.handSet, [saved.localId]: saved.laborHours } } };
+        await saveBilling(e, { lockedRates: lockRates(rates, sentAtMs(b), hasOwnRates(b), Date.now()) });
+      }
       S.lineItems[e.localId] = item ? list.map((x) => (x._id === item._id ? saved : x)) : [...list, saved];
       patchEstimate(e, estPatch); toast(item ? 'Line item saved.' : 'Line item added.');
     },

@@ -34,7 +34,7 @@ import kotlinx.coroutines.delay
 internal fun rememberHoursAlerts(estimates: List<EstimateEntity>, viewModel: JobSiteViewModel): List<BidGuard.HoursAlert> {
     val labor by viewModel.laborEntries.collectAsState()
     val changeOrders by viewModel.changeOrders.collectAsState()
-    val quotedHours by viewModel.estimatedLaborHoursByEstimate.collectAsState()
+    val quotedHours by viewModel.paidLaborHoursByEstimate.collectAsState()
     val answered by viewModel.noExtraWork.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(60_000L) } }
