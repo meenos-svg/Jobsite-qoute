@@ -39,7 +39,7 @@ class LaborCheckDialogTest {
         var sent = 0
         rule.setContent { LaborCheckDialog("Bath", check, showMoney = true, onSetCrewCost = { saved = it }, onSend = { sent++ }, onGoBack = {}) }
         rule.onNodeWithText("7.5 man-hours on the whole job").assertExists()
-        rule.onNodeWithText("dump fee", substring = true).assertExists()
+        rule.onNodeWithText("no line for the dump", substring = true).assertExists()
         rule.onNodeWithTag("labor_check_cost").performScrollTo().performTextInput("38")
         rule.onNodeWithTag("labor_check_save_cost").performClick()
         assertEquals(38.0, saved, 0.0)
@@ -98,18 +98,21 @@ class LaborCheckDialogTest {
         val did = mutableListOf<String>()
         rule.setContent {
             LaborCheckDialog("Bath", short, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {},
-                onUseHours = { _, h -> did += "hours $h" }, onAddDump = { did += "dump $it" }, onSetRate = { r, m -> did += "rate $r $m" })
+                onUseHours = { _, h -> did += "hours $h" }, onAddDump = { _, fee, h -> did += "dump $fee $h" }, onSetRate = { r, m -> did += "rate $r $m" }, onOkayHours = { did += "okay ${it.id}" })
         }
         rule.onNodeWithText("Total goes from \$300.00 to \$450.00.").assertExists()
         rule.onNodeWithTag("dump_fee").performScrollTo().performTextInput("200")
-        rule.onNodeWithText("Total goes from \$300.00 to \$520.00.", substring = true).assertExists()
+        rule.onNodeWithTag("dump_hours").performScrollTo().performTextInput("2")
+        rule.onNodeWithText("Total goes from \$300.00 to \$670.00.", substring = true).assertExists()
         rule.onNodeWithTag("change_rate").performScrollTo().performClick()
         rule.onNodeWithTag("check_rate").performScrollTo().performTextReplacement("65")
         rule.onNodeWithText("Total goes from \$300.00 to \$260.00. Changes every draft", substring = true).assertExists()
         assertEquals("nothing changes before a tap", emptyList<String>(), did)
         rule.onNodeWithTag("save_rate").performScrollTo().performClick()
-        rule.onNodeWithTag("add_dump_fee").performScrollTo().performClick()
+        rule.onNodeWithTag("add_dump").performScrollTo().performClick()
         rule.onNodeWithText("Use 6 hrs").performScrollTo().performClick()
-        assertEquals(listOf("rate 65.0 0.0", "dump 200.0", "hours 6.0"), did)
+        rule.onNodeWithText("Second look: your Price Book baseline is 6 hrs for 10.").assertExists()
+        rule.onNodeWithText("Hours are right").performScrollTo().performClick()
+        assertEquals(listOf("rate 65.0 0.0", "dump 200.0 2.0", "hours 6.0", "okay 1"), did)
     }
 }

@@ -246,7 +246,8 @@ fun JobSiteApp(
             showMoney = state.cloudSyncState.isAdmin,
             onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
             onUseHours = { line, hours -> viewModel.useCheckHours(line, hours) },
-            onAddDump = { viewModel.addDumpFee(warning.estimateId, it) },
+            onOkayHours = { viewModel.okayHours(it) },
+            onAddDump = { dump, fee, hours -> viewModel.addDump(warning.estimateId, dump, fee, hours) },
             onSetRate = { rate, markup -> viewModel.setCheckRate(warning.estimateId, rate, markup) },
             onSend = { viewModel.sendWithLabor() },
             onGoBack = { viewModel.dismissLaborWarning() }

@@ -278,11 +278,14 @@ class PhillipsAnswersTest {
         settle { vm.laborWarning.value != null }
         assertTrue(vm.laborWarning.value!!.check.dump != null)
         settle { vm.uiState.value.cloudSyncState.isAdmin }
-        vm.addDumpFee(1, 200.0)
+        vm.addDump(1, vm.laborWarning.value!!.check.dump!!, 200.0, 0.0)
         settle { vm.laborWarning.value!!.check.dump == null }
         assertEquals(200.0, repo.getLineItemsSnapshot(1).single { it.id != 10L }.unitMaterialCost, 0.0)
         vm.useCheckHours(repo.getLineItemsSnapshot(1).single { it.id == 10L }, 6.0)
         settle { vm.laborWarning.value!!.check.hours == 6.0 }
+        assertNull("the 0 he typed for hauling is an answer", vm.laborWarning.value!!.check.dump)
+        vm.okayHours(repo.getLineItemsSnapshot(1).single { it.id == 10L })
+        settle { vm.laborWarning.value!!.check.lines.single { it.item.id == 10L }.okayed }
         // No rates of its own: the company's change. With its own, only this quote's do
         vm.setCheckRate(1, 65.0, 5.0)
         settle { vm.laborWarning.value!!.check.rate == 65.0 }

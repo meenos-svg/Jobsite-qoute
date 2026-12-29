@@ -33,6 +33,7 @@ class JobSiteRepository(
     val unsentLines = UnsentLines(context)
     val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
+    val hoursOkayed = HoursOkayed(context)
 
     private val estimateDao = database.estimateDao()
     private val priceBookDao = database.priceBookDao()
@@ -170,6 +171,7 @@ class JobSiteRepository(
         unsentLines.clearAll()
         unsentHours.clearAll()
         notDuplicates.clearAll()
+        hoursOkayed.clearAll()
     }
 
     suspend fun getAllLineItemsSnapshot(): List<EstimateLineItemEntity> =

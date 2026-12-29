@@ -5324,7 +5324,8 @@ class JobSiteViewModel(
         rates = estimate.ratesFor(repository.settingsFlow.first()),
         priceBook = repository.getPriceBookSnapshot(),
         reasons = repository.laborReasons.first(),
-        crewCostPerHour = repository.crewCostPerHourFlow.first()
+        crewCostPerHour = repository.crewCostPerHourFlow.first(),
+        okayed = repository.hoursOkayed.keys()
     )?.copy(
         rateIsThisQuotes = rateIsThisQuotes(estimate),
         past = com.example.domain.PastJobs.find(
@@ -5357,13 +5358,28 @@ class JobSiteViewModel(
         }
     }
 
-    /** Puts what the dumpster or dump costs on the quote as a line of its own. */
-    fun addDumpFee(estimateId: Long, amount: Double) {
+    /** "Hours are right": the check stops asking about this line until its hours or amount change. */
+    fun okayHours(line: EstimateLineItemEntity) {
+        if (!requireAdminPermission("edit scope line items")) return
+        repository.hoursOkayed.add(line)
+        viewModelScope.launch { lookOverAgain(line.estimateId) }
+    }
+
+    /** Puts the dump's charge and the man-hours to load, haul and unload on the quote's dump line, or on a new one. */
+    fun addDump(estimateId: Long, dump: com.example.domain.QuoteLaborCheck.Dump, fee: Double, hours: Double) {
         if (!requireAdminPermission("add scope line items")) return
-        if (isQuoteLocked(estimateId) || !amount.isFinite() || amount <= 0.0) return
+        if (isQuoteLocked(estimateId) || !fee.isFinite() || fee < 0.0 || !hours.isFinite() || hours < 0.0) return
         viewModelScope.launch {
-            val order = (repository.getLineItemsSnapshot(estimateId).maxOfOrNull { it.sortOrder } ?: -1) + 1
-            repository.addLineItem(com.example.domain.QuoteLaborCheck.dumpLine(estimateId, amount, order))
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            val existing = dump.line?.let { old -> lines.firstOrNull { it.id == old.id } }
+            if (dump.line != null && existing == null) {
+                _snackbarEvents.tryEmit("${dump.line.itemName} was removed. Run the check again.")
+                return@launch
+            }
+            val line = com.example.domain.QuoteLaborCheck.dumpLine(existing, estimateId, fee, hours, (lines.maxOfOrNull { it.sortOrder } ?: -1) + 1)
+            val id = if (existing != null) line.id.also { repository.updateLineItem(line) } else repository.addLineItem(line)
+            // A typed 0 is an answer: the hauling is in the tear-out hours
+            if (line.laborHours <= 0.0) repository.hoursOkayed.add(line.copy(id = id))
             repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
             lookOverAgain(estimateId)
         }
