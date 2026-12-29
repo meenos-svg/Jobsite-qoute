@@ -4222,6 +4222,13 @@ class JobSiteViewModel(
         }
     }
 
+    /** Pairs of lines the estimator already said are not duplicates. */
+    val notDuplicatePairs: StateFlow<Set<String>> = repository.notDuplicates.pairs
+
+    fun markNotDuplicate(line: EstimateLineItemEntity, others: List<EstimateLineItemEntity>) {
+        repository.notDuplicates.add(line, others)
+    }
+
     fun deleteLineItem(itemId: Long) {
         if (!requireAdminPermission("delete scope line items")) return
         val actorName = resolveCurrentUserDisplayLabel()
