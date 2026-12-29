@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.EstimateLineItemEntity
+import com.example.data.HoursCushion
 import com.example.domain.EstimateCalculator
 import com.example.domain.PastJobs
 import com.example.domain.QuoteLaborCheck
@@ -40,7 +41,9 @@ fun LaborCheckDialog(
     onUseHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
     onAddDump: ((QuoteLaborCheck.Dump, Double, Double) -> Unit)? = null,
     onSetRate: ((Double, Double) -> Unit)? = null,
-    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null
+    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
+    onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
+    onSetCushion: ((Double, Boolean) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
@@ -48,7 +51,7 @@ fun LaborCheckDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("On $quoteTitle:", style = MaterialTheme.typography.bodyMedium)
-                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney })
+                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney })
             }
         },
         confirmButton = {
@@ -65,6 +68,7 @@ fun LaborCheckDialog(
 /**
  * The labor part of Check quote and of [LaborCheckDialog]. [showMoney] is off for crew, who don't see what a worker costs.
  * [onUseHours], [onAddDump] and [onSetRate] fix what it found, one tap each, and [onOkayHours] keeps a line's hours as they are; null when the quote can't be changed.
+ * [onTypeHours] takes hours the contractor typed. [onSetCushion] takes a percent and whether new quotes start with it too.
  */
 @Composable
 fun LaborCheckSection(
@@ -74,7 +78,9 @@ fun LaborCheckSection(
     onUseHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
     onAddDump: ((QuoteLaborCheck.Dump, Double, Double) -> Unit)? = null,
     onSetRate: ((Double, Double) -> Unit)? = null,
-    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null
+    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
+    onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
+    onSetCushion: ((Double, Boolean) -> Unit)? = null
 ) {
     val small = MaterialTheme.typography.bodySmall
     val red = MaterialTheme.colorScheme.error
@@ -86,6 +92,7 @@ fun LaborCheckSection(
         if (check.hours > 0.0) Text(
             "That's ${days(check.hours, 1)} for 1 person, or ${days(check.hours, 2)} for 2, at 8 hours a day.", style = small
         )
+        if (showMoney && check.usualCushionPct != null) CushionPart(check, check.usualCushionPct, onSetCushion)
         if (showMoney) {
             if (check.rate > 0.0) Text(
                 "You're charging ${money(check.chargedPerHour.toBigDecimal())} a man-hour" +
@@ -130,7 +137,7 @@ fun LaborCheckSection(
                 }
                 if (onUseHours != null) line.bookHours?.let { UseHours(check, line.item, it, "use_book_hours_${line.item.id}", onUseHours) }
                 check.past?.lines?.get(line.item.id)?.let { PastPace(check, line, it, onUseHours) }
-                if (onUseHours != null && check.asksAbout(line)) TypeHours(check, line.item, onUseHours)
+                if (onTypeHours != null && check.asksAbout(line)) TypeHours(check, line.item, onTypeHours)
             } }
         }
     }
@@ -201,9 +208,9 @@ private fun totalChange(check: QuoteLaborCheck.Result, after: java.math.BigDecim
 private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun UseHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, hours: Double, tag: String, onUseHours: (EstimateLineItemEntity, Double) -> Unit) {
+private fun UseHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, hours: Double, tag: String, onUseHours: (EstimateLineItemEntity, Double) -> Unit, typed: Boolean = false) {
     TextButton(onClick = { onUseHours(item, hours) }, modifier = Modifier.testTag(tag)) { Text("Use ${EstimateCalculator.formatDecimal(hours)} hrs") }
-    Note(totalChange(check, check.totalWithHours(item.id, hours)))
+    Note(totalChange(check, if (typed) check.totalWithTypedHours(item.id, hours) else check.totalWithHours(item.id, hours)))
 }
 
 /** For a flagged line when none of the offered hours are right. */
@@ -217,7 +224,7 @@ private fun TypeHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntit
     var text by rememberSaveable { mutableStateOf("") }
     val hours = text.toDoubleOrNull()?.takeIf { it > 0.0 }
     NumberField("Man-hours for this line", text, "hours_${item.id}") { text = it }
-    if (hours != null) UseHours(check, item, hours, "use_typed_hours_${item.id}") { line, h -> open = false; text = ""; onUseHours(line, h) }
+    if (hours != null) UseHours(check, item, hours, "use_typed_hours_${item.id}", { line, h -> open = false; text = ""; onUseHours(line, h) }, typed = true)
 }
 
 @Composable
@@ -271,6 +278,40 @@ private fun RateFix(check: QuoteLaborCheck.Result, onSetRate: (Double, Double) -
                 if (check.rateIsThisQuotes) "Changes this quote only." else "Changes every draft on your company rate, not just this one."
         )
         TextButton(onClick = { open = false; onSetRate(rate, markup) }, modifier = Modifier.testTag("save_rate")) { Text("Save rate") }
+    }
+    TextButton(onClick = { open = false }) { Text("Cancel") }
+}
+
+/** The hours on the lines, the cushion on top, and what the client pays for. */
+@Composable
+private fun CushionPart(check: QuoteLaborCheck.Result, usualPct: Double, onSetCushion: ((Double, Boolean) -> Unit)?) {
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v)
+    val pct = check.rates.hoursCushion.pct
+    if (pct > 0.0) {
+        Text(
+            "Plus ${hrs(check.cushionHours)} hrs of cushion (${hrs(pct)}%), so the client pays for ${hrs(check.hours + check.cushionHours)}.",
+            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("cushion")
+        )
+        if (check.withoutCushion > 0) Note("${if (check.withoutCushion == 1) "1 line gets" else "${check.withoutCushion} lines get"} no cushion because you set the hours yourself.")
+    } else Note("No hours cushion on this quote.")
+    if (onSetCushion == null) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (!open) {
+        TextButton(onClick = { open = true }, modifier = Modifier.testTag("change_cushion")) { Text(if (pct > 0.0) "Change cushion" else "Add an hours cushion") }
+        return
+    }
+    var text by rememberSaveable { mutableStateOf(plain(if (pct > 0.0) pct else usualPct)) }
+    NumberField("Extra hours %", text, "cushion_pct") { text = it }
+    val typed = (if (text.isBlank()) 0.0 else text.toDoubleOrNull())?.takeIf { it <= HoursCushion.MAX_PCT }
+    if (typed == null) Note("Put in a number from 0 to 100.")
+    else {
+        if (typed != pct) {
+            Note(totalChange(check, check.totalWithCushion(typed)))
+            TextButton(onClick = { open = false; onSetCushion(typed, false) }, modifier = Modifier.testTag("save_cushion")) { Text("Use on this quote") }
+        }
+        if (typed != usualPct) {
+            TextButton(onClick = { open = false; onSetCushion(typed, true) }, modifier = Modifier.testTag("save_cushion_new")) { Text("Use on this and all new quotes") }
+        }
     }
     TextButton(onClick = { open = false }) { Text("Cancel") }
 }

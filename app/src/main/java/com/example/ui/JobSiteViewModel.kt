@@ -48,6 +48,7 @@ import com.example.data.EstimateTemplateEntity
 import com.example.data.FirestoreCloudSyncRepository
 import com.example.data.GeminiAiService
 import com.example.data.GlobalSettings
+import com.example.data.HoursCushion
 import com.example.data.GroundingSource
 import com.example.data.AiItemLookupResult
 import com.example.data.HubCurrentWeather
@@ -4222,15 +4223,19 @@ class JobSiteViewModel(
         if (isQuoteLocked(item.estimateId)) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
+        val hours = laborHours.coerceAtLeast(0.0)
+        val before = hoursBeforeTyping[item.id]?.takeIf { it.second == item.laborHours }?.first ?: item.laborHours
+        if (hours != item.laborHours) hoursBeforeTyping[item.id] = before to hours
         viewModelScope.launch {
             repository.updateLineItem(
                 item.copy(
                     qty = qty.coerceAtLeast(0.0),
                     wastePct = wastePct.coerceIn(0.0, 100.0),
                     unitMaterialCost = unitCost.coerceAtLeast(0.0),
-                    laborHours = laborHours.coerceAtLeast(0.0)
+                    laborHours = hours
                 )
             )
+            if (hours != item.laborHours && hours > before) keepHoursAsSet(item.estimateId, item.id, hours)
             repository.touchEstimateAttribution(item.estimateId, actorName, actorUid)
         }
     }
@@ -4272,6 +4277,7 @@ class JobSiteViewModel(
         viewModelScope.launch {
             val before = repository.getLineItemsSnapshot(updated.estimateId).firstOrNull { it.id == updated.id }
             repository.updateLineItem(updated)
+            if (before != null && before.qty == updated.qty && updated.laborHours > before.laborHours) keepHoursAsSet(updated.estimateId, updated.id, updated.laborHours)
             repository.touchEstimateAttribution(updated.estimateId, actorName, actorUid)
             val learned = before?.let { StoreNumbers.learnTyped(it, updated, repository.getPriceBookSnapshot(), System.currentTimeMillis()) }
             if (learned != null) {
@@ -5330,6 +5336,7 @@ class JobSiteViewModel(
         okayed = repository.hoursOkayed.keys()
     )?.copy(
         rateIsThisQuotes = rateIsThisQuotes(estimate),
+        usualCushionPct = if (estimate.isTimeAndMaterials) null else repository.hoursCushionPctFlow.first(),
         past = com.example.domain.PastJobs.find(
             quoteId = estimate.id,
             quoteLines = lines,
@@ -5344,7 +5351,7 @@ class JobSiteViewModel(
     )
 
     /** "Use 5.1 hrs": puts past jobs' hours, the Price Book's or typed ones on one line, then looks the open check over again. */
-    fun useCheckHours(line: EstimateLineItemEntity, hours: Double) {
+    fun useCheckHours(line: EstimateLineItemEntity, hours: Double, typed: Boolean = false) {
         if (!requireAdminPermission("edit scope line items")) return
         if (isQuoteLocked(line.estimateId)) return
         viewModelScope.launch {
@@ -5355,6 +5362,7 @@ class JobSiteViewModel(
                 return@launch
             }
             repository.updateLineItem(now.copy(laborHours = hours))
+            if (typed) keepHoursAsSet(line.estimateId, line.id, hours)
             repository.touchEstimateAttribution(line.estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
             lookOverAgain(line.estimateId)
         }
@@ -5364,7 +5372,36 @@ class JobSiteViewModel(
     fun okayHours(line: EstimateLineItemEntity) {
         if (!requireAdminPermission("edit scope line items")) return
         repository.hoursOkayed.add(line)
-        viewModelScope.launch { lookOverAgain(line.estimateId) }
+        viewModelScope.launch {
+            keepHoursAsSet(line.estimateId, line.id, line.laborHours)
+            lookOverAgain(line.estimateId)
+        }
+    }
+
+    /** Hours the contractor raised or said are right already have what they want in them, so no cushion goes on top. */
+    private suspend fun keepHoursAsSet(estimateId: Long, lineId: Long, hours: Double) {
+        if (hours <= 0.0) return
+        if (repository.setHoursCushion(estimateId) { it.copy(handSet = it.handSet + (lineId to hours)) }) pushQuoteRates(estimateId)
+    }
+
+    /** What a line's hours were before typing started, and what was typed last. Each key press saves, so "12" over "10" passes through "1". */
+    private val hoursBeforeTyping = mutableMapOf<Long, Pair<Double, Double>>()
+
+    /** Puts an hours cushion on one quote; [forNewQuotes] makes it what new quotes start with too. Other saved quotes don't move. */
+    fun setHoursCushion(estimateId: Long, pct: Double, forNewQuotes: Boolean) {
+        if (!requireAdminPermission("change this quote's hours")) return
+        if (isQuoteLocked(estimateId) || !pct.isFinite() || pct < 0.0 || pct > HoursCushion.MAX_PCT) return
+        viewModelScope.launch {
+            if (repository.getEstimateById(estimateId)?.isTimeAndMaterials != false) return@launch
+            // Hours okayed before quotes had a cushion are only remembered on this phone
+            val okayed = repository.hoursOkayed.keys()
+            val right = repository.getLineItemsSnapshot(estimateId)
+                .filter { it.laborHours > 0.0 && com.example.domain.QuoteLaborCheck.okayKey(it) in okayed }.associate { it.id to it.laborHours }
+            repository.setHoursCushion(estimateId) { it.copy(pct = pct, handSet = right + it.handSet) }
+            if (forNewQuotes) repository.setHoursCushionPct(pct)
+            pushQuoteRates(estimateId)
+            lookOverAgain(estimateId)
+        }
     }
 
     /** Puts the dump's charge and the man-hours to load, haul and unload on the quote's dump line, or on a new one. */
@@ -5592,7 +5629,16 @@ class JobSiteViewModel(
     val laborReasons: StateFlow<Map<Long, LaborReason>> = repository.laborReasons
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    /** Estimated labor hours per estimate (sum of its line items' labor hours). */
+    /** Man-hours the client is paying for on each job: its lines with the quote's cushion, plus approved change orders. */
+    val paidLaborHoursByEstimate: StateFlow<Map<Long, Double>> =
+        combine(repository.allLineItems, repository.allChangeOrders, repository.allEstimates) { lines, changeOrders, estimates ->
+            val cushions = estimates.filter { !it.isTimeAndMaterials }.associate { it.id to it.hoursCushion }
+            val charged = lines.map { l -> cushions[l.estimateId]?.let { l.copy(laborHours = it.charged(l.id, l.laborHours)) } ?: l }
+            LaborInsightsCalculator.estimatedLabor(charged, changeOrders).groupBy { it.estimateId }.mapValues { (_, items) -> items.sumOf { it.laborHours } }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Estimated labor hours per estimate (sum of its line items' labor hours, without the cushion). */
     val estimatedLaborHoursByEstimate: StateFlow<Map<Long, Double>> =
         combine(repository.allLineItems, repository.allChangeOrders) { lines, changeOrders ->
             LaborInsightsCalculator.estimatedLabor(lines, changeOrders)

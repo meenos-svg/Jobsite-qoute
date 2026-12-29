@@ -55,8 +55,22 @@ object QuoteLaborCheck {
         /** The whole quote, so a fix can show what it does to the total before it's made. */
         val items: List<EstimateLineItemEntity> = emptyList(), val rates: GlobalSettings = GlobalSettings(),
         /** True when changing the rate changes this quote alone, not every draft on the company's rate. */
-        val rateIsThisQuotes: Boolean = false
+        val rateIsThisQuotes: Boolean = false,
+        /** The cushion a new quote starts with; null when this one can't have a cushion (time and material). */
+        val usualCushionPct: Double? = null
     ) {
+        /** Extra man-hours the client pays for on top of [hours]. */
+        val cushionHours: Double get() = EstimateCalculator.calculate(items, rates).cushionHours
+        /** Lines with hours that get no cushion because the contractor set them. */
+        val withoutCushion: Int get() = lines.count { it.hours > 0.0 && rates.hoursCushion.skips(it.item.id, it.hours) }
+        fun withCushion(pct: Double): GlobalSettings = rates.copy(hoursCushion = rates.hoursCushion.copy(pct = pct))
+        fun totalWithCushion(pct: Double): BigDecimal = totalOf(items, withCushion(pct))
+        /** [totalWithHours] for hours the contractor typed: those get no cushion. */
+        fun totalWithTypedHours(lineId: Long, hours: Double): BigDecimal = totalOf(
+            items.map { if (it.id == lineId) it.copy(laborHours = hours) else it },
+            rates.copy(hoursCushion = rates.hoursCushion.copy(handSet = rates.hoursCushion.handSet + (lineId to hours)))
+        )
+
         val total: BigDecimal get() = totalOf(items)
         fun totalWithHours(lineId: Long, hours: Double): BigDecimal = totalOf(items.map { if (it.id == lineId) it.copy(laborHours = hours) else it })
         fun totalWithDump(dump: Dump, fee: Double, hours: Double): BigDecimal =

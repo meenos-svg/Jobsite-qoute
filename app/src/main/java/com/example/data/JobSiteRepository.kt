@@ -12,6 +12,7 @@ import com.example.domain.PriceBookMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -422,9 +423,14 @@ class JobSiteRepository(
         createdByUid: String = ""
     ): Long {
         val now = System.currentTimeMillis()
+        // Jobs started from the clock are time and material
+        val cushion = if (projectTitle.startsWith(EstimateEntity.TM_TITLE_PREFIX)) 0.0 else settingsStore.hoursCushionPctFlow.first()
         val id = estimateDao.insertEstimate(
             EstimateEntity(
                 id = UniqueIds.next(),
+                lockedRates = if (cushion <= 0.0) "" else QuoteRates.lock(
+                    settingsStore.getCurrentSettingsSnapshot().copy(hoursCushion = HoursCushion(cushion)), null, own = false, nowMs = now
+                ),
                 clientId = clientId,
                 clientName = clientName,
                 jobAddress = jobAddress,
@@ -470,8 +476,13 @@ class JobSiteRepository(
                 updatedAt = now
             )
         )
+        val copies = sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
+        // The copy costs what the original does, so it keeps that cushion or goes without
+        source.hoursCushion.takeIf { it != HoursCushion.NONE && !source.isTimeAndMaterials }?.let { cushion ->
+            val newIds = sourceLines.map { it.id }.zip(copies.map { it.id }).toMap()
+            setHoursCushion(newId) { cushion.copy(handSet = cushion.handSet.mapNotNull { (id, h) -> newIds[id]?.let { it to h } }.toMap()) }
+        }
         if (sourceLines.isNotEmpty()) {
-            val copies = sourceLines.map { it.copy(id = UniqueIds.next(), estimateId = newId) }
             estimateDao.insertLineItems(copies)
             unsentLines.markChanged(copies.map { it.id })
             // The copy has the same hours, so it keeps how they were figured
@@ -539,8 +550,22 @@ class JobSiteRepository(
     suspend fun setQuoteOwnRates(estimateId: Long, own: GlobalSettings?) {
         val now = System.currentTimeMillis()
         val est = estimateDao.getEstimateById(estimateId) ?: return
-        val rates = own ?: settingsStore.getCurrentSettingsSnapshot()
+        val rates = (own ?: settingsStore.getCurrentSettingsSnapshot()).copy(hoursCushion = est.hoursCushion)
         estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, QuoteRates.sentAtMs(est.lockedRates), own != null, now))
+    }
+
+    val hoursCushionPctFlow: Flow<Double> = settingsStore.hoursCushionPctFlow
+
+    suspend fun setHoursCushionPct(pct: Double) = settingsStore.setHoursCushionPct(pct)
+
+    /** Changes one quote's hours cushion and leaves its rates as they are. False when that changed nothing. */
+    suspend fun setHoursCushion(estimateId: Long, change: (HoursCushion) -> HoursCushion): Boolean {
+        val est = estimateDao.getEstimateById(estimateId) ?: return false
+        val cushion = change(est.hoursCushion)
+        if (cushion == est.hoursCushion) return false
+        val rates = est.ratesFor(settingsStore.getCurrentSettingsSnapshot()).copy(hoursCushion = cushion)
+        estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, QuoteRates.sentAtMs(est.lockedRates), est.hasOwnRates, System.currentTimeMillis()))
+        return true
     }
 
     suspend fun updateEstimateScopeStatus(
@@ -1332,7 +1357,7 @@ class JobSiteRepository(
         val est = estimateDao.getEstimateById(estimateId) ?: return
         val now = System.currentTimeMillis()
         val rates = QuoteRates.lock(
-            est.ratesFor(settingsStore.getCurrentSettingsSnapshot()), QuoteRates.sentAtMs(est.lockedRates), est.hasOwnRates, now
+            est.ratesFor(settingsStore.getCurrentSettingsSnapshot()).copy(hoursCushion = est.hoursCushion), QuoteRates.sentAtMs(est.lockedRates), est.hasOwnRates, now
         )
         invoiceDao.setClosedOut(estimateId, value, rates)
     }

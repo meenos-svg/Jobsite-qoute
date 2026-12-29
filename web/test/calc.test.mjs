@@ -222,3 +222,22 @@ test('hours clocked onto a change order fill in its labor', () => {
   assert.equal(withClockedLabor([], hours)[0].laborHours, 2);
   assert.deepEqual(withClockedLabor([{ itemName: 'Labor', laborHours: 3 }], hours), [{ itemName: 'Labor', laborHours: 3 }]);
 });
+
+test('hours cushion matches HoursCushionTest', () => {
+  const company = settingsFromCompany({ hourlyLaborRate: 75, laborMarkupPct: 0, materialMarkupPct: 0, taxRatePct: 0 });
+  const items = [{ localId: 1, category: 'Framing', qty: 1, unitMaterialCost: 0, laborHours: 60 }, { localId: 2, category: 'Framing', qty: 1, unitMaterialCost: 0, laborHours: 40 }];
+  const billing = (end, extra = {}) => ({ lockedRates: `99|1|0|0|0|true|0|false|${end}`, ...extra });
+  const plain = calculateEstimate(items, ratesFor(billing('5~10.0~'), company, 'draft'));
+  assert.equal(plain.totalLaborHours, 110);
+  assert.equal(plain.baseLaborHours, 100);
+  assert.equal(money(plain.grandTotal), '8250.00'); // a draft still follows the company's rate
+  const byHand = ratesFor(billing('5~10.0~2:40.0'), company, 'draft');
+  assert.equal(calculateEstimate(items, byHand).totalLaborHours, 106);
+  assert.equal(calculateEstimate(items, ratesFor(billing('5~10.0~', { timeAndMaterials: true }), company, 'draft')).totalLaborHours, 100);
+  assert.equal(calculateEstimate(items, ratesFor(billing('5'), company, 'draft')).totalLaborHours, 100);
+  // Sending from the office keeps the cushion and the hours set by hand
+  const sent = { lockedRates: lockRates(byHand, 7, false, 8) };
+  assert.equal(calculateEstimate(items, ratesFor(sent, company, 'proposal_sent')).totalLaborHours, 106);
+  const co = summarizeChangeOrders(plain, [{ status: 'approved', items: [{ qty: 1, laborHours: 10 }] }], byHand);
+  assert.equal(co.approvedLaborHoursDelta, 10);
+});

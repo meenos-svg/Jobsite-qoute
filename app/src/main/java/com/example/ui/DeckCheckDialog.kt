@@ -40,7 +40,9 @@ fun DeckCheckDialog(
     onUseHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null,
     onAddDump: ((com.example.domain.QuoteLaborCheck.Dump, Double, Double) -> Unit)? = null,
     onSetRate: ((Double, Double) -> Unit)? = null,
-    onOkayHours: ((com.example.data.EstimateLineItemEntity) -> Unit)? = null
+    onOkayHours: ((com.example.data.EstimateLineItemEntity) -> Unit)? = null,
+    onTypeHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null,
+    onSetCushion: ((Double, Boolean) -> Unit)? = null
 ) {
     val trade = result.kind.title.removeSuffix(" check").lowercase(java.util.Locale.US)
     AlertDialog(
@@ -52,7 +54,7 @@ fun DeckCheckDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 result.labor?.let {
-                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours)
+                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours, onTypeHours, onSetCushion)
                     androidx.compose.material3.HorizontalDivider()
                 }
                 if (onCheckAs != null) {

@@ -115,4 +115,24 @@ class LaborCheckDialogTest {
         rule.onNodeWithText("Hours are right").performScrollTo().performClick()
         assertEquals(listOf("rate 65.0 0.0", "dump 200.0 2.0", "hours 6.0", "okay 1"), did)
     }
+
+    @Test
+    fun showsBothHoursAndChangesTheCushion() {
+        val rates = GlobalSettings(hourlyLaborRate = 75.0, laborMarkupPct = 0.0, materialMarkupPct = 0.0, taxRatePct = 0.0, hoursCushion = com.example.data.HoursCushion(10.0, mapOf(2L to 20.0)))
+        fun framing(id: Long, hours: Double) = EstimateLineItemEntity(id = id, estimateId = 1, category = "Framing", itemName = "Wall $id", qty = 1.0, unit = "each", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = hours)
+        val bid = QuoteLaborCheck.check(listOf(framing(1, 80.0), framing(2, 20.0)), rates, emptyList(), emptyMap(), 0.0)!!.copy(usualCushionPct = 10.0)
+        val did = mutableListOf<String>()
+        rule.setContent { LaborCheckDialog("Bath", bid, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, onSetCushion = { pct, all -> did += "$pct $all" }) }
+        rule.onNodeWithText("100 man-hours on the whole job").assertExists()
+        rule.onNodeWithText("Plus 8 hrs of cushion (10%), so the client pays for 108.").assertExists()
+        rule.onNodeWithText("1 line gets no cushion because you set the hours yourself.").assertExists()
+        rule.onNodeWithTag("change_cushion").performScrollTo().performClick()
+        rule.onNodeWithTag("cushion_pct").performScrollTo().performTextReplacement("15")
+        rule.onNodeWithText("Total goes from \$8,100.00 to \$8,400.00.").assertExists()
+        rule.onNodeWithTag("save_cushion_new").performScrollTo().performClick()
+        rule.onNodeWithTag("change_cushion").performScrollTo().performClick()
+        rule.onNodeWithTag("cushion_pct").performScrollTo().performTextReplacement("5")
+        rule.onNodeWithTag("save_cushion").performScrollTo().performClick()
+        assertEquals(listOf("15.0 true", "5.0 false"), did)
+    }
 }

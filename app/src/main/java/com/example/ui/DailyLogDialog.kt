@@ -94,7 +94,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
     val sources by viewModel.dailyLogSources.collectAsState(null)
     val labor by viewModel.laborEntries.collectAsState()
     val changeOrders by viewModel.changeOrders.collectAsState()
-    val quotedHours by viewModel.estimatedLaborHoursByEstimate.collectAsState()
+    val quotedHours by viewModel.paidLaborHoursByEstimate.collectAsState()
     val saved by viewModel.dailyLogAnswers.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000L); now = System.currentTimeMillis() } }

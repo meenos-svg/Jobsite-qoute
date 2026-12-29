@@ -342,7 +342,7 @@ fun FieldScopeSummaryView(
     }
     val approvedCoItems = changeOrdersSummary.approvedShoppingItems
     val totalShoppingItemsCount = calculation.lines.size + approvedCoItems.size
-    val totalLaborHoursWithCos = calculation.totalLaborHours + changeOrdersSummary.approvedLaborHoursDelta
+    val totalLaborHoursWithCos = calculation.baseLaborHours + changeOrdersSummary.approvedLaborHoursDelta
     val verificationItems = remember(calculation.lines) {
         calculation.lines.filter { it.item.needsVerification }
     }
