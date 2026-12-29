@@ -245,6 +245,7 @@ fun JobSiteApp(
             check = warning.check.copy(crewCostPerHour = crewCost),
             showMoney = state.cloudSyncState.isAdmin,
             onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
+            onUseHours = { line, hours -> viewModel.usePastHours(line, hours) },
             onSend = { viewModel.sendWithLabor() },
             onGoBack = { viewModel.dismissLaborWarning() }
         )

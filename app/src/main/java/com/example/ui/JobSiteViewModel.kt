@@ -5296,8 +5296,7 @@ class JobSiteViewModel(
             val title = estimate?.projectTitle.orEmpty().ifBlank { "this quote" }
             val labor = estimate?.takeIf { it.estimateStatus() == EstimateStatus.DRAFT || (it.estimateStatus() == EstimateStatus.PROPOSAL_SENT && _unlockedQuoteId.value == it.id) }
                 ?.let { laborCheck(it, repository.getLineItemsSnapshot(estimateId)) }
-            // The crew cost isn't part of it: saving that while the window is up must not make it ask again
-            val key = labor?.let { listOf(it.laborPrice, it.dump, it.lines.map { l -> listOf(l.item, l.flags) }).hashCode() } ?: 0
+            val key = labor?.let(::laborKey) ?: 0
             val sendAfterLabor: () -> Unit =
                 if (labor == null || laborOkayed[estimateId] == key) send else ({ _laborWarning.value = LaborWarning(estimateId, title, labor, key, send) })
             val (missing, old) = flags.partition { it.missing }
@@ -5326,7 +5325,46 @@ class JobSiteViewModel(
         priceBook = repository.getPriceBookSnapshot(),
         reasons = repository.laborReasons.first(),
         crewCostPerHour = repository.crewCostPerHourFlow.first()
+    )?.copy(
+        past = com.example.domain.PastJobs.find(
+            quoteId = estimate.id,
+            quoteLines = lines,
+            estimates = repository.getAllEstimatesSnapshot(),
+            allLines = repository.getAllLineItemsSnapshot(),
+            changeOrders = repository.getAllChangeOrdersSnapshot(),
+            punches = repository.getAllLaborEntriesSnapshot(),
+            receipts = repository.getAllReceiptsSnapshot(),
+            nowMs = System.currentTimeMillis(),
+            taskOf = ::laborTaskOf
+        )
     )
+
+    /** "Use 5.1 hrs": puts the hours this work took on past jobs on one line, then looks the open check over again. */
+    fun usePastHours(line: EstimateLineItemEntity, hours: Double) {
+        if (!requireAdminPermission("edit scope line items")) return
+        if (isQuoteLocked(line.estimateId)) return
+        viewModelScope.launch {
+            val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
+            // Changed since the check was made, so those hours are for something else
+            if (now.qty != line.qty || now.unit != line.unit || now.itemName != line.itemName) {
+                _snackbarEvents.tryEmit("${now.itemName} was changed. Run the check again.")
+                return@launch
+            }
+            repository.updateLineItem(now.copy(laborHours = hours))
+            repository.touchEstimateAttribution(line.estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            _laborWarning.value?.takeIf { it.estimateId == line.estimateId }?.let { warning ->
+                val estimate = repository.getEstimateById(line.estimateId) ?: return@let
+                val fresh = laborCheck(estimate, repository.getLineItemsSnapshot(line.estimateId)) ?: return@let
+                _laborWarning.value = warning.copy(check = fresh, key = laborKey(fresh))
+            }
+            // Its fixes were worked out from the old hours, so the whole check runs again
+            _deckCheck.value?.let { runDeckCheck(line.estimateId, asKind = it.kind) }
+        }
+    }
+
+    /** What was on the quote when its labor got a yes. Not the crew cost: saving that while the window is up must not make it ask again. */
+    private fun laborKey(check: com.example.domain.QuoteLaborCheck.Result): Int =
+        listOf(check.laborPrice, check.dump, check.lines.map { l -> listOf(l.item, l.flags) }).hashCode()
 
     fun dismissLaborWarning() {
         _laborWarning.value = null

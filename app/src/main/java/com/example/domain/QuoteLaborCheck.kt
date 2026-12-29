@@ -33,8 +33,9 @@ object QuoteLaborCheck {
     /**
      * [lines] = every line with man-hours or something to flag. [crewCostPerHour] is what one worker costs for an hour,
      * 0 until it's set. [rate] and [markupPct] are what the quote charges for an hour. [dump] = why the dump may not be paid for, null when nothing's torn out or a line covers it.
+     * [past] = what finished jobs really took, null when nobody looked.
      */
-    data class Result(val lines: List<Line>, val laborPrice: BigDecimal, val crewCostPerHour: Double, val dump: String? = null, val rate: Double = 0.0, val markupPct: Double = 0.0) {
+    data class Result(val lines: List<Line>, val laborPrice: BigDecimal, val crewCostPerHour: Double, val dump: String? = null, val rate: Double = 0.0, val markupPct: Double = 0.0, val past: PastJobs.Result? = null) {
         val hours: Double get() = lines.sumOf { it.hours }
         val flagged: List<Line> get() = lines.filter { it.flags.isNotEmpty() }
         val knowsCost: Boolean get() = crewCostPerHour.isFinite() && crewCostPerHour > 0.0
@@ -44,7 +45,9 @@ object QuoteLaborCheck {
         /** What's left of the labor price once the crew is paid. Overhead and profit come out of this. */
         val left: BigDecimal get() = laborPrice.subtract(cost)
         val losesMoney: Boolean get() = knowsCost && left.signum() < 0
-        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || losesMoney
+        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || losesMoney || lines.any(::ranLong)
+        /** This work took longer than this on two or more finished jobs. */
+        fun ranLong(line: Line): Boolean = past?.lines?.get(line.item.id)?.provesShort(line.hours) == true
 
         /** The man-hours a labor price pays for at the crew cost. Past this the work costs more than it brings in. */
         fun paysFor(price: BigDecimal): Double? =
