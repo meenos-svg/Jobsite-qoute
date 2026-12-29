@@ -45,7 +45,9 @@ fun LaborCheckDialog(
     onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
     onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
     onSetCushion: ((Double, Boolean) -> Unit)? = null,
-    onAskAi: (() -> Unit)? = null
+    onAskAi: (() -> Unit)? = null,
+    rooms: RoomActions? = null,
+    fit: FitActions? = null
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
@@ -53,7 +55,9 @@ fun LaborCheckDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("On $quoteTitle:", style = MaterialTheme.typography.bodyMedium)
-                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney }, onAskAi.takeIf { showMoney })
+                FitCheckPart(check.fit, fit.takeIf { showMoney })
+                if (rooms != null && showMoney) RoomQuestions(check, check.questions, rooms)
+                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney }, onAskAi.takeIf { showMoney }, rooms.takeIf { showMoney })
             }
         },
         confirmButton = {
@@ -83,7 +87,8 @@ fun LaborCheckSection(
     onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
     onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
     onSetCushion: ((Double, Boolean) -> Unit)? = null,
-    onAskAi: (() -> Unit)? = null
+    onAskAi: (() -> Unit)? = null,
+    rooms: RoomActions? = null
 ) {
     val small = MaterialTheme.typography.bodySmall
     val red = MaterialTheme.colorScheme.error
@@ -122,6 +127,7 @@ fun LaborCheckSection(
             if (onAddDump != null) key(it.line?.id) { DumpFix(check, it, onAddDump, onOkayHours) }
         }
         if (check.lines.isNotEmpty()) Text("Man-hours on each line", style = MaterialTheme.typography.titleSmall)
+        if (rooms != null && check.lines.any { it.spot != null }) RoomNumbers(check.pace, rooms)
         check.lines.sortedWith(compareBy<QuoteLaborCheck.Line> { !check.asksAbout(it) }.thenByDescending { it.hours }).forEach { line ->
             key(line.item.id) { Column {
                 Text(line.item.itemName, style = small, fontWeight = FontWeight.SemiBold)
@@ -135,11 +141,18 @@ fun LaborCheckSection(
                 )
                 line.flags.forEach { Text("• $it", style = small, color = red) }
                 if (line.okayed) Note("You said these hours are right.")
-                line.bookHours?.let { Note("Second look: your Price Book baseline is ${hrs(it)} hrs for ${hrs(line.item.qty)}.") }
+                line.spot?.let { RoomOfLine(line.item, it, rooms) }
+                check.bookHours(line)?.let {
+                    Note(
+                        if (line.bookWhy == null) "Second look: your Price Book baseline is ${hrs(it)} hrs for ${hrs(line.item.qty)}."
+                        else "Second look: about ${hrs(it)} hrs. That's ${line.bookWhy}. A rough number until finished jobs back it up."
+                    )
+                    if (line.bookUnsure) Note("Those Price Book hours may be an old AI guess. If they're off, change them in the Price Book.")
+                }
                 if (onOkayHours != null && check.asksAbout(line)) {
                     TextButton(onClick = { onOkayHours(line.item) }, modifier = Modifier.testTag("okay_hours_${line.item.id}")) { Text("Hours are right") }
                 }
-                if (onUseHours != null) line.bookHours?.let { UseHours(check, line.item, it, "use_book_hours_${line.item.id}", onUseHours) }
+                if (onUseHours != null) check.bookHours(line)?.let { UseHours(check, line.item, it, "use_book_hours_${line.item.id}", onUseHours) }
                 check.past?.lines?.get(line.item.id)?.let { PastPace(check, line, it, onUseHours) }
                 check.aiGuess(line)?.let { AiLine(check, line, it, onUseHours) }
                 if (onTypeHours != null && check.asksAbout(line)) TypeHours(check, line.item, onTypeHours)
@@ -205,12 +218,12 @@ private fun PastPace(check: QuoteLaborCheck.Result, line: QuoteLaborCheck.Line, 
 }
 
 /** "Total goes from $100.00 to $120.00." */
-private fun totalChange(check: QuoteLaborCheck.Result, after: java.math.BigDecimal): String =
+internal fun totalChange(check: QuoteLaborCheck.Result, after: java.math.BigDecimal): String =
     if (after.compareTo(check.total) == 0) "The total stays ${EstimateCalculator.formatCurrency(after)}."
     else "Total goes from ${EstimateCalculator.formatCurrency(check.total)} to ${EstimateCalculator.formatCurrency(after)}."
 
 @Composable
-private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun UseHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, hours: Double, tag: String, onUseHours: (EstimateLineItemEntity, Double) -> Unit, typed: Boolean = false) {
@@ -361,10 +374,10 @@ private fun CushionPart(check: QuoteLaborCheck.Result, usualPct: Double, onSetCu
     TextButton(onClick = { open = false }) { Text("Cancel") }
 }
 
-private fun plain(v: Double): String = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+internal fun plain(v: Double): String = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
 
 @Composable
-private fun NumberField(label: String, value: String, tag: String, onChange: (String) -> Unit) {
+internal fun NumberField(label: String, value: String, tag: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = { raw -> onChange(raw.filter { it.isDigit() || it == '.' }.take(8)) },

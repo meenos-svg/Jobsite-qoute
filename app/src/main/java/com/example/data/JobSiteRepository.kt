@@ -36,6 +36,8 @@ class JobSiteRepository(
     val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
     val hoursOkayed = HoursOkayed(context)
+    val roomPace = RoomPaceStore(context)
+    val keptLines = KeptLines(context)
     val dailyLog = DailyLogStore(context)
 
     private val estimateDao = database.estimateDao()
@@ -178,6 +180,8 @@ class JobSiteRepository(
         unsentHours.clearAll()
         notDuplicates.clearAll()
         hoursOkayed.clearAll()
+        roomPace.clearAll()
+        keptLines.clearAll()
         dailyLog.clearAll()
     }
 

@@ -56,7 +56,7 @@ object PastJobs {
     private const val ALIKE = 0.5
     private const val MAX_SIMILAR = 4
 
-    private class Finished(val job: Job, val lines: List<EstimateLineItemEntity>, val check: LaborCheck.Result, val doneMs: Long)
+    private class Finished(val job: Job, val lines: List<EstimateLineItemEntity>, val check: LaborCheck.Result, val doneMs: Long, val spots: Map<Long, RoomPace.Spot>)
 
     fun find(
         quoteId: Long,
@@ -67,7 +67,9 @@ object PastJobs {
         punches: List<LaborEntryEntity>,
         receipts: List<JobReceiptEntity>,
         nowMs: Long,
-        taskOf: (LaborEntryEntity) -> String
+        taskOf: (LaborEntryEntity) -> String,
+        /** What the contractor picked for a line's room and coats, on any job. */
+        picks: Map<Long, RoomPace.Pick> = emptyMap()
     ): Result {
         val linesBy = allLines.groupBy { it.estimateId }
         val ordersBy = changeOrders.filter { it.isApproved }.groupBy { it.estimateId }
@@ -87,7 +89,7 @@ object PastJobs {
                     receiptsBy[est.id]?.fold(BigDecimal.ZERO) { sum, r -> sum + BigDecimal.valueOf(r.totalAmount.coerceAtLeast(0.0)) }
                         ?.setScale(2, RoundingMode.HALF_UP)?.takeIf { it.signum() > 0 }
                 )
-                Finished(job, lines, check, mine.maxOf { it.endedAt ?: it.startedAt })
+                Finished(job, lines, check, mine.maxOf { it.endedAt ?: it.startedAt }, RoomPace.spots(lines, est.projectTitle, est.scopeNotes, picks))
             }
             .sortedByDescending { it.doneMs }
 
@@ -95,10 +97,12 @@ object PastJobs {
         val similar = finished.map { it to alike(quoteMix, mix(it.lines)) }.filter { it.second >= ALIKE }
             .sortedByDescending { it.second }.take(MAX_SIMILAR).map { it.first.job }
         val usable = finished.filter { !it.job.clockLooksShort }
-        return Result(similar, quoteLines.mapNotNull { line -> history(line, usable)?.let { line.id to it } }.toMap())
+        val quote = estimates.firstOrNull { it.id == quoteId }
+        val spots = RoomPace.spots(quoteLines, quote?.projectTitle.orEmpty(), quote?.scopeNotes.orEmpty(), picks)
+        return Result(similar, quoteLines.mapNotNull { line -> history(line, usable, spots[line.id])?.let { line.id to it } }.toMap())
     }
 
-    private fun history(line: EstimateLineItemEntity, jobs: List<Finished>): LineHistory? {
+    private fun history(line: EstimateLineItemEntity, jobs: List<Finished>, spot: RoomPace.Spot?): LineHistory? {
         val unit = DuplicateLineItemChecker.normalizeUnit(line.unit)
         if (!line.qty.isFinite() || line.qty <= 0.0 || line.laborHours <= 0.0 || unit in NO_PACE) return null
         // "Labor: framing, 1 each" is a lump: the next one can be any size
@@ -112,6 +116,8 @@ object PastJobs {
             val same = f.lines.filter {
                 it.laborHours.isFinite() && it.laborHours > 0.0 && it.qty.isFinite() && it.qty > 0.0 &&
                     DuplicateLineItemChecker.normalizeUnit(it.unit) == unit &&
+                    // A bedroom says nothing about how long a bathroom takes
+                    RoomPace.samePace(spot, f.spots[it.id]) &&
                     DuplicateLineItemChecker.compare(wanted, DuplicateLineItemChecker.Candidate(it)) != null
             }
             if (same.isEmpty()) continue

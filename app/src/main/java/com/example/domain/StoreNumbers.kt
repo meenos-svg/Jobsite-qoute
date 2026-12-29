@@ -15,6 +15,9 @@ object StoreNumbers {
     /** How the app marks Price Book items it added or priced itself. Anything else was typed or imported by a person. */
     private val APP_NOTES = listOf("AI Estimate", OldPrices.AI_GUESS_NOTE, "Search:", "Google Search Grounded", StarterPriceBook.NEVER_CHECKED)
 
+    /** The app wrote this item's note, so nobody may ever have looked at its hours. */
+    fun mayBeAppsOwn(item: PriceBookItemEntity): Boolean = APP_NOTES.any { it in item.sourceNote }
+
     /** Made to order, or a size nobody has picked yet: no shelf item to look up. */
     private val MADE_TO_ORDER = Regex("""\bnot picked\b|\bcustom\b|\bmade to order\b""", RegexOption.IGNORE_CASE)
 
@@ -190,7 +193,8 @@ object StoreNumbers {
                     ScopePriceSource.LOCAL_WEB -> "AI Estimate • local store price" + if (number.isBlank()) " • $NOT_FOUND" else ""
                     ScopePriceSource.SUPPLIER_LIST -> "Supplier list PDF"
                     else -> "AI Estimate • ${OldPrices.AI_GUESS_NOTE}"
-                }
+                    // Hours from one quote's estimate aren't the contractor's own number until he says so in the Price Book
+                }.let { note -> if ((upgrade?.defaultLaborHrs ?: 0.0) <= 0.0 && item.laborHours > 0.0) LaborDefaults.tagNote(note) else note }
             )
         }
         return BookChanges(save, renumbered, links)
