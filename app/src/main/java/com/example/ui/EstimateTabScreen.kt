@@ -9,14 +9,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
 import com.example.domain.InvoicePdfExporter
-import com.example.domain.DailyJobReport
 import com.example.domain.DuplicateLineItemChecker
-import androidx.compose.material.icons.filled.Share
 import android.content.Intent
 import android.os.Build
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -158,7 +155,6 @@ import com.example.ui.theme.MonoNumberSmall
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,6 +163,7 @@ fun EstimateTabScreen(
     viewModel: JobSiteViewModel,
     onJumpToPriceBook: () -> Unit,
     onJumpToProposal: () -> Unit,
+    onOpenDailyLog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeEstimate = state.activeEstimate
@@ -359,71 +356,13 @@ fun EstimateTabScreen(
         }
     }
 
-    var pendingReceiptCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingReceiptCameraFile by remember { mutableStateOf<File?>(null) }
-
     val materialListPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importMaterialListPdf(uri)
     }
 
-    val takeReceiptPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val capturedUri = pendingReceiptCameraUri
-        val capturedFile = pendingReceiptCameraFile
-        pendingReceiptCameraUri = null
-        pendingReceiptCameraFile = null
-        if (success && capturedUri != null) {
-            viewModel.scanReceiptImage(capturedUri, tempFileToDelete = capturedFile)
-        } else {
-            runCatching { capturedFile?.delete() }
-        }
-    }
-
-    fun launchCameraReceiptCapture() {
-        runCatching {
-            val captureDir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
-            val tempFile = File(captureDir, "receipt_capture_${UUID.randomUUID()}.jpg")
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                tempFile
-            )
-            pendingReceiptCameraFile = tempFile
-            pendingReceiptCameraUri = contentUri
-            takeReceiptPhotoLauncher.launch(contentUri)
-        }.onFailure {
-            viewModel.notifyMessage("Camera unavailable on this device. Try scanning from Price Book > Photos.")
-        }
-    }
-
-    val cameraReceiptPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            launchCameraReceiptCapture()
-        } else {
-            viewModel.notifyMessage("Camera permission denied. Enable camera access or scan receipts from Price Book.")
-        }
-    }
-
-    fun requestCameraForReceiptScan() {
-        if (!state.priceBookSync.isOnline) {
-            viewModel.notifyMessage("You're offline. Connect to the internet to scan receipts with AI.")
-            return
-        }
-        val hasCameraPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasCameraPermission) {
-            launchCameraReceiptCapture()
-        } else {
-            cameraReceiptPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
+    val requestCameraForReceiptScan = rememberReceiptScanner(state.priceBookSync.isOnline, viewModel)
 
     val legacyOnlyPhotoCount = remember(photos, state.projectPhotos) {
         photos.count { legacyPath -> state.projectPhotos.none { it.filePath == legacyPath } }
@@ -1295,33 +1234,13 @@ fun EstimateTabScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OutlinedButton(
-                                            onClick = {
-                                                val report = DailyJobReport.build(
-                                                    companyName = state.settings.contractorCompany,
-                                                    jobTitle = activeEstimate.projectTitle,
-                                                    jobAddress = activeEstimate.jobAddress,
-                                                    labor = laborEntries.filter { it.estimateId == activeEstimate.id },
-                                                    photos = state.projectPhotos,
-                                                    quickNotes = state.quickNotes,
-                                                    voiceMemos = state.voiceMemos,
-                                                    checklist = activeEstimate.checklistItems()
-                                                )
-                                                val send = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_SUBJECT, "Daily report: ${activeEstimate.projectTitle.ifBlank { "Job" }}")
-                                                    putExtra(Intent.EXTRA_TEXT, report)
-                                                }
-                                                runCatching { context.startActivity(Intent.createChooser(send, "Share daily report")) }
-                                                    .onFailure { viewModel.notifyMessage("No app available to share the report.") }
-                                            },
+                                            onClick = onOpenDailyLog,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 52.dp)
-                                                .testTag("field_share_daily_report")
+                                                .testTag("field_daily_log")
                                         ) {
-                                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Share today's report")
+                                            Text("Daily log")
                                         }
                                         InfoTip(HelpTopics.DailyReport)
                                     }

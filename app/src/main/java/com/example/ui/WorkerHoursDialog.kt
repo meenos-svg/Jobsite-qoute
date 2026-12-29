@@ -154,11 +154,12 @@ fun WorkerHoursDialog(
                     HoursRow("All hours", week.sumOf { it.total }, bold = true)
                     if (isAdmin) {
                         Text("By job, against the quote", style = MaterialTheme.typography.titleSmall)
-                        WorkerHours.byJob(week, entries, quotedHours).forEach { j ->
+                        WorkerHours.byJob(week, entries, quotedHours, estimates.filter(WorkerHours::isTimeAndMaterial).map { it.id }.toSet()).forEach { j ->
                             HoursRow(j.jobTitle, j.thisWeek)
                             val over = j.soFar - j.quoted
                             Text(
                                 when {
+                                    j.timeAndMaterial -> "${formatHours(j.soFar)} h so far, time and material"
                                     j.quoted <= 0.0 -> "${formatHours(j.soFar)} h so far, no hours in the quote"
                                     over > 0.0 -> "${formatHours(j.soFar)} h so far, ${formatHours(over)} over the ${formatHours(j.quoted)} quoted"
                                     else -> "${formatHours(j.soFar)} h so far of ${formatHours(j.quoted)} quoted"

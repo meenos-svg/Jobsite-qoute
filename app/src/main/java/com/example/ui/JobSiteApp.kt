@@ -112,6 +112,9 @@ fun JobSiteApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showEstimateSwitcher by remember { mutableStateOf(false) }
+    var showDailyLog by rememberSaveable { mutableStateOf(false) }
+    // A receipt scanned from the daily log goes on the job being asked about, not the open estimate
+    var receiptJobId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showBusinessSettings by remember { mutableStateOf(false) }
 
@@ -630,13 +633,15 @@ fun JobSiteApp(
                                         viewModel.switchEstimate(id)
                                         viewModel.selectTab(AppTab.ESTIMATE)
                                     },
-                                    onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) }
+                                    onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) },
+                                    onOpenDailyLog = { showDailyLog = true }
                                 )
                                 AppTab.ESTIMATE -> EstimateTabScreen(
                                     state = state,
                                     viewModel = viewModel,
                                     onJumpToPriceBook = { viewModel.selectTab(AppTab.PRICE_BOOK) },
-                                    onJumpToProposal = { viewModel.selectTab(AppTab.PROPOSAL) }
+                                    onJumpToProposal = { viewModel.selectTab(AppTab.PROPOSAL) },
+                                    onOpenDailyLog = { showDailyLog = true }
                                 )
                                 AppTab.CALENDAR -> CalendarTabScreen(
                                     state = state,
@@ -684,7 +689,8 @@ fun JobSiteApp(
                                             viewModel.switchEstimate(id)
                                             viewModel.selectTab(AppTab.ESTIMATE)
                                         },
-                                        onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) }
+                                        onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) },
+                                    onOpenDailyLog = { showDailyLog = true }
                                     )
                                 }
                             }
@@ -898,11 +904,15 @@ fun JobSiteApp(
         )
     }
 
+    if (showDailyLog) {
+        DailyLogHost(state, viewModel, onScanningFor = { receiptJobId = it }, onDismiss = { showDailyLog = false; receiptJobId = null })
+    }
+
     state.pendingReceiptReview?.let { receipt ->
         ReceiptScanReviewDialog(
             outcome = receipt,
             availableEstimates = state.activeEstimateSummaries,
-            activeEstimateId = state.activeEstimate?.id,
+            activeEstimateId = receiptJobId ?: state.activeEstimate?.id,
             syncStatus = state.receiptSyncStatus,
             cloudSyncState = state.cloudSyncState,
             isOnline = state.priceBookSync.isOnline,

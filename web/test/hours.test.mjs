@@ -2,7 +2,7 @@
 process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { weekStart, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes } from '../js/hours.js';
+import { weekStart, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob } from '../js/hours.js';
 
 const HOUR = 3600000;
 const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
@@ -70,4 +70,19 @@ test('punch notes show the place, the answer, and anything changed afterward', (
   assert.match(texts(entry, [rec('in', start, { createdAt: { toMillis: () => start + HOUR } }), good[1]])[0], /60 min after/);
   assert.match(texts(entry, [rec('in', start, { gps: 'denied', lat: undefined, lng: undefined, reason: 'I can\'t turn location on' }), good[1]])[0], /blocked/);
   assert.deepEqual(punchNotes(entry, []).map((n) => n.warn), [false]);
+});
+
+test('time and material jobs: known by the flag or by the title the clock gives them', () => {
+  assert.equal(isTimeAndMaterial({ projectTitle: 'Porch' }, { timeAndMaterials: true }), true);
+  assert.equal(isTimeAndMaterial({ projectTitle: 'T&M – Ann' }, undefined), true);
+  assert.equal(isTimeAndMaterial({ projectTitle: 'Porch' }, undefined), false);
+  assert.equal(isTimeAndMaterial(undefined, undefined), false);
+});
+
+test('a one-off job someone already started is used again', () => {
+  const jobs = [{ localId: 1, projectTitle: 'T&M – Ann Lee', jobAddress: '12 High St' }, { localId: 2, projectTitle: 'Ann Lee', jobAddress: '' }];
+  assert.equal(sameTmJob(jobs, ' ann  lee', '')?.localId, 1);
+  assert.equal(sameTmJob(jobs, 'Ann Lee', '12 high st')?.localId, 1);
+  assert.equal(sameTmJob(jobs, 'Ann Lee', '9 Elm St'), null);
+  assert.equal(sameTmJob(jobs, 'Bob', ''), null);
 });

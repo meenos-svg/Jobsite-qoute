@@ -13,7 +13,6 @@ import com.example.data.PriceBookItemEntity
 import com.example.domain.CalendarItem
 import com.example.domain.CalendarPlanner
 import com.example.domain.ClientMetricsCalculator
-import com.example.domain.DailyJobReport
 import com.example.domain.LaborInsightsCalculator
 import com.example.domain.PnlStatusFilter
 import com.example.domain.PnlTimeframeFilter
@@ -52,15 +51,6 @@ class FeatureCheckFixesTest {
     fun lunchOnlyComesOutWhenItsTicked() {
         assertEquals(8.0, punch(8).clockedOutAt(day + 16 * hour).hours(), 1e-9)
         assertEquals(7.5, punch(8).clockedOutAt(day + 16 * hour, breakMinutes = 30).hours(), 1e-9)
-    }
-
-    @Test
-    fun dailyReportTakesLunchOutAndFlagsAClockLeftRunningOvernight() {
-        fun report(vararg labor: LaborEntryEntity) = DailyJobReport.build(
-            "", "Deck", "", labor.toList(), emptyList(), emptyList(), emptyList(), emptyList(), nowMs = day + 17 * hour
-        )
-        assertTrue(report(punch(8, 16, lunch = 30)).contains("Sam: 7.50 hrs"))
-        assertTrue(report(punch(-10)).contains("still on the clock since Mon Nov 23, 2:00 PM"))
     }
 
     @Test

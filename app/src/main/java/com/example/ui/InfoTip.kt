@@ -210,8 +210,8 @@ object HelpTopics {
         "For jobs billed by the hour. The invoice adds up clocked hours times your labor rate, plus every receipt logged on this job with your material markup. Scan receipts here (tap \"Log as job expense\" after the scan), pick the work period, enter any payment already received, then generate a PDF to text or email."
     )
     val DailyReport = HelpTopic(
-        "daily_report", "Daily job report",
-        "A quick end-of-day summary of this job: hours by person, photos taken, notes and voice memos, and checklist progress. Share it by text or email."
+        "daily_report", "Daily log",
+        "One report covering every job worked that day. Crew, hours, receipts, photos and notes fill in on their own. You answer a few questions per job, then send it by text or email. It has no prices in it."
     )
 
     // --- Scope / field ---
