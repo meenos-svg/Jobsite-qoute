@@ -71,7 +71,14 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      // Robolectric downloads its Android jars itself while the tests run. Maven Central often turns GitHub's
+      // runners away, which failed whole builds, so it uses Google's mirror of Maven Central.
+      all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
+    }
+  }
   lint {
     checkReleaseBuilds = false
     abortOnError = false
