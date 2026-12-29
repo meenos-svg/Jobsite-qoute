@@ -49,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AiItemLookupResult
+import com.example.data.PriceBookItemEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.ItemList
 import com.example.domain.LowesFirstLookup
 import com.example.domain.RetailStore
 import kotlinx.coroutines.CancellationException
@@ -60,13 +62,17 @@ import java.util.Locale
 /**
  * "AI Find" mode of the Add Item sheet. The user types what they need, the AI checks
  * Lowe's first (then other stores only if Lowe's doesn't carry it), and the user reviews
- * the name, price and quantity before adding it to the quote.
+ * the name, price and quantity before adding it to the quote. With one item to a line, the
+ * whole list is looked up together.
  */
 @Composable
 fun AiFindItemSection(
     initialQuery: String,
     onFind: suspend (query: String, onProgress: (String) -> Unit) -> AiItemLookupResult,
-    onAdd: (result: AiItemLookupResult, qty: Double, laborHours: Double, alsoSaveToPriceBook: Boolean) -> Unit
+    onAdd: (result: AiItemLookupResult, qty: Double, laborHours: Double, alsoSaveToPriceBook: Boolean) -> Unit,
+    /** Looks up a list together and opens it for review. Null leaves this to one item at a time. */
+    onFindList: (suspend (entries: List<ItemList.Entry>, onProgress: (String) -> Unit) -> Unit)? = null,
+    priceBook: List<PriceBookItemEntity> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -86,15 +92,25 @@ fun AiFindItemSection(
     var saveToBook by remember { mutableStateOf(false) }
 
     val isSearching = searchJob?.isActive == true
+    val list = remember(query) { if (onFindList == null) emptyList() else ItemList.parse(query) }
+    val isList = list.size > 1
+    val tooMany = list.size > ItemList.MAX_ITEMS
+    val inBook = remember(list, priceBook) {
+        if (isList) list.count { ItemList.inBook(it, priceBook, System.currentTimeMillis()) != null } else 0
+    }
 
     fun startSearch() {
         val clean = LowesFirstLookup.cleanQuery(query)
-        if (clean.isBlank() || isSearching) return
+        if (clean.isBlank() || isSearching || tooMany) return
         errorText = ""
         result = null
         statusText = "Checking Lowe's…"
         searchJob = scope.launch {
             try {
+                if (isList && onFindList != null) {
+                    onFindList(list) { msg -> statusText = msg }
+                    return@launch
+                }
                 val found = onFind(clean) { msg -> statusText = msg }
                 result = found
                 nameText = found.itemName
@@ -121,7 +137,11 @@ fun AiFindItemSection(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Describe the item. We check Lowe's first, and only look at other stores if Lowe's doesn't carry it.",
+            text = if (onFindList == null) {
+                "Describe the item. We check Lowe's first, and only look at other stores if Lowe's doesn't carry it."
+            } else {
+                "Type one item, or a whole list with one item to a line. No item numbers needed. We check Lowe's first."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -130,10 +150,12 @@ fun AiFindItemSection(
             value = query,
             onValueChange = { query = it },
             label = { Text("What do you need?") },
-            placeholder = { Text("e.g., 1/2 in 4x8 drywall") },
-            singleLine = true,
+            placeholder = { Text(if (onFindList == null) "e.g., 1/2 in 4x8 drywall" else "20 2x4x8 studs\n6 sheets 1/2 in drywall\n1 box drywall screws") },
+            singleLine = onFindList == null,
+            minLines = if (onFindList == null) 1 else 3,
+            maxLines = if (onFindList == null) 1 else 8,
             enabled = !isSearching,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardOptions = if (onFindList == null) KeyboardOptions(imeAction = ImeAction.Search) else KeyboardOptions.Default,
             keyboardActions = KeyboardActions(onSearch = { startSearch() }),
             trailingIcon = {
                 if (query.isNotEmpty() && !isSearching) {
@@ -146,6 +168,21 @@ fun AiFindItemSection(
                 .fillMaxWidth()
                 .testTag("ai_find_query_input")
         )
+
+        if (isList) {
+            val toFind = list.size - inBook
+            Text(
+                text = when {
+                    tooMany -> "That's ${list.size} items. Look up ${ItemList.MAX_ITEMS} or fewer at a time."
+                    toFind == 0 -> "${list.size} items, all in your Price Book. No lookup needed."
+                    inBook == 0 -> "${list.size} items, looked up together."
+                    else -> "${list.size} items: $inBook from your Price Book for free, $toFind looked up together."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (tooMany) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("ai_find_list_summary")
+            )
+        }
 
         if (isSearching) {
             OutlinedButton(
@@ -164,7 +201,7 @@ fun AiFindItemSection(
         } else {
             Button(
                 onClick = { startSearch() },
-                enabled = LowesFirstLookup.cleanQuery(query).isNotBlank(),
+                enabled = LowesFirstLookup.cleanQuery(query).isNotBlank() && !tooMany,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,7 +210,7 @@ fun AiFindItemSection(
             ) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (result == null) "Find at Lowe's" else "Search again", fontWeight = FontWeight.Bold)
+                Text(if (isList) "Price all ${list.size} items" else if (result == null) "Find at Lowe's" else "Search again", fontWeight = FontWeight.Bold)
             }
         }
 

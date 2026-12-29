@@ -67,6 +67,7 @@ import com.example.data.ConstructionCategories
 import com.example.data.PriceBookItemEntity
 import com.example.data.EstimateLineItemEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.ItemList
 import com.example.domain.OldPrices
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
@@ -94,7 +95,8 @@ fun AddLineItemBottomSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
     onAiFind: (suspend (query: String, onProgress: (String) -> Unit) -> AiItemLookupResult)? = null,
-    onAddAiItem: ((result: AiItemLookupResult, qty: Double, laborHours: Double, alsoSaveToPriceBook: Boolean) -> Unit)? = null
+    onAddAiItem: ((result: AiItemLookupResult, qty: Double, laborHours: Double, alsoSaveToPriceBook: Boolean) -> Unit)? = null,
+    onAiFindList: (suspend (entries: List<ItemList.Entry>, onProgress: (String) -> Unit) -> Unit)? = null
 ) {
     val aiFindEnabled = onAiFind != null && onAddAiItem != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -489,7 +491,9 @@ fun AddLineItemBottomSheet(
                 AiFindItemSection(
                     initialQuery = aiFindSeed,
                     onFind = onAiFind,
-                    onAdd = onAddAiItem
+                    onAdd = onAddAiItem,
+                    onFindList = onAiFindList,
+                    priceBook = priceBook
                 )
             } else {
                 // Custom One-Off Item Mode

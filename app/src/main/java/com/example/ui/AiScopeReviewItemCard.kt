@@ -170,6 +170,15 @@ internal fun AiScopeReviewItemCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    item.pricedAs?.let {
+                        Text(
+                            text = "Priced as: $it",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

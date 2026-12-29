@@ -2092,6 +2092,10 @@ fun EstimateTabScreen(
             },
             onDismiss = { showAddLineDialog = false },
             onAiFind = { query, onProgress -> viewModel.findItemLowesFirst(query, onProgress) },
+            onAiFindList = { entries, onProgress ->
+                viewModel.findItemListTogether(entries, onProgress)
+                showAddLineDialog = false
+            },
             onAddAiItem = { found, qty, laborHrs, alsoSaveToPriceBook ->
                 val addAsNew = {
                     viewModel.addAiFoundLineItem(
