@@ -49,4 +49,14 @@ class LaborCheckDialogTest {
         rule.onNodeWithText("73 sq ft per man-hour", substring = true).assertExists()
         rule.onAllNodesWithText("$", substring = true).assertCountEquals(0)
     }
+
+    @Test
+    fun checkQuoteIsNamedForTheWholeJobAndItsButtonForTheTrade() {
+        val fix = com.example.domain.ProposedScopeQuantityUpdate(lineItemId = 1, itemName = "Underlayment", category = "Underlayment", unit = "Underlayment", oldQty = 1.0, newQty = 1.0, oldLaborHours = 1.0, newLaborHours = 1.0)
+        val result = com.example.domain.DeckCheckResult(updates = listOf(fix), labor = check, kind = com.example.domain.CheckKind.FLOOR)
+        rule.setContent { com.example.ui.DeckCheckDialog(result, onApply = {}, onClose = {}) }
+        rule.onNodeWithText("Check quote").assertExists()
+        rule.onNodeWithText("Flooring check").assertExists()
+        rule.onNodeWithText("Apply flooring fixes").assertExists()
+    }
 }
