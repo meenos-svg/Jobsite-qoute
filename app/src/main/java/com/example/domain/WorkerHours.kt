@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.data.CloudClockPunch
+import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -60,14 +61,24 @@ object WorkerHours {
             .sortedBy { it.name.lowercase() }
     }
 
-    /** A job's hours this week and since it started, everyone together, next to the hours in its quote (0 when it has none). */
-    data class JobTotals(val jobTitle: String, val thisWeek: Double, val soFar: Double, val quoted: Double)
+    /**
+     * A job's hours this week and since it started, everyone together, next to the hours in its quote (0 when it has none).
+     * A time and material job bills whatever it takes, so it has no quote to go over.
+     */
+    data class JobTotals(val jobTitle: String, val thisWeek: Double, val soFar: Double, val quoted: Double, val timeAndMaterial: Boolean = false)
+
+    /** Marked Time & Materials, or started from the clock and not marked yet (only an admin's phone can mark it). */
+    fun isTimeAndMaterial(job: EstimateEntity): Boolean =
+        job.isTimeAndMaterials || job.projectTitle.startsWith(EstimateEntity.TM_TITLE_PREFIX)
 
     /** The week's jobs, most hours first. [entries] is every punch there is, not only this week's. */
-    fun byJob(week: List<WorkerWeek>, entries: List<LaborEntryEntity>, quotedHours: Map<Long, Double>): List<JobTotals> {
+    fun byJob(week: List<WorkerWeek>, entries: List<LaborEntryEntity>, quotedHours: Map<Long, Double>, timeAndMaterialJobs: Set<Long> = emptySet()): List<JobTotals> {
         val soFar = entries.filter { !it.isRunning }.groupBy { it.estimateId }.mapValues { (_, list) -> list.sumOf { it.hours() } }
         return week.flatMap { it.jobs }.groupBy { it.estimateId }
-            .map { (id, rows) -> JobTotals(rows.first().jobTitle, rows.sumOf { it.total }, soFar[id] ?: 0.0, quotedHours[id] ?: 0.0) }
+            .map { (id, rows) ->
+                val hourly = id in timeAndMaterialJobs
+                JobTotals(rows.first().jobTitle, rows.sumOf { it.total }, soFar[id] ?: 0.0, if (hourly) 0.0 else quotedHours[id] ?: 0.0, hourly)
+            }
             .sortedByDescending { it.thisWeek }
     }
 
