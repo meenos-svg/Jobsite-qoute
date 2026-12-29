@@ -1595,10 +1595,14 @@ fun EstimateTabScreen(
     deckCheck?.let { result ->
         if (!showRefineQuote && blueprintAsk == null && !deckRulesEditing && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
             roofPlanEditing == null && floorPlanEditing == null && framePlanEditing == null && concretePlanEditing == null) {
+            val canFix = isAdmin && activeEstimate != null && (!activeEstimate.isQuoteLocked || viewModel.unlockedQuoteId.collectAsState().value == activeEstimate.id)
             DeckCheckDialog(
                 result = result.copy(labor = result.labor?.copy(crewCostPerHour = crewCostPerHour)),
                 showMoney = state.cloudSyncState.isAdmin,
                 onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
+                onUseHours = { line: com.example.data.EstimateLineItemEntity, hours: Double -> viewModel.useCheckHours(line, hours) }.takeIf { canFix },
+                onAddDump = { amount: Double -> viewModel.addDumpFee(activeEstimate!!.id, amount) }.takeIf { canFix },
+                onSetRate = { rate: Double, markup: Double -> viewModel.setCheckRate(activeEstimate!!.id, rate, markup) }.takeIf { canFix },
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
                 onEditPlan = { deckPlanEditing = result },

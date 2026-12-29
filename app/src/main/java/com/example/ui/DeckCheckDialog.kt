@@ -36,7 +36,10 @@ fun DeckCheckDialog(
     onEditRules: (() -> Unit)? = null,
     onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null,
     showMoney: Boolean = false,
-    onSetCrewCost: (Double) -> Unit = {}
+    onSetCrewCost: (Double) -> Unit = {},
+    onUseHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null,
+    onAddDump: ((Double) -> Unit)? = null,
+    onSetRate: ((Double, Double) -> Unit)? = null
 ) {
     val trade = result.kind.title.removeSuffix(" check").lowercase(java.util.Locale.US)
     AlertDialog(
@@ -48,7 +51,7 @@ fun DeckCheckDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 result.labor?.let {
-                    LaborCheckSection(it, showMoney, onSetCrewCost)
+                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate)
                     androidx.compose.material3.HorizontalDivider()
                 }
                 if (onCheckAs != null) {
@@ -174,7 +177,7 @@ fun DeckCheckDialog(
                 Text(
                     "Checked by the app's own rules, not AI." +
                         (if (result.hasFixes) " \"Apply $trade fixes\" only adds and changes the lines listed under ${result.kind.title}; nothing is deleted." +
-                            (if (result.labor != null) " Labor and dump fees are yours to change." else "") + " Redo the scope afterward." else ""),
+                            (if (result.labor != null) " Labor and dump fees have their own buttons at the top." else "") + " Redo the scope afterward." else ""),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

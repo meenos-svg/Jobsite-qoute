@@ -8,16 +8,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.example.data.EstimateLineItemEntity
 import com.example.data.GlobalSettings
+import com.example.domain.PastJobs
 import com.example.domain.QuoteLaborCheck
 import com.example.ui.LaborCheckDialog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.math.BigDecimal
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w320dp-h891dp")
@@ -58,5 +62,54 @@ class LaborCheckDialogTest {
         rule.onNodeWithText("Check quote").assertExists()
         rule.onNodeWithText("Flooring check").assertExists()
         rule.onNodeWithText("Apply flooring fixes").assertExists()
+    }
+
+    private val past = PastJobs.Result(
+        listOf(PastJobs.Job(2, "Smith bath", 10.0, 15.0, BigDecimal("400.00"), BigDecimal("455.10")), PastJobs.Job(3, "Jones", 20.0, 28.0, BigDecimal.ZERO, null)),
+        mapOf(1L to PastJobs.LineHistory(11.0, listOf("Smith bath", "Jones"), measured = true))
+    )
+
+    @Test
+    fun offersWhatPastJobsTook() {
+        var used = 0.0
+        val slow = check.copy(dump = null, past = past)
+        assertTrue(slow.needsALook)
+        rule.setContent { LaborCheckDialog("Bath", slow, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, onUseHours = { _, h -> used = h }) }
+        rule.onNodeWithText("2 jobs like this took 43% more man-hours than quoted. At that pace this job takes 10.8, not 7.5.").assertExists()
+        rule.onNodeWithText("receipts \$455.10", substring = true).assertExists()
+        rule.onNodeWithText("Past pace: 11 hrs for this much (50 sq ft per man-hour), over 2 past jobs.").assertExists()
+        rule.onNodeWithText("Use 11 hrs").performScrollTo().performClick()
+        assertEquals(11.0, used, 0.0)
+    }
+
+    @Test
+    fun saysSoWithNothingToGoBy() {
+        rule.setContent { LaborCheckDialog("Bath", check.copy(past = PastJobs.Result()), showMoney = false, onSetCrewCost = {}, onSend = {}, onGoBack = {}, onUseHours = { _, _ -> }) }
+        rule.onNodeWithText("Nothing to go by yet", substring = true).assertExists()
+        rule.onAllNodesWithText("Use ", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun eachFixShowsTheNewTotalAndWaitsForATap() {
+        val rates = GlobalSettings(hourlyLaborRate = 75.0, laborMarkupPct = 0.0, materialMarkupPct = 10.0, taxRatePct = 0.0)
+        val sheets = EstimateLineItemEntity(id = 1, estimateId = 1, category = "Demo", itemName = "Tear out drywall", qty = 10.0, unit = "sheet", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = 4.0, matchedSkuCode = "11")
+        val book = com.example.data.PriceBookItemEntity(lowes_item_number = "11", category = "Demo", itemName = "Tear out drywall", unit = "sheet", unitCost = 0.0, defaultLaborHrs = 0.6)
+        val short = QuoteLaborCheck.check(listOf(sheets), rates, listOf(book), emptyMap(), 0.0)!!
+        val did = mutableListOf<String>()
+        rule.setContent {
+            LaborCheckDialog("Bath", short, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {},
+                onUseHours = { _, h -> did += "hours $h" }, onAddDump = { did += "dump $it" }, onSetRate = { r, m -> did += "rate $r $m" })
+        }
+        rule.onNodeWithText("Total goes from \$300.00 to \$450.00.").assertExists()
+        rule.onNodeWithTag("dump_fee").performScrollTo().performTextInput("200")
+        rule.onNodeWithText("Total goes from \$300.00 to \$520.00.", substring = true).assertExists()
+        rule.onNodeWithTag("change_rate").performScrollTo().performClick()
+        rule.onNodeWithTag("check_rate").performScrollTo().performTextReplacement("65")
+        rule.onNodeWithText("Total goes from \$300.00 to \$260.00. Changes every draft", substring = true).assertExists()
+        assertEquals("nothing changes before a tap", emptyList<String>(), did)
+        rule.onNodeWithTag("save_rate").performScrollTo().performClick()
+        rule.onNodeWithTag("add_dump_fee").performScrollTo().performClick()
+        rule.onNodeWithText("Use 6 hrs").performScrollTo().performClick()
+        assertEquals(listOf("rate 65.0 0.0", "dump 200.0", "hours 6.0"), did)
     }
 }

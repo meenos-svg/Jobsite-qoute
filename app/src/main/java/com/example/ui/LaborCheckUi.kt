@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -22,7 +23,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.EstimateLineItemEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.PastJobs
 import com.example.domain.QuoteLaborCheck
 
 /** Shown before a draft is sent, printed or shared: the man-hours it pays for, to say yes to or go fix. */
@@ -33,7 +36,10 @@ fun LaborCheckDialog(
     showMoney: Boolean,
     onSetCrewCost: (Double) -> Unit,
     onSend: () -> Unit,
-    onGoBack: () -> Unit
+    onGoBack: () -> Unit,
+    onUseHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
+    onAddDump: ((Double) -> Unit)? = null,
+    onSetRate: ((Double, Double) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
@@ -41,7 +47,7 @@ fun LaborCheckDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("On $quoteTitle:", style = MaterialTheme.typography.bodyMedium)
-                LaborCheckSection(check, showMoney, onSetCrewCost)
+                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney })
             }
         },
         confirmButton = {
@@ -55,9 +61,19 @@ fun LaborCheckDialog(
     )
 }
 
-/** The labor part of Check quote and of [LaborCheckDialog]. [showMoney] is off for crew, who don't see what a worker costs. */
+/**
+ * The labor part of Check quote and of [LaborCheckDialog]. [showMoney] is off for crew, who don't see what a worker costs.
+ * [onUseHours], [onAddDump] and [onSetRate] fix what it found, one tap each; null when the quote can't be changed.
+ */
 @Composable
-fun LaborCheckSection(check: QuoteLaborCheck.Result, showMoney: Boolean, onSetCrewCost: (Double) -> Unit) {
+fun LaborCheckSection(
+    check: QuoteLaborCheck.Result,
+    showMoney: Boolean,
+    onSetCrewCost: (Double) -> Unit,
+    onUseHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
+    onAddDump: ((Double) -> Unit)? = null,
+    onSetRate: ((Double, Double) -> Unit)? = null
+) {
     val small = MaterialTheme.typography.bodySmall
     val red = MaterialTheme.colorScheme.error
     fun money(v: java.math.BigDecimal) = EstimateCalculator.formatCurrency(v)
@@ -74,6 +90,7 @@ fun LaborCheckSection(check: QuoteLaborCheck.Result, showMoney: Boolean, onSetCr
                     (if (check.markupPct > 0.0) ": your ${money(check.rate.toBigDecimal())} rate plus ${hrs(check.markupPct)}% markup." else "."),
                 style = small
             )
+            if (onSetRate != null) RateFix(check, onSetRate)
             if (check.knowsCost) {
                 Text("Labor price ${money(check.laborPrice)}, your crew costs ${money(check.cost)}.", style = small)
                 Text(
@@ -82,14 +99,18 @@ fun LaborCheckSection(check: QuoteLaborCheck.Result, showMoney: Boolean, onSetCr
                     style = small, fontWeight = FontWeight.SemiBold, color = if (check.losesMoney) red else MaterialTheme.colorScheme.onSurface
                 )
             } else {
-                Text("Labor price ${money(check.laborPrice)}. Put in what a worker costs you to see if that covers it.", style = small)
+                Text("Labor price ${money(check.laborPrice)}. If you know what a worker costs you, put it in to see if that covers it.", style = small)
                 CrewCostField(onSetCrewCost)
             }
         }
-        check.dump?.let { Text("• $it", style = small, color = red) }
+        check.past?.let { PastJobsSection(it, check.hours, showMoney) }
+        check.dump?.let {
+            Text("• $it", style = small, color = red)
+            if (onAddDump != null) DumpFix(check, onAddDump)
+        }
         if (check.lines.isNotEmpty()) Text("Man-hours on each line", style = MaterialTheme.typography.titleSmall)
-        check.lines.sortedWith(compareBy<QuoteLaborCheck.Line> { it.flags.isEmpty() }.thenByDescending { it.hours }).forEach { line ->
-            Column {
+        check.lines.sortedWith(compareBy<QuoteLaborCheck.Line> { it.flags.isEmpty() && !check.ranLong(it) }.thenByDescending { it.hours }).forEach { line ->
+            key(line.item.id) { Column {
                 Text(line.item.itemName, style = small, fontWeight = FontWeight.SemiBold)
                 Text(
                     listOfNotNull(
@@ -100,9 +121,145 @@ fun LaborCheckSection(check: QuoteLaborCheck.Result, showMoney: Boolean, onSetCr
                     style = small, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 line.flags.forEach { Text("• $it", style = small, color = red) }
-            }
+                if (onUseHours != null) line.bookHours?.let { UseHours(check, line.item, it, "use_book_hours_${line.item.id}", onUseHours) }
+                check.past?.lines?.get(line.item.id)?.let { PastPace(check, line, it, onUseHours) }
+                if (onUseHours != null && line.flags.isNotEmpty()) TypeHours(check, line.item, onUseHours)
+            } }
         }
     }
+}
+
+/** Finished jobs with the same kind of work: what they were quoted at and what they took. */
+@Composable
+private fun PastJobsSection(past: PastJobs.Result, quotedHours: Double, showMoney: Boolean) {
+    val small = MaterialTheme.typography.bodySmall
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v, 1)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("past_jobs")) {
+        Text("What jobs like this really took", style = MaterialTheme.typography.titleSmall)
+        val ratio = past.ratio
+        if (ratio == null) {
+            Text(
+                if (past.similar.isEmpty()) "Nothing to go by yet. Once a job like this is marked Completed with its hours clocked, what it took shows up here."
+                else "Too few hours were clocked on these to go by.",
+                style = small, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            val pct = PastJobs.percent(ratio)
+            val pace = when {
+                pct > 0 -> "took $pct% more man-hours than quoted. At that pace this job takes ${hrs(quotedHours * ratio)}, not ${hrs(quotedHours)}."
+                pct < 0 -> "took ${-pct}% fewer man-hours than quoted, if everybody clocked in."
+                else -> "took the man-hours they were quoted at."
+            }
+            Text(
+                if (past.jobCount == 1) "1 job like this ${pace.replace("they were", "it was")} It's only one job, so take it as a hint."
+                else "${past.jobCount} jobs like this $pace",
+                style = small, fontWeight = FontWeight.SemiBold, color = if (pct > 5) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+        }
+        past.similar.forEach { job ->
+            Text(
+                "${job.title}: quoted ${hrs(job.quotedHours)} hrs, took ${hrs(job.clockedHours)}" +
+                    (if (job.clockLooksShort) " on the clock. Left out, some of it probably wasn't clocked" else "") +
+                    (job.receipts?.takeIf { showMoney }?.let {
+                        ". Materials quoted ${EstimateCalculator.formatCurrency(job.quotedMaterials)}, receipts ${EstimateCalculator.formatCurrency(it)}"
+                    } ?: "") + ".",
+                style = small, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PastPace(check: QuoteLaborCheck.Result, line: QuoteLaborCheck.Line, past: PastJobs.LineHistory, onUseHours: ((EstimateLineItemEntity, Double) -> Unit)?) {
+    val hours = EstimateCalculator.formatDecimal(past.hours)
+    val pace = line.copy(item = line.item.copy(laborHours = past.hours)).pace
+    val from = if (past.jobs.size == 1) "on ${past.jobs.first()}" else "over ${past.jobs.size} past jobs"
+    Text(
+        "Past pace: $hours hrs for this much" + (pace?.let { " ($it)" } ?: "") + ", $from" +
+            (if (past.measured) "." else ". Figured from the whole job's hours."),
+        style = MaterialTheme.typography.bodySmall, color = if (check.ranLong(line)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    // Only ever offered upward: hours nobody clocked make past work look faster than it was
+    if (onUseHours != null && past.isSlowerThan(line.hours)) {
+        UseHours(check, line.item, past.hours, "use_past_hours_${line.item.id}", onUseHours)
+    }
+}
+
+/** "Total goes from $100.00 to $120.00." */
+private fun totalChange(check: QuoteLaborCheck.Result, after: java.math.BigDecimal): String =
+    if (after.compareTo(check.total) == 0) "The total stays ${EstimateCalculator.formatCurrency(after)}."
+    else "Total goes from ${EstimateCalculator.formatCurrency(check.total)} to ${EstimateCalculator.formatCurrency(after)}."
+
+@Composable
+private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun UseHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, hours: Double, tag: String, onUseHours: (EstimateLineItemEntity, Double) -> Unit) {
+    TextButton(onClick = { onUseHours(item, hours) }, modifier = Modifier.testTag(tag)) { Text("Use ${EstimateCalculator.formatDecimal(hours)} hrs") }
+    Note(totalChange(check, check.totalWithHours(item.id, hours)))
+}
+
+/** For a flagged line when none of the offered hours are right. */
+@Composable
+private fun TypeHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, onUseHours: (EstimateLineItemEntity, Double) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (!open) {
+        TextButton(onClick = { open = true }, modifier = Modifier.testTag("type_hours_${item.id}")) { Text("Type the hours") }
+        return
+    }
+    var text by rememberSaveable { mutableStateOf("") }
+    val hours = text.toDoubleOrNull()?.takeIf { it > 0.0 }
+    NumberField("Man-hours for this line", text, "hours_${item.id}") { text = it }
+    if (hours != null) UseHours(check, item, hours, "use_typed_hours_${item.id}") { line, h -> open = false; text = ""; onUseHours(line, h) }
+}
+
+@Composable
+private fun DumpFix(check: QuoteLaborCheck.Result, onAddDump: (Double) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val amount = text.toDoubleOrNull()?.takeIf { it > 0.0 }
+    NumberField("What the dump costs you \$", text, "dump_fee") { text = it }
+    if (amount != null) {
+        TextButton(onClick = { onAddDump(amount) }, modifier = Modifier.testTag("add_dump_fee")) { Text("Add dump fee line") }
+        Note((if (check.rates.materialMarkupPct > 0.0) "Your ${EstimateCalculator.formatDecimal(check.rates.materialMarkupPct)}% material markup goes on top. " else "") + totalChange(check, check.totalWithDump(amount)))
+    }
+}
+
+@Composable
+private fun RateFix(check: QuoteLaborCheck.Result, onSetRate: (Double, Double) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (!open) {
+        TextButton(onClick = { open = true }, modifier = Modifier.testTag("change_rate")) { Text("Change rate or markup") }
+        return
+    }
+    var rateText by rememberSaveable { mutableStateOf(plain(check.rates.hourlyLaborRate)) }
+    var markupText by rememberSaveable { mutableStateOf(plain(check.rates.laborMarkupPct)) }
+    NumberField("Labor rate \$/hr", rateText, "check_rate") { rateText = it }
+    NumberField("Labor markup %", markupText, "check_markup") { markupText = it }
+    val rate = rateText.toDoubleOrNull()?.takeIf { it > 0.0 }
+    val markup = if (markupText.isBlank()) 0.0 else markupText.toDoubleOrNull()
+    if (rate != null && markup != null && (rate != check.rates.hourlyLaborRate || markup != check.rates.laborMarkupPct)) {
+        val perHour = rate * check.rates.safeEmergencyMultiplier * (1.0 + markup / 100.0)
+        Note(
+            "That charges ${EstimateCalculator.formatCurrency(perHour.toBigDecimal())} a man-hour. ${totalChange(check, check.totalWithRate(rate, markup))} " +
+                if (check.rateIsThisQuotes) "Changes this quote only." else "Changes every draft on your company rate, not just this one."
+        )
+        TextButton(onClick = { open = false; onSetRate(rate, markup) }, modifier = Modifier.testTag("save_rate")) { Text("Save rate") }
+    }
+    TextButton(onClick = { open = false }) { Text("Cancel") }
+}
+
+private fun plain(v: Double): String = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+
+@Composable
+private fun NumberField(label: String, value: String, tag: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { raw -> onChange(raw.filter { it.isDigit() || it == '.' }.take(8)) },
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.fillMaxWidth().testTag(tag)
+    )
 }
 
 private fun days(hours: Double, people: Int): String {
