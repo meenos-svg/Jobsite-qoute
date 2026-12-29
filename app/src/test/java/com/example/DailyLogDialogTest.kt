@@ -13,7 +13,9 @@ import androidx.compose.ui.test.performTextInput
 import com.example.domain.DailyLog
 import com.example.domain.DailyLog.Question
 import com.example.domain.MaterialUse
+import com.example.domain.WeeklyLog
 import com.example.ui.DailyLogContent
+import com.example.ui.WeeklyLogContent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -38,11 +40,28 @@ class DailyLogDialogTest {
     )
 
     @Test
+    fun theWeekWaitsForItsUnfinishedDays() {
+        var opened = ""
+        compose.setContent {
+            WeeklyLogContent(
+                days = WeeklyLog.days(day), isThisWeek = true, week = mapOf(day to listOf(job)), saved = saved.toMap(),
+                onWeek = {}, onOpenDay = { opened = it }, onShowDaily = {}, onSend = { sent = false }, onClose = {}
+            )
+        }
+        compose.onNodeWithTag("weekly_log_send").assertIsNotEnabled()
+        compose.onNodeWithText("Finish Tue: 7 questions").performClick()
+        assertEquals(day, opened)
+        compose.runOnIdle { job.questions.forEach { saved[DailyLog.Key(day, 1, it)] = DailyLog.NONE } }
+        compose.onNodeWithTag("weekly_log_send").assertIsEnabled().performClick()
+        assertEquals(false, sent)
+    }
+
+    @Test
     fun answersEveryQuestionThenSends() {
         saved[DailyLog.Key(day, 1, Question.WEATHER)] = DailyLog.LOOKED_UP + "Clear, high 45, low 30"
         compose.setContent {
             DailyLogContent(
-                day = day, isToday = true, onDay = {}, jobs = listOf(job), canAdd = emptyList(), saved = saved.toMap(),
+                day = day, isToday = true, onShowWeek = {}, onDay = {}, jobs = listOf(job), canAdd = emptyList(), saved = saved.toMap(),
                 onSave = { k, t -> if (t.isBlank()) saved.remove(k) else saved[k] = t }, listen = {}, onScan = {}, scanStatus = "",
                 otherDayReceipts = { emptyList() }, onFlagExtra = { _, text -> flagged = text }, onSend = { sent = it }, photoCount = 0, onClose = {}
             )

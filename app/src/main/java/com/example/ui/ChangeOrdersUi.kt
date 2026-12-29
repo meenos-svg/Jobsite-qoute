@@ -415,7 +415,7 @@ fun ChangeOrdersCard(
                         }
                         val canCrewEditOwnPending = !isAdmin &&
                             allowCreateAndEdit &&
-                            !coCalc.isApproved &&
+                            coCalc.changeOrder.isPendingApproval &&
                             (coCalc.changeOrder.createdByUid.isBlank() ||
                                 coCalc.changeOrder.createdByUid == currentUserId)
 
@@ -788,7 +788,7 @@ private fun ChangeOrderRowCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!isApproved) {
+                    if (co.isPendingApproval) {
                         // Pending request: direct "Review & Approve" CTA if unpriced or needing review,
                         // plus quick-approve when already priced.
                         FilledTonalButton(
@@ -831,8 +831,8 @@ private fun ChangeOrderRowCard(
                             onClick = { onToggleStatus(ChangeOrderStatus.PENDING_APPROVAL) },
                             enabled = allowAdminEdit,
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = approvedBg,
-                                contentColor = approvedFg
+                                containerColor = if (co.isDeclined) MaterialTheme.colorScheme.errorContainer else approvedBg,
+                                contentColor = if (co.isDeclined) MaterialTheme.colorScheme.onErrorContainer else approvedFg
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -840,13 +840,13 @@ private fun ChangeOrderRowCard(
                                 .testTag("co_status_toggle_${co.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.CheckCircle,
+                                imageVector = if (co.isDeclined) Icons.Default.Close else Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Approved • Tap to Set Pending",
+                                text = if (co.isDeclined) "Declined • Tap to Set Pending" else "Approved • Tap to Set Pending",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -883,6 +883,18 @@ private fun ChangeOrderRowCard(
                         }
                     }
                 }
+                if (co.isPendingApproval) {
+                    OutlinedButton(
+                        onClick = { onToggleStatus(ChangeOrderStatus.DECLINED) },
+                        enabled = allowAdminEdit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("co_decline_${co.id}")
+                    ) {
+                        Text("Say no to this one")
+                    }
+                }
             } else {
                 // Crew view: read-only status pill + optional Edit Request for their own pending submission
                 Row(
@@ -901,13 +913,13 @@ private fun ChangeOrderRowCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = if (isApproved) Icons.Default.CheckCircle else Icons.Default.PendingActions,
+                                imageVector = if (isApproved) Icons.Default.CheckCircle else if (co.isDeclined) Icons.Default.Close else Icons.Default.PendingActions,
                                 contentDescription = null,
                                 tint = if (isApproved) approvedFg else MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (isApproved) "Approved • Active Scope" else "Pending Admin Review",
+                                text = if (isApproved) "Approved • Active Scope" else if (co.isDeclined) "Office said no" else "Pending Admin Review",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = if (isApproved) approvedFg else MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -1336,7 +1348,7 @@ fun ChangeOrderEditorDialog(
         ChangeOrderCalculator.calculateItems(items.toList(), settings)
     }
     val canApprove = title.trim().isNotBlank() && items.isNotEmpty()
-    val canSave = title.trim().isNotBlank() && (status == ChangeOrderStatus.PENDING_APPROVAL || items.isNotEmpty())
+    val canSave = title.trim().isNotBlank() && (status != ChangeOrderStatus.APPROVED || items.isNotEmpty())
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1492,7 +1504,7 @@ fun ChangeOrderEditorDialog(
                                     modifier = Modifier.testTag("co_dialog_status_${opt.wireValue}")
                                 ) {
                                     Text(
-                                        text = opt.label,
+                                        text = opt.shortLabel,
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1
                                     )
@@ -1502,6 +1514,8 @@ fun ChangeOrderEditorDialog(
                         Text(
                             text = if (status == ChangeOrderStatus.APPROVED) {
                                 "Approved: immediately adds items to Shopping List, Revised Contract Total & P&L."
+                            } else if (status == ChangeOrderStatus.DECLINED) {
+                                "Declined: stays on the job for the record and counts toward nothing."
                             } else {
                                 "Pending Approval: visible as a proposed extra without altering the active job total."
                             },

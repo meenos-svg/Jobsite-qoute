@@ -729,7 +729,7 @@ fun JobSiteApp(
                                         state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta
                                     } else 0.0,
                                     changeOrderTasks = clockJobId?.let { id ->
-                                        allChangeOrders.filter { it.estimateId == id }
+                                        allChangeOrders.filter { it.estimateId == id && !it.isDeclined }
                                             .sortedBy { it.createdAt }.map { ChangeOrderClock.taskFor(it) }
                                     }.orEmpty(),
                                     onFileChangeOrder = clockJobId?.takeIf { id ->

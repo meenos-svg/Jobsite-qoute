@@ -1027,7 +1027,7 @@
         "co_number": { "type": "string", "description": "Sequential change order identifier (e.g. CO-1, CO-2)." },
         "title": { "type": "string", "description": "Short title describing the mid-job scope addition." },
         "reason_note": { "type": "string", "description": "Explanation or site condition note for the change order." },
-        "status": { "type": "string", "enum": ["pending_approval", "approved"], "description": "Approval status controlling whether items roll into the shopping list, revised contract total, and P&L." },
+        "status": { "type": "string", "enum": ["pending_approval", "approved", "declined"], "description": "Approval status controlling whether items roll into the shopping list, revised contract total, and P&L." },
         "items": { "type": "array", "description": "Line items pulled from the Price Book or custom entered for this change order." },
         "photo_ids": { "type": "array", "description": "Optional list of up to 12 linked job photoIds documenting the field change order request." },
         "created_by": { "type": "string", "description": "Display name of the team member who created the change order." },

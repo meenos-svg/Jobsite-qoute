@@ -72,6 +72,7 @@ import com.example.data.VoiceMemoEntity
 import com.example.domain.DailyLog
 import com.example.domain.DailyLog.Question
 import com.example.domain.MaterialUse
+import com.example.domain.WeeklyLog
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
@@ -100,10 +101,14 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
     LaunchedEffect(Unit) { while (true) { delay(60_000L); now = System.currentTimeMillis() } }
     var day by rememberSaveable { mutableStateOf(DailyLog.dayKey(now)) }
     val estimates = state.allEstimateSummaries.map { it.estimate }
-    val jobs = remember(day, estimates, labor, changeOrders, quotedHours, sources, saved, now) {
-        sources?.let { s ->
-            DailyLog.jobs(day, estimates, labor, s.lines, changeOrders, s.receipts, s.photos, s.quickNotes, s.voiceMemos, quotedHours, saved, now)
-        }
+    fun jobsOn(d: String) = sources?.let { s ->
+        DailyLog.jobs(d, estimates, labor, s.lines, changeOrders, s.receipts, s.photos, s.quickNotes, s.voiceMemos, quotedHours, saved, now)
+    }
+    val jobs = remember(day, estimates, labor, changeOrders, quotedHours, sources, saved, now) { jobsOn(day) }
+    var showWeek by rememberSaveable { mutableStateOf(false) }
+    val weekDays = WeeklyLog.days(day)
+    val week = remember(showWeek, weekDays, estimates, labor, changeOrders, quotedHours, sources, saved, now) {
+        if (showWeek && sources != null) weekDays.associateWith { jobsOn(it).orEmpty() } else null
     }
     val jobIds = jobs.orEmpty().map { it.id }
     LaunchedEffect(day, jobIds, state.priceBookSync.isOnline) { viewModel.lookUpDailyLogWeather(day, jobIds) }
@@ -118,8 +123,25 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            DailyLogContent(
+            if (showWeek) {
+                val today = DailyLog.dayKey(now)
+                BackHandler { showWeek = false }
+                WeeklyLogContent(
+                    days = weekDays, isThisWeek = today <= weekDays.last(), week = week, saved = saved,
+                    onWeek = { day = minOf(DailyLog.shift(day, it * 7), today) },
+                    onOpenDay = { day = it; showWeek = false },
+                    onShowDaily = { showWeek = false },
+                    onSend = {
+                        week?.takeIf { WeeklyLog.canSend(it, saved) }?.let { ready ->
+                            sendLog(context, "Weekly log: ${WeeklyLog.title(weekDays)}", WeeklyLog.report(state.settings.contractorCompany, weekDays, ready, saved))
+                                .onFailure { viewModel.notifyMessage("No app available to send the log.") }
+                        }
+                    },
+                    onClose = onDismiss, modifier = Modifier.systemBarsPadding()
+                )
+            } else DailyLogContent(
                 day = day,
+                onShowWeek = { showWeek = true },
                 isToday = day >= DailyLog.dayKey(now),
                 onDay = { day = it },
                 jobs = jobs,
@@ -148,7 +170,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                 },
                 onSend = { withPhotos ->
                     jobs?.takeIf { DailyLog.canSend(day, it, saved) }?.let { ready ->
-                        sendDailyLog(context, day, DailyLog.report(state.settings.contractorCompany, day, ready, saved), if (withPhotos) photoFiles(ready) else emptyList())
+                        sendLog(context, "Daily log: ${DailyLog.longDate(day)}", DailyLog.report(state.settings.contractorCompany, day, ready, saved), if (withPhotos) photoFiles(ready) else emptyList())
                             .onFailure { viewModel.notifyMessage("No app available to send the log.") }
                     }
                 },
@@ -164,10 +186,10 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
 private fun photoFiles(jobs: List<DailyLog.Job>): List<File> =
     jobs.flatMap { it.photos }.map { File(it.filePath) }.filter { it.isFile && it.parentFile?.name == "project_gallery_photos" }.take(MAX_PHOTOS)
 
-private fun sendDailyLog(context: Context, day: String, text: String, photos: List<File>): Result<Unit> = runCatching {
+private fun sendLog(context: Context, subject: String, text: String, photos: List<File> = emptyList()): Result<Unit> = runCatching {
     val send = Intent(if (photos.isEmpty()) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
         type = if (photos.isEmpty()) "text/plain" else "image/jpeg"
-        putExtra(Intent.EXTRA_SUBJECT, "Daily log: ${DailyLog.longDate(day)}")
+        putExtra(Intent.EXTRA_SUBJECT, subject)
         putExtra(Intent.EXTRA_TEXT, text)
         if (photos.isNotEmpty()) {
             val uris = ArrayList<Uri>(photos.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) })
@@ -175,13 +197,14 @@ private fun sendDailyLog(context: Context, day: String, text: String, photos: Li
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
-    context.startActivity(Intent.createChooser(send, "Send the daily log"))
+    context.startActivity(Intent.createChooser(send, "Send the log"))
 }
 
 @Composable
 internal fun DailyLogContent(
     day: String,
     isToday: Boolean,
+    onShowWeek: () -> Unit,
     onDay: (String) -> Unit,
     /** Null while it's still loading. */
     jobs: List<DailyLog.Job>?,
@@ -211,6 +234,7 @@ internal fun DailyLogContent(
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Daily log", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            if (current == null) TextButton(onClick = onShowWeek, modifier = Modifier.testTag("daily_log_week")) { Text("Show the week") }
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close, keeps your answers") }
         }
         if (current != null) {

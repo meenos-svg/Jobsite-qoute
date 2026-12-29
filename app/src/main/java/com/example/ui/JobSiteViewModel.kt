@@ -7137,6 +7137,8 @@ class JobSiteViewModel(
             val itemCount = updated.parsedItems().size
             val msg = if (newStatus == ChangeOrderStatus.APPROVED) {
                 "${updated.coNumber} Approved — $itemCount item(s) rolled into Material Shopping List, Revised Contract Total & P&L."
+            } else if (newStatus == ChangeOrderStatus.DECLINED) {
+                "${updated.coNumber} declined. The crew will see it's a no."
             } else {
                 "${updated.coNumber} moved to Pending Approval — removed from active totals & Shopping List."
             }

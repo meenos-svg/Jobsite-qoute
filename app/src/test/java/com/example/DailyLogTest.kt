@@ -10,6 +10,7 @@ import com.example.domain.DailyLog
 import com.example.domain.DailyLog.Key
 import com.example.domain.DailyLog.Question
 import com.example.domain.MaterialUse
+import com.example.domain.WeeklyLog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -103,12 +104,40 @@ class DailyLogTest {
         fun report(vararg cos: ChangeOrderEntity) = DailyLog.report("", day, listOf(day(*cos)), mapOf(key to DailyLog.NONE))
         assertTrue(report(co).contains("Extra work: CO-1 Move the outlet: needs a yes or no from the office\n"))
         assertTrue(report(co.copy(status = "approved")).contains("Extra work: CO-1 Move the outlet: approved\n"))
+        // A no shows up on the day it was given, too
+        val no = co.copy(status = "declined", createdAt = start - 30 * hour, updatedAt = start + 11 * hour)
+        assertTrue(report(no).contains("Extra work: CO-1 Move the outlet: the office said no\n"))
         assertTrue(report().contains("Extra work: No extra work"))
         // Time and material: nothing is extra and there's no quote to go over
         val tm = day(tm = true)
         assertFalse(Question.EXTRA in tm.questions)
         assertEquals("4.00", DailyLog.hoursText(tm))
         assertTrue(tm.quote.isEmpty())
+    }
+
+    @Test
+    fun theWeekAddsUpItsDaysByJob() {
+        val monday = "2026-12-28"
+        val co = ChangeOrderEntity(id = 4, estimateId = 1, coNumber = "CO-1", title = "Move the outlet", createdAt = start - 14 * hour, updatedAt = start + 9 * hour, status = "declined")
+        val receipt = JobReceiptEntity(estimateId = 1, vendorName = "Lowe's", receiptDate = monday, itemsSummary = "2 box × Screws ($9.98)")
+        val punches = listOf(punch("Mike", 1, -16.0, -8.0, note = "Framing"), punch("Mike", 1, 8.0, 12.0), punch("Sam", 2, 8.0, 12.0), punch("Sam", 1, -100.0, -99.0))
+        val days = WeeklyLog.days(day)
+        assertEquals("2026-12-27" to "2027-01-02", days.first() to days.last())
+        val saved = mutableMapOf(Key(monday, 1, Question.MATERIALS) to "12 sheets of 1/2 drywall", Key(day, 1, Question.MATERIALS) to "9 sheets of 1/2 drywall", Key(day, 1, Question.PROBLEMS) to "Soft subfloor")
+        fun week() = days.associateWith { d -> DailyLog.jobs(d, listOf(bath, deck, walk), punches, lines, listOf(co), listOf(receipt), emptyList(), emptyList(), emptyList(), mapOf(1L to 10.0), saved, start + 17 * hour) }
+        assertEquals(listOf(monday to 6, day to 12), WeeklyLog.unfinished(week(), saved))
+        assertFalse(WeeklyLog.canSend(week(), saved))
+        days.forEach { d -> DailyLog.unanswered(d, week().getValue(d), saved).forEach { (j, q) -> saved[Key(d, j.id, q)] = DailyLog.NONE } }
+        assertTrue(WeeklyLog.canSend(week(), saved))
+        val text = WeeklyLog.report("PPM Construction LLC", days, week(), saved)
+        listOf(
+            "Weekly log: Sun, Dec 27 to Sat, Jan 2, 2027", "2 jobs, 16.00 hours",
+            "BACK DECK\n7 Sample Rd\nCrew: Mike 12.00\nHours this week: 12.00\nHours on the job so far: 13.00 of 10.00 quoted (3.00 over)\nWork done:\n- Mon: Mike: Framing\n",
+            "- Mon: 12 sheets of 1/2 drywall\n- Tue: 9 sheets of 1/2 drywall\n- Against the quote: Drywall 1/2 4x8: 21 of 20 sheet used so far, 1 over",
+            "- Mon: Receipt from Lowe's\n  - 2 box × Screws\n", "Extra work:\n- CO-1 Move the outlet: the office said no\nProblems or delays:\n- Tue: Soft subfloor", "BATHROOM\nCrew: Sam 4.00"
+        ).forEach { assertTrue("Missing \"$it\" in:\n$text", text.contains(it)) }
+        assertEquals(1, Regex("CO-1").findAll(text).count())
+        assertFalse(text.contains("$") || text.contains("[none]"))
     }
 
     @Test
