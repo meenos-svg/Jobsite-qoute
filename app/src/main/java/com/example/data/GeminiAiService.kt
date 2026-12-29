@@ -1404,7 +1404,7 @@ class GeminiAiService {
                 timeoutMs = PRICE_CALL_TIMEOUT_MS,
                 openPages = openPages
             )
-            return LowesFind.parse(res.text, res.searchQueries, res.sources, res.pages)
+            return LowesFind.parse(res.text, res.searchQueries, res.sources, res.pages, GoogleLinks.follow(LowesFind.googleLinks(res.text, res.pages)))
         }
         val response = withTimeout(PRICE_CALL_TIMEOUT_MS) { lowesFindModel(openPages).generateContent(prompt) }
         val candidate = response.candidates.firstOrNull()
@@ -1415,7 +1415,8 @@ class GeminiAiService {
         val pages = candidate?.urlContextMetadata?.urlMetadata.orEmpty().map {
             PageRead(it.retrievedUrl.orEmpty(), opened = it.urlRetrievalStatus == UrlRetrievalStatus.SUCCESS, status = it.urlRetrievalStatus.name.lowercase())
         }
-        return LowesFind.parse(response.text.orEmpty(), candidate?.groundingMetadata?.webSearchQueries.orEmpty(), sources, pages)
+        val answer = response.text.orEmpty()
+        return LowesFind.parse(answer, candidate?.groundingMetadata?.webSearchQueries.orEmpty(), sources, pages, GoogleLinks.follow(LowesFind.googleLinks(answer, pages)))
     }
 
     /** Sends one search-backed price call and reads every price in the answer. */

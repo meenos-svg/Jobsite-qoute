@@ -113,8 +113,10 @@ object StoreNumbers {
     /** Puts the Lowe's item the contractor tapped on a staged item. A current Price Book price for it beats the search's. */
     fun pick(item: StagedScopeReviewItem, choice: LowesCandidate, priceBook: List<PriceBookItemEntity>, nowMs: Long): StagedScopeReviewItem {
         val note = item.verificationNote.replace(NO_STORE_PRICE, "").replace(FAR_PRICE, "").replace(Regex(" {2,}"), " ").trim()
+        val before = item.nameBeforeLowes ?: item.itemName
         val clean = item.copy(
-            itemName = DoorHand.named(item.itemName, choice.title),
+            itemName = storeName(before, choice.title),
+            nameBeforeLowes = before,
             unitMaterialCost = item.costBeforeLowes ?: item.unitMaterialCost,
             priceSource = if (item.costBeforeLowes != null && item.priceSource != ScopePriceSource.SUPPLIER_LIST) ScopePriceSource.AI_ESTIMATE else item.priceSource,
             verificationNote = note,
@@ -162,8 +164,10 @@ object StoreNumbers {
         val links = mutableMapOf<String, String>()
         items.forEach { item ->
             val number = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
+            // The book may have it under the name it had before the store's name went on
+            val ownName = item.nameBeforeLowes?.let { DoorHand.named(it, item.itemName) } ?: item.itemName
             val sameNumber = PriceBookMatcher.findByNumber(number, priceBook + save)
-            val sameName = (save + priceBook).filter { productName(it.itemName).equals(productName(item.itemName), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true) }
+            val sameName = (save + priceBook).filter { productName(it.itemName).equals(productName(ownName), ignoreCase = true) && it.unit.equals(item.unit, ignoreCase = true) }
                 .let { same -> same.firstOrNull { !it.isCustomItemId } ?: same.firstOrNull() }
             val lookedUp = item.priceSource == ScopePriceSource.LOCAL_WEB
             val upgrade = sameName?.takeIf { it in priceBook && addedByApp(it) && (number.isNotBlank() || lookedUp) }
@@ -179,7 +183,7 @@ object StoreNumbers {
             links[item.draftId] = id
             save += PriceBookItemEntity(
                 lowes_item_number = id,
-                itemName = productName(upgrade?.itemName ?: item.itemName),
+                itemName = productName(upgrade?.itemName ?: ownName),
                 category = upgrade?.category ?: item.category.ifBlank { "General" },
                 unit = upgrade?.unit ?: item.unit.ifBlank { "each" },
                 unitCost = item.unitMaterialCost,
@@ -234,6 +238,64 @@ object StoreNumbers {
     fun currentPrice(number: String, priceBook: List<PriceBookItemEntity>, nowMs: Long): Double? =
         PriceBookMatcher.findByNumber(number, priceBook)?.takeUnless { it.isStale(nowMs) }?.unitCost
 
+    enum class PriceFrom { TYPED, PRICE_BOOK, SEARCH, BEFORE }
+
+    /** A quote line with a picked Lowe's item on it, and what that changes in the Price Book. */
+    data class PutOn(val line: EstimateLineItemEntity, val save: List<PriceBookItemEntity>, val renumbered: Map<String, String>, val priceFrom: PriceFrom)
+
+    /**
+     * Puts the Lowe's item [found] on [line]: its name, its number and the best price there is. [typedPrice] is what the
+     * contractor saw at the store, so it beats the rest. Quantity, hours and notes stay as they are.
+     */
+    fun putOnLine(line: EstimateLineItemEntity, found: LowesCandidate, typedPrice: Double?, priceBook: List<PriceBookItemEntity>, nowMs: Long): PutOn {
+        val inBook = PriceBookMatcher.findByNumber(found.itemNumber, priceBook)
+        val bookPrice = if (typedPrice != null) null else currentPrice(found.itemNumber, priceBook, nowMs)
+        val newPrice = typedPrice ?: if (bookPrice != null) 0.0 else found.price
+        val ownId = PriceBookIdNormalizer.normalize(line.matchedSkuCode.orEmpty())
+        val name = DoorHand.named(line.itemName, found.title)
+        var number = inBook?.lowes_item_number ?: found.itemNumber
+        var save = emptyList<PriceBookItemEntity>()
+        var renumbered = emptyMap<String, String>()
+        if (DoorHand.isPrehung(name) || DoorHand.of(found.title) != null) {
+            // The Price Book item and the other drafts may be for the other hand, so this door gets a row of its own
+            val picked = StagedScopeReviewItem(
+                draftId = "door", category = line.category, itemName = name, qty = line.qty, unit = line.unit, wastePct = 0.0,
+                unitMaterialCost = newPrice.takeIf { it > 0.0 } ?: line.unitMaterialCost, laborHours = line.laborHours,
+                priceSource = if (newPrice > 0.0) ScopePriceSource.LOCAL_WEB else ScopePriceSource.AI_ESTIMATE, lowesItemNumber = number, pickedAtLowes = true
+            )
+            val changes = bookChanges(listOf(picked), priceBook, nowMs)
+            number = lineNumber(picked, changes.links) ?: number
+            if (changes.renumbered.isEmpty()) save = changes.save.filter { it.unitCost > 0.0 }
+        } else if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
+            val changes = refreshed(listOf(PriceLookupResult(ownId, productName(line.itemName), newPrice, found.title, line.unit, null, found.itemNumber)), emptyMap(), priceBook, nowMs)
+            number = changes.renumbered[ownId] ?: number
+            save = changes.save
+            renumbered = changes.renumbered
+        } else if (inBook == null && (newPrice > 0.0 || line.unitMaterialCost > 0.0)) {
+            save = listOf(PriceBookItemEntity(
+                lowes_item_number = number, itemName = productName(line.itemName), category = line.category.ifBlank { "General" }, unit = line.unit.ifBlank { "each" },
+                unitCost = newPrice.takeIf { it > 0.0 } ?: line.unitMaterialCost,
+                defaultLaborHrs = if (line.qty > 0.0) line.laborHours / line.qty else 0.0, lastUpdated = nowMs,
+                sourceNote = if (newPrice > 0.0) "Search: ${found.title}" else "Added from Quote • ${OldPrices.NO_LOWES_PRICE}"
+            ))
+        }
+        if (inBook != null && newPrice > 0.0 && save.none { it.lowes_item_number == inBook.lowes_item_number }) {
+            save = save + inBook.copy(unitCost = newPrice, lastUpdated = nowMs, sourceNote = "Search: ${found.title}")
+        }
+        if (typedPrice != null) save = save.map { if (it.lowes_item_number == number) it.copy(sourceNote = "Manual Entry") else it }
+        val from = when {
+            typedPrice != null -> PriceFrom.TYPED
+            bookPrice != null -> PriceFrom.PRICE_BOOK
+            newPrice > 0.0 -> PriceFrom.SEARCH
+            else -> PriceFrom.BEFORE
+        }
+        val cost = bookPrice ?: newPrice.takeIf { it > 0.0 } ?: inBook?.unitCost?.takeIf { it > 0.0 } ?: line.unitMaterialCost
+        return PutOn(line.copy(itemName = storeName(line.itemName, found.title), matchedSkuCode = number, unitMaterialCost = cost), save, renumbered, from)
+    }
+
+    /** What the store calls it. A door keeps the hand it had when the store's title doesn't say one. */
+    private fun storeName(before: String, title: String): String = if (title.isBlank()) before else DoorHand.named(title.trim(), before)
+
     /** The Price Book after a price refresh. */
     data class RefreshChanges(val save: List<PriceBookItemEntity>, val renumbered: Map<String, String>)
 
@@ -264,6 +326,9 @@ object StoreNumbers {
                 defaultLaborHrs = existing?.defaultLaborHrs ?: res.defaultLaborHrs ?: 0.0,
                 lastUpdated = if (gotPrice) nowMs else existing?.lastUpdated ?: 0L,
                 sourceNote = when {
+                    // It moved onto a Lowe's number with a price from somewhere else
+                    !gotPrice && inBook == null && number.isNotBlank() && existing != null && addedByApp(existing) &&
+                        OldPrices.AI_GUESS_NOTE !in existing.sourceNote && OldPrices.NO_LOWES_PRICE !in existing.sourceNote -> "${existing.sourceNote} • ${OldPrices.NO_LOWES_PRICE}"
                     !gotPrice -> existing?.sourceNote ?: "Google Search Grounded"
                     res.standardSpec.isNotBlank() -> "Search: ${res.standardSpec}"
                     else -> "Google Search Grounded"

@@ -112,6 +112,7 @@ import com.example.domain.WeatherDelayAssessment
 import com.example.domain.DailyLog
 import com.example.domain.WorkerHours
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -127,6 +128,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -444,7 +446,7 @@ class JobSiteViewModel(
     val deckCheck: StateFlow<com.example.domain.DeckCheckResult?> = _deckCheck.asStateFlow()
 
     /** A "Find at Lowe's" search: still running while [result] is null. */
-    data class LowesFindUi(val line: EstimateLineItemEntity, val itemName: String, val result: LowesFind?)
+    data class LowesFindUi(val line: EstimateLineItemEntity, val itemName: String, val result: LowesFind?, val bookRows: Map<String, PriceBookItemEntity> = emptyMap())
 
     private val _lowesFind = MutableStateFlow<LowesFindUi?>(null)
     val lowesFind: StateFlow<LowesFindUi?> = _lowesFind.asStateFlow()
@@ -828,6 +830,7 @@ class JobSiteViewModel(
         FieldCaptureBundle(quickNotes, voiceMemos, voiceAiState, transcribingId, barcodeBundle)
     }
 
+    // These refigure every job each time any line is saved, so they stay off the main thread
     private val estimateSummariesFlow = combine(
         repository.allEstimates,
         repository.allLineItems,
@@ -871,7 +874,7 @@ class JobSiteViewModel(
             .toList()
 
         summaries to pendingRequests
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val coreDataFlow = combine(
         activeEstimateFlow,
@@ -1020,7 +1023,7 @@ class JobSiteViewModel(
             summary = summary,
             activeMarginHealth = marginHealth
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val clientsSummaryFlow = combine(
         repository.allClients,
@@ -1037,7 +1040,7 @@ class JobSiteViewModel(
             allChangeOrders = changeOrders,
             allInvoices = invoices
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val estimateTemplatesFlow = combine(
         repository.allTemplates,
@@ -1051,7 +1054,7 @@ class JobSiteViewModel(
             priceBook = priceBook,
             settings = settings
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val directoryAndTemplatesFlow = combine(
         clientsSummaryFlow,
@@ -5601,57 +5604,51 @@ class JobSiteViewModel(
             val settings = uiState.value.settings
             val found = aiService.findAtLowes(name, line.unit, settings.cleanZipCode, settings.formattedCityStateZip)
             val sure = found.sureFor(name)
-            if (sure != null) {
+            val priceBook = repository.getPriceBookSnapshot()
+            // Without a price there's still something to fill in, so the box stays up
+            if (sure != null && (sure.price > 0.0 || StoreNumbers.currentPrice(sure.itemNumber, priceBook, System.currentTimeMillis()) != null)) {
                 useLowesItem(line, sure)
             } else {
-                _lowesFind.value = LowesFindUi(line, name, found)
+                val rows = found.candidates.mapNotNull { c -> PriceBookMatcher.findByNumber(c.itemNumber, priceBook)?.let { c.itemNumber to it } }.toMap()
+                _lowesFind.value = LowesFindUi(line, name, found, rows)
             }
         }
     }
 
-    /** Puts a found Lowe's item on the line, its Price Book item and the other drafts that use it. */
-    fun useLowesItem(line: EstimateLineItemEntity, item: LowesCandidate) {
+    /**
+     * Puts a found Lowe's item on the line, its Price Book item and the other drafts that use it. [typedPrice] is what
+     * the contractor saw at the store, so it beats every other price.
+     */
+    fun useLowesItem(line: EstimateLineItemEntity, found: LowesCandidate, typedPrice: Double? = null) {
         _lowesFind.value = null
         viewModelScope.launch {
-            // The line may have been changed or deleted during the search
-            val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
-            if (now.clientItemNumber != null || isQuoteLocked(line.estimateId)) return@launch
-            val ownId = PriceBookIdNormalizer.normalize(now.matchedSkuCode.orEmpty())
-            val priceBook = repository.getPriceBookSnapshot()
-            val bookPrice = StoreNumbers.currentPrice(item.itemNumber, priceBook, System.currentTimeMillis())
-            val searchPrice = if (bookPrice != null) 0.0 else item.price
-            var number = item.itemNumber
-            val name = DoorHand.named(now.itemName, item.title)
-            if (DoorHand.isPrehung(name) || DoorHand.of(item.title) != null) {
-                // The Price Book item and the other drafts may be for the other hand, so this door gets a row of its own
-                val picked = StagedScopeReviewItem(
-                    draftId = "door", category = now.category, itemName = name, qty = now.qty, unit = now.unit, wastePct = 0.0,
-                    unitMaterialCost = searchPrice.takeIf { it > 0.0 } ?: now.unitMaterialCost, laborHours = now.laborHours,
-                    priceSource = if (searchPrice > 0.0) ScopePriceSource.LOCAL_WEB else ScopePriceSource.AI_ESTIMATE, lowesItemNumber = number, pickedAtLowes = true
-                )
-                val changes = StoreNumbers.bookChanges(listOf(picked), priceBook, System.currentTimeMillis())
-                number = StoreNumbers.lineNumber(picked, changes.links) ?: number
-                val save = changes.save.filter { it.unitCost > 0.0 }
-                if (save.isNotEmpty() && changes.renumbered.isEmpty()) {
-                    repository.upsertPriceBookItems(save)
-                    runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(save) }
+            // Saved in one go off the main thread: every separate save redraws the quote and refigures every job
+            val put = withContext(Dispatchers.Default) {
+                repository.runInTransaction {
+                    // The line may have been changed or deleted during the search
+                    val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@runInTransaction null
+                    if (now.clientItemNumber != null || isQuoteLocked(line.estimateId)) return@runInTransaction null
+                    val put = StoreNumbers.putOnLine(now, found, typedPrice, repository.getPriceBookSnapshot(), System.currentTimeMillis())
+                    repository.upsertPriceBookItems(put.save)
+                    repository.renumberPriceBookItems(put.renumbered)
+                    propagatePriceBookUpdatesToDrafts(put.save)
+                    repository.updateLineItem(put.line)
+                    put
                 }
-            } else if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
-                val found = PriceLookupResult(ownId, StoreNumbers.productName(now.itemName), searchPrice, item.title, now.unit, null, item.itemNumber)
-                val changes = StoreNumbers.refreshed(listOf(found), emptyMap(), priceBook, System.currentTimeMillis())
-                number = changes.renumbered[ownId] ?: number
-                repository.upsertPriceBookItems(changes.save)
-                repository.renumberPriceBookItems(changes.renumbered)
-                propagatePriceBookUpdatesToDrafts(changes.save)
-                runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(changes.save) }
-            }
-            val fresh = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
-            repository.updateLineItem(fresh.copy(itemName = DoorHand.named(fresh.itemName, item.title), matchedSkuCode = number, unitMaterialCost = bookPrice ?: item.price.takeIf { it > 0.0 } ?: fresh.unitMaterialCost))
+            } ?: return@launch
+            val number = put.line.matchedSkuCode
+            val price = EstimateCalculator.formatCurrency(put.line.unitMaterialCost)
             _snackbarEvents.tryEmit(
-                if (bookPrice != null) "Lowe's #$number is on, with your Price Book's price."
-                else if (item.price > 0.0) "Lowe's #$number is on. Check the price against your store."
-                else "Lowe's #$number is on. It didn't show a price, so check that yourself."
+                when (put.priceFrom) {
+                    StoreNumbers.PriceFrom.TYPED -> "Lowe's #$number is on at $price."
+                    StoreNumbers.PriceFrom.PRICE_BOOK -> "Lowe's #$number is on, with your Price Book's price."
+                    StoreNumbers.PriceFrom.SEARCH -> "Lowe's #$number is on. Check the price against your store."
+                    StoreNumbers.PriceFrom.BEFORE -> "Lowe's #$number is on. Lowe's didn't show a price, so " +
+                        if (put.line.unitMaterialCost > 0.0) "$price is not theirs. Check it." else "it still needs one."
+                }
             )
+            // Last, so a slow connection doesn't hold up the quote
+            if (put.save.isNotEmpty()) runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(put.save) }
         }
     }
 
@@ -5739,6 +5736,7 @@ class JobSiteViewModel(
             val charged = lines.map { l -> cushions[l.estimateId]?.let { l.copy(laborHours = it.charged(l.id, l.laborHours)) } ?: l }
             LaborInsightsCalculator.estimatedLabor(charged, changeOrders).groupBy { it.estimateId }.mapValues { (_, items) -> items.sumOf { it.laborHours } }
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** Estimated labor hours per estimate (sum of its line items' labor hours, without the cushion). */
@@ -5748,11 +5746,12 @@ class JobSiteViewModel(
                 .groupBy { it.estimateId }
                 .mapValues { (_, items) -> items.sumOf { it.laborHours } }
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** Labor actual-vs-estimate patterns by trade category, from jobs marked Completed. */
     val laborInsights: StateFlow<LaborInsightsSummary> = combine(
-        combine(repository.allLineItems, repository.allChangeOrders, LaborInsightsCalculator::estimatedLabor),
+        combine(repository.allLineItems, repository.allChangeOrders, LaborInsightsCalculator::estimatedLabor).flowOn(Dispatchers.Default),
         laborEntries,
         uiState.map { st ->
             st.allEstimateSummaries

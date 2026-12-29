@@ -56,8 +56,20 @@ object OldPrices {
 
     private fun why(item: PriceBookItemEntity, nowMs: Long): String =
         if (AI_GUESS_NOTE in item.sourceNote) "AI guess, never looked up"
+        else if (NO_LOWES_PRICE in item.sourceNote) "Lowe's didn't show a price, so it's still the one from before"
         else if (StarterPriceBook.NEVER_CHECKED in item.sourceNote) "came with the app, never checked"
         else "price is ${(nowMs - item.lastUpdated) / 86_400_000L} days old"
+
+    /** Lines with a Lowe's Item # whose price never came from Lowe's, and why. For the quote card, never the client's copy. */
+    fun notFromLowes(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long): Map<Long, String> {
+        val unchecked = priceBook.filter { it.unitCost > 0.0 && (AI_GUESS_NOTE in it.sourceNote || NO_LOWES_PRICE in it.sourceNote) }.associateBy { it.lowes_item_number }
+        return lines.filter { it.clientItemNumber != null }.mapNotNull { line ->
+            unchecked[line.matchedSkuCode]?.takeIf { abs(it.unitCost - line.unitMaterialCost) < 0.005 }?.let { line.id to why(it, nowMs) }
+        }.toMap()
+    }
+
+    /** Saved on a Price Book item that got its Lowe's Item # but kept its earlier price, because Lowe's didn't show one. */
+    const val NO_LOWES_PRICE = "no Lowe's price yet"
 
     /** Saved on a Price Book item whose price the AI made up. */
     const val AI_GUESS_NOTE = "AI price estimate"

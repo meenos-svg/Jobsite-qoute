@@ -764,7 +764,9 @@ class JobSiteRepository(
                 priceBook = updatedBookItems
             )
             if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || hasStoreNumber || line.matchedSkuCode == match.lowes_item_number)) {
-                updateLineItem(line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number))
+                // Saving a line that didn't change would still redraw every screen
+                val updated = line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number)
+                if (updated != line) updateLineItem(updated)
             }
         }
     }
