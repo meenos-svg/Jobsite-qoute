@@ -298,6 +298,7 @@ internal fun AiScopeReviewItemCard(
                         )
                     }
                 }
+                CopyItemNumber(item.matchedSkuCode ?: item.lowesItemNumber)
 
                 IconButton(
                     onClick = { showPresetsAndNotes = !showPresetsAndNotes },

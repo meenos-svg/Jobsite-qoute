@@ -35,6 +35,7 @@ class JobSiteRepository(
     val noExtraWork = NoExtraWork(context)
     val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
+    val googlePrices = GooglePrices(context)
     val hoursOkayed = HoursOkayed(context)
     val roomPace = RoomPaceStore(context)
     val keptLines = KeptLines(context)
@@ -179,6 +180,7 @@ class JobSiteRepository(
         noExtraWork.clearAll()
         unsentHours.clearAll()
         notDuplicates.clearAll()
+        googlePrices.clearAll()
         hoursOkayed.clearAll()
         roomPace.clearAll()
         keptLines.clearAll()
@@ -759,6 +761,7 @@ class JobSiteRepository(
         val estimate = estimateDao.getEstimateById(estimateId) ?: return
         if (!estimate.takesPriceBookUpdates) return
         for (line in getLineItemsSnapshot(estimateId)) {
+            val googleDate = GooglePrices.dateOf(line, googlePrices.marks.value)
             // A line with a store number only takes that number's price, never one from an item with a similar name
             val hasStoreNumber = line.clientItemNumber != null
             val match = if (hasStoreNumber) PriceBookMatcher.findByNumber(line.matchedSkuCode, updatedBookItems) else PriceBookMatcher.findBestMatch(
@@ -767,11 +770,29 @@ class JobSiteRepository(
                 skuHint = line.matchedSkuCode,
                 priceBook = updatedBookItems
             )
+            // Google's price is newer than what the Price Book had, so an older Price Book price doesn't undo it
+            if (googleDate != null && match != null && match.lastUpdated <= googleDate) continue
             if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || hasStoreNumber || line.matchedSkuCode == match.lowes_item_number)) {
-                updateLineItem(line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number))
+                // Saving a line that didn't change would still redraw every screen
+                val updated = line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number)
+                if (updated != line) updateLineItem(updated)
             }
         }
     }
+
+    /** Puts looked-over lookup results on a draft in one go. Null when the quote is locked or gone. */
+    suspend fun putLookupOnQuote(estimateId: Long, rows: List<com.example.domain.QuoteLookup.Row>, nowMs: Long): com.example.domain.QuoteLookup.Changes? =
+        database.withTransaction {
+            if (estimateDao.getEstimateById(estimateId)?.takesPriceBookUpdates != true) return@withTransaction null
+            val changes = com.example.domain.QuoteLookup.apply(rows, getLineItemsSnapshot(estimateId), getPriceBookSnapshot(), nowMs)
+            upsertPriceBookItems(changes.save)
+            renumberPriceBookItems(changes.renumbered)
+            applyPriceBookUpdatesToDrafts(changes.save)
+            // Last, so nothing above can put the old price back
+            changes.lines.forEach { updateLineItem(it) }
+            googlePrices.add(changes.fromGoogle, nowMs)
+            changes
+        }
 
     /** Moves Price Book items from their CUSTOM-XXXX code to the Lowe's Item # found for them, on every draft that has them. */
     suspend fun renumberPriceBookItems(newNumbers: Map<String, String>) {

@@ -875,6 +875,7 @@ fun FieldScopeSummaryView(
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
+                                                CopyItemNumber(resolvedItemId)
                                             }
                                             if (item.laborHours > 0.0) {
                                                 Text(
@@ -1073,6 +1074,7 @@ fun FieldScopeSummaryView(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
+                                            CopyItemNumber(coItemId)
                                         }
                                         Text(
                                             text = metaParts.joinToString(" • "),

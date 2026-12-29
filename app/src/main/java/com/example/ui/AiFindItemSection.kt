@@ -243,14 +243,18 @@ fun AiFindItemSection(
                     .testTag("ai_find_store_badge")
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = when {
-                            isLowes && found.lowesItemNumber.isNotBlank() -> "Found at Lowe's • Item #${found.lowesItemNumber}"
-                            isLowes -> "Found at Lowe's"
-                            else -> "Not at Lowe's • Priced from ${found.store.label}"
-                        },
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = when {
+                                isLowes && found.lowesItemNumber.isNotBlank() -> "Found at Lowe's • Item #${found.lowesItemNumber}"
+                                isLowes -> "Found at Lowe's"
+                                else -> "Not at Lowe's • Priced from ${found.store.label}"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isLowes) CopyItemNumber(found.lowesItemNumber)
+                    }
                     if (found.standardSpec.isNotBlank()) {
                         Text(
                             text = found.standardSpec,

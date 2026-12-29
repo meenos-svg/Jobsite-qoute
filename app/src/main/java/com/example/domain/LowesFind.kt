@@ -34,6 +34,7 @@ data class LowesFind(
         val lowesPages = pages.filter { isLowes(it.url) }
         return when {
             error != null -> "The search didn't work: $error"
+            sure?.let { DoorHand.of(it.title) == null } == true -> "This is the one at Lowe's."
             sure != null -> "Left and right hand are different items. Make sure this one matches the swing."
             candidates.any { it.confirmed } -> "More than one Lowe's item fits. Pick yours."
             candidates.isNotEmpty() -> "It came back with a number, but nothing shows it came from Lowe's. Check it before you use it."
@@ -60,7 +61,8 @@ data class LowesFind(
             Regex("""^https?://([a-z0-9-]+\.)*lowes\.com(/|$)""", RegexOption.IGNORE_CASE).containsMatchIn(url)
 
         /** Reads the answer. A number is confirmed when its own Lowe's page was really opened, or, if no pages were tried, when the search listed Lowe's. */
-        fun parse(json: String, queries: List<String>, sources: List<GroundingSource>, pages: List<PageRead>): LowesFind {
+        fun parse(json: String, queries: List<String>, sources: List<GroundingSource>, pages: List<PageRead>, links: Map<String, String> = emptyMap()): LowesFind {
+            if (links.isNotEmpty()) return parse(withRealLinks(json, links), queries, sources, pages.map { it.copy(url = links[it.url] ?: it.url) })
             val root = runCatching { JSONObject(json) }.getOrElse {
                 return LowesFind(queries = queries, sources = sources, pages = pages, error = "the answer came back garbled (\"${json.trim().take(80)}\")")
             }
@@ -71,6 +73,28 @@ data class LowesFind(
             }
             return LowesFind(candidates, rejected, queries, sources, pages, root.optString("note").trim())
         }
+
+        private const val GOOGLE_LINK = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+
+        /** Google hands back search results as links of its own that only forward to the store's page. */
+        fun isGoogleLink(url: String): Boolean = url.startsWith(GOOGLE_LINK)
+
+        /** The Google links in an answer, which have to be followed before anyone can tell whose pages they are. */
+        fun googleLinks(json: String, pages: List<PageRead>): List<String> {
+            val products = runCatching { JSONObject(json).optJSONArray("products") }.getOrNull()
+            val listed = (0 until (products?.length() ?: 0)).mapNotNull { products?.optJSONObject(it)?.optString("url")?.trim() }
+            return (pages.map { it.url } + listed).filter(::isGoogleLink).distinct()
+        }
+
+        private fun withRealLinks(json: String, links: Map<String, String>): String = runCatching {
+            val root = JSONObject(json)
+            val products = root.optJSONArray("products")
+            for (i in 0 until (products?.length() ?: 0)) {
+                val product = products?.optJSONObject(i) ?: continue
+                links[product.optString("url").trim()]?.let { product.put("url", it) }
+            }
+            root.toString()
+        }.getOrDefault(json)
 
         private fun pageId(url: String) = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
 

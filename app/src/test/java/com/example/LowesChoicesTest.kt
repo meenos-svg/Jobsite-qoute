@@ -77,7 +77,7 @@ class LowesChoicesTest {
         val item = look(door, choices = bothHands)
         val (l, r) = item.lowesChoices
         val pickedRight = StoreNumbers.pick(item, r, emptyList(), now)
-        assertEquals(Triple("17630", 129.0, "$door, Right Hand"), Triple(pickedRight.lowesItemNumber, pickedRight.unitMaterialCost, pickedRight.itemName))
+        assertEquals(Triple("17630", 129.0, right), Triple(pickedRight.lowesItemNumber, pickedRight.unitMaterialCost, pickedRight.itemName))
         assertEquals(listOf(l), pickedRight.otherLowesChoices)
         val noPrice = StoreNumbers.pick(item, l, emptyList(), now)
         assertEquals("no price shown: his stays, flagged", 100.0, noPrice.unitMaterialCost, 0.0)
@@ -93,7 +93,7 @@ class LowesChoicesTest {
         val item = look(door, choices = bothHands)
         val (l, r) = item.lowesChoices
         val again = StoreNumbers.pick(StoreNumbers.pick(item, r, emptyList(), now), l, emptyList(), now)
-        assertEquals(Triple("957426", 100.0, "$door, Left Hand"), Triple(again.lowesItemNumber, again.unitMaterialCost, again.itemName))
+        assertEquals(Triple("957426", 100.0, left), Triple(again.lowesItemNumber, again.unitMaterialCost, again.itemName))
         assertEquals(ScopePriceSource.AI_ESTIMATE, again.priceSource)
     }
 
