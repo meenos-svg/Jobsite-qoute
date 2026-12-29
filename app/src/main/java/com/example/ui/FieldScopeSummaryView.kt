@@ -316,6 +316,9 @@ fun FieldScopeSummaryView(
     onUpdateChangeOrder: ((co: ChangeOrderEntity, title: String, reasonNote: String, items: List<ChangeOrderItem>, status: ChangeOrderStatus, photoIds: List<String>) -> Unit)? = null,
     onToggleChangeOrderStatus: ((co: ChangeOrderEntity, newStatus: ChangeOrderStatus) -> Unit)? = null,
     onDeleteChangeOrder: ((co: ChangeOrderEntity) -> Unit)? = null,
+    /** A change order to open for review, such as one tapped on Home. */
+    focusedChangeOrderId: Long? = null,
+    onFocusedChangeOrderHandled: () -> Unit = {},
     /** Saves corrected site notes. Null hides the Edit button (crew, or a closed-out job). */
     onEditSiteNotes: ((String) -> Unit)? = null,
     /** Saves a corrected scope narrative. Null hides the Edit button. */
@@ -921,7 +924,7 @@ fun FieldScopeSummaryView(
             onToggleChangeOrderStatus != null && onDeleteChangeOrder != null
         ) {
             val showFieldChangeOrders = estimate.estimateStatus().isActiveJob ||
-                (estimate.estimateStatus() == EstimateStatus.COMPLETED && changeOrdersSummary.hasChangeOrders)
+                changeOrdersSummary.hasChangeOrders
             if (showFieldChangeOrders) {
                 FoldRow(
                     Icons.AutoMirrored.Filled.ReceiptLong, "Change orders",
@@ -929,7 +932,7 @@ fun FieldScopeSummaryView(
                         if (changeOrdersSummary.hasPendingChangeOrders) "${changeOrdersSummary.pendingCount} waiting for an answer" else null,
                         if (changeOrdersSummary.hasApprovedChangeOrders) "${changeOrdersSummary.approvedCount} approved" else null
                     ).joinToString(", ").ifBlank { if (changeOrdersSummary.hasAnyChangeOrders) "${changeOrdersSummary.totalCount} on this job" else "None yet" },
-                    "scope_row_change_orders", startOpen = changeOrdersSummary.hasPendingChangeOrders && isAdmin, key = estimate.id
+                    "scope_row_change_orders", startOpen = changeOrdersSummary.hasPendingChangeOrders && isAdmin, key = estimate.id, openWhen = focusedChangeOrderId
                 ) {
                     ChangeOrdersCard(
                         estimateId = estimate.id,
@@ -937,7 +940,9 @@ fun FieldScopeSummaryView(
                         settings = settings,
                         priceBook = priceBook,
                         isAdmin = isAdmin,
-                        allowCreateAndEdit = estimate.estimateStatus().isActiveJob,
+                        allowCreateAndEdit = estimate.estimateStatus().isActiveJob || (isAdmin && changeOrdersSummary.hasPendingChangeOrders),
+                        focusedChangeOrderId = focusedChangeOrderId,
+                        onFocusedChangeOrderHandled = onFocusedChangeOrderHandled,
                         testTagPrefix = "field_scope",
                         crewCostPerHour = crewCostPerHour,
                         jobPhotos = photos,

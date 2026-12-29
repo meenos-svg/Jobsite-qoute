@@ -21,10 +21,13 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ChangeOrderEntity
+import com.example.data.ChangeOrderStatus
 import com.example.data.CompanyRoles
 import com.example.data.DeckPlanStore
 import com.example.data.EstimateEntity
 import com.example.data.EstimateLineItemEntity
+import com.example.data.EstimateStatus
 import com.example.data.GeminiAiService
 import com.example.data.JobSiteDatabase
 import com.example.data.JobSiteRepository
@@ -288,6 +291,48 @@ class EstimateScreenTest {
             picture("tab-$tab")
         }
         listOf("nav_tab_price_book", "nav_tab_profit_loss").forEach(::gone)
+    }
+
+    @Test
+    fun homeShowsJobsFirstAndOpensAChangeOrderToAnswer() {
+        start()
+        runBlocking {
+            repo.upsertEstimateFromCloud(EstimateEntity(id = 2, projectTitle = "Deck repair", clientName = "Another client", jobAddress = "8 Example St", status = EstimateStatus.WON_IN_PROGRESS.wireValue, updatedAt = System.currentTimeMillis()))
+            db.changeOrderDao().insertChangeOrder(ChangeOrderEntity(id = 9, estimateId = 2, coNumber = "CO-1", title = "Replace two joists", status = ChangeOrderStatus.PENDING_APPROVAL.wireValue))
+        }
+        goTo("hub")
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithTag("hub_request_9").fetchSemanticsNodes().isNotEmpty() }
+        picture("home")
+        rule.onNodeWithTag("hub_active_job_card_2").assertIsDisplayed()
+        assertTrue(top("hub_active_job_card_2") < top("hub_daily_log"))
+        assertTrue(top("hub_daily_log") < top("hub_request_9"))
+        rule.onNodeWithTag("hub_photo_button").performClick()
+        rule.onNodeWithTag("hub_photo_job_2").assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithTag("hub_note_button").performClick()
+        rule.onNodeWithTag("hub_save_note_button").assertIsNotEnabled()
+        popupPicture("home-note")
+        rule.onNodeWithTag("hub_note_job").performClick()
+        rule.onNodeWithTag("hub_note_job_2").performClick()
+        rule.onNodeWithTag("hub_quick_note_input").performTextInput("Bring the long ladder")
+        rule.onNodeWithTag("hub_save_note_button").performClick()
+        rule.waitUntil(10_000) { idle(); runBlocking { repo.getPendingQuickNotes(2) }.any { it.noteText == "Bring the long ladder" } }
+        rule.onNodeWithTag("hub_request_9").performClick()
+        rule.waitUntil(10_000) { idle(); vm.focusedChangeOrderTarget.value == null }
+        assertEquals(AppTab.ESTIMATE, vm.uiState.value.selectedTab)
+        assertEquals(2L, vm.uiState.value.activeEstimate?.id)
+        rule.onNodeWithTag("scope_words").assertExists()
+        popupPicture("home-change-order")
+    }
+
+    @Test
+    fun aJumpToTheScopeFromThePreviewLandsThere() {
+        start()
+        vm.selectTab(AppTab.PROPOSAL)
+        rule.waitForIdle()
+        rule.runOnUiThread { vm.jumpToFieldScopeSummary() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("scope_words").assertIsDisplayed()
     }
 
     @Test

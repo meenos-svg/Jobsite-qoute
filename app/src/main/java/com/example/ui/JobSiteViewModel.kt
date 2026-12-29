@@ -125,6 +125,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -505,8 +506,9 @@ class JobSiteViewModel(
     /** Snackbars with an "Undo" action (e.g. after deleting a line item). */
     val undoSnackbarEvents: SharedFlow<UndoSnackbarEvent> = _undoSnackbarEvents.asSharedFlow()
 
-    private val _openScopeSectionEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val openScopeSectionEvents: SharedFlow<Unit> = _openScopeSectionEvents.asSharedFlow()
+    // Holds the ask until the Estimate screen is up to take it; it isn't yet when the ask comes from Preview
+    private val _openScopeSectionEvents = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    val openScopeSectionEvents: Flow<Unit> = _openScopeSectionEvents.receiveAsFlow()
 
     private val _openQuoteSectionEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val openQuoteSectionEvents: SharedFlow<Unit> = _openQuoteSectionEvents.asSharedFlow()
@@ -1220,18 +1222,18 @@ class JobSiteViewModel(
 
     fun jumpToFieldScopeSummary() {
         _selectedTab.value = AppTab.ESTIMATE
-        _openScopeSectionEvents.tryEmit(Unit)
+        _openScopeSectionEvents.trySend(Unit)
     }
 
     /**
      * Admin-only shortcut from the Jobs dropdown Pending Change Order Requests section:
-     * switches to the request's job, opens the Hub tab, and targets that exact
+     * switches to the request's job, opens its Scope tab, and targets that exact
      * Change Order so the admin can scroll to it and review/approve immediately.
      */
     fun openChangeOrderForReview(estimateId: Long, changeOrderId: Long) {
         if (!requireAdminPermission("review and approve change order requests")) return
         switchEstimate(estimateId)
-        _selectedTab.value = AppTab.HUB
+        _selectedTab.value = AppTab.ESTIMATE
         _focusedChangeOrderTarget.value = PendingChangeOrderFocus(
             estimateId = estimateId,
             changeOrderId = changeOrderId
@@ -1608,7 +1610,7 @@ class JobSiteViewModel(
                 _pendingScopeReview.value = PendingScopeReviewSession(
                     targetEstimateId = resolvedEstimateId,
                     targetEstimateTitle = targetLabel,
-                    sourceLabel = "Hub Quick Note",
+                    sourceLabel = "Note",
                     existingLineCount = existingLines.size,
                     items = stagedItems,
                     commitMode = ScopeCommitMode.APPEND,

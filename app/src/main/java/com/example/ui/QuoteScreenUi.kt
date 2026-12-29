@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -311,8 +312,9 @@ internal fun NoticeRow(text: String, tag: String, onClick: () -> Unit) {
 
 /** A plain row that opens its own details under it, for the Scope tab. */
 @Composable
-internal fun FoldRow(icon: ImageVector, title: String, summary: String, tag: String, startOpen: Boolean = false, key: Any? = null, content: @Composable () -> Unit) {
+internal fun FoldRow(icon: ImageVector, title: String, summary: String, tag: String, startOpen: Boolean = false, key: Any? = null, openWhen: Any? = null, content: @Composable () -> Unit) {
     var open by rememberSaveable(key) { mutableStateOf(startOpen) }
+    LaunchedEffect(openWhen) { if (openWhen != null) open = true }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 56.dp).testTag(tag),

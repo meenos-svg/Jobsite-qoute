@@ -315,8 +315,8 @@ fun JobSiteApp(
                                 state.selectedTab.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("header_title")
                             )
-                            // These three have parts that work on the open job, so they say which one it is
-                            if (state.selectedTab in listOf(AppTab.HUB, AppTab.PRICE_BOOK, AppTab.PROPOSAL)) state.activeEstimate?.let {
+                            // These two work on the open job, so they say which one that is
+                            if (state.selectedTab in listOf(AppTab.PRICE_BOOK, AppTab.PROPOSAL)) state.activeEstimate?.let {
                                 Text(
                                     "Open job: ${it.projectTitle.ifBlank { "Untitled Estimate" }}", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -493,7 +493,6 @@ fun JobSiteApp(
                                         viewModel.switchEstimate(id)
                                         viewModel.selectTab(AppTab.ESTIMATE)
                                     },
-                                    onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) },
                                     onOpenDailyLog = { showDailyLog = true }
                                 )
                                 AppTab.ESTIMATE -> EstimateTabScreen(
@@ -555,7 +554,6 @@ fun JobSiteApp(
                                             viewModel.switchEstimate(id)
                                             viewModel.selectTab(AppTab.ESTIMATE)
                                         },
-                                        onJumpToEstimateTab = { viewModel.selectTab(AppTab.ESTIMATE) },
                                     onOpenDailyLog = { showDailyLog = true }
                                     )
                                 }

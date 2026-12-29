@@ -315,6 +315,9 @@ fun EstimateTabScreen(
         }
     }
 
+    val changeOrderToOpen by viewModel.focusedChangeOrderTarget.collectAsState()
+    LaunchedEffect(changeOrderToOpen) { if (isAdmin && changeOrderToOpen != null) activeSection = EstimateWorkspaceSection.SCOPE }
+
     LaunchedEffect(viewModel, isAdmin) {
         viewModel.openQuoteSectionEvents.collect {
             if (isAdmin) {
@@ -644,6 +647,8 @@ fun EstimateTabScreen(
                                 onDeleteChangeOrder = { co ->
                                     viewModel.deleteChangeOrder(co)
                                 },
+                                focusedChangeOrderId = changeOrderToOpen?.takeIf { it.estimateId == activeEstimate?.id }?.changeOrderId,
+                                onFocusedChangeOrderHandled = { changeOrderToOpen?.let { viewModel.consumeFocusedChangeOrderTarget(it.requestToken) } },
                                 // Same rule as the Quote tab's scope box: admins only, not on closed-out jobs
                                 onEditSiteNotes = if (canEditDetails) {
                                     { updated ->
