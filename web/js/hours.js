@@ -1,0 +1,121 @@
+// Worker hours: the week by worker and job, and what each punch's location record says. No Firebase in here, so it can be
+// tested. The phone app's copy is domain/WorkerHours.kt.
+import { laborHours } from './calc.js';
+
+const HOUR_MS = 3600000;
+export const ADDED_NOTE = 'Added manually';
+
+/** Midnight on the Sunday `weeks` away from the week holding ms. */
+export function weekStart(ms, weeks = 0) {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay() + weeks * 7).getTime();
+}
+
+/** The seven midnights of the week, plus the one that ends it. */
+export function dayStarts(startMs) {
+  const d = new Date(startMs);
+  return Array.from({ length: 8 }, (_, i) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + i).getTime());
+}
+
+const groupBy = (list, key) => list.reduce((m, x) => m.set(key(x), [...(m.get(key(x)) || []), x]), new Map());
+const byText = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+
+/** Finished hours by worker and job. A punch counts on the day it started; a running clock isn't counted yet. */
+export function weekHours(entries, startMs, jobTitle) {
+  const days = dayStarts(startMs);
+  const inWeek = entries.filter((l) => l.startedAtMs >= days[0] && l.startedAtMs < days[7]);
+  return [...groupBy(inWeek, (l) => l.workerUid)].map(([uid, mine]) => {
+    const done = mine.filter((l) => l.endedAtMs > 0);
+    const jobs = [...groupBy(done, (l) => l.estimateLocalId)].map(([jobId, list]) => {
+      const perDay = Array.from({ length: 7 }, (_, i) => list
+        .filter((l) => l.startedAtMs >= days[i] && l.startedAtMs < days[i + 1]).reduce((a, l) => a + laborHours(l), 0));
+      return { jobId, title: jobTitle(jobId), days: perDay, total: perDay.reduce((a, h) => a + h, 0), entries: [...list].sort((a, b) => a.startedAtMs - b.startedAtMs) };
+    }).sort((a, b) => byText(a.title, b.title));
+    const latest = mine.reduce((a, l) => (l.startedAtMs > a.startedAtMs ? l : a));
+    return {
+      uid, name: latest.workerName || 'Crew', jobs, total: jobs.reduce((a, j) => a + j.total, 0), running: mine.find((l) => !(l.endedAtMs > 0)) || null,
+    };
+  }).sort((a, b) => byText(a.name, b.name));
+}
+
+/** A leading = + - @ would run as a formula in Excel, so it gets an apostrophe. */
+function csvCell(raw) {
+  const v = /^[=+\-@]/.test(String(raw)) ? `'${raw}` : String(raw);
+  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+export function hoursCsv(week, startMs) {
+  const head = ['Worker', 'Job', ...dayStarts(startMs).slice(0, 7).map((d) => {
+    const x = new Date(d);
+    return `${x.toLocaleDateString('en-US', { weekday: 'short' })} ${x.getMonth() + 1}/${x.getDate()}`;
+  }), 'Total'];
+  const rows = week.flatMap((w) => w.jobs.map((j) => [w.name, j.title, ...j.days.map((h) => h.toFixed(2)), j.total.toFixed(2)]));
+  return [head, ...rows].map((r) => `${r.map(csvCell).join(',')}\r\n`).join('');
+}
+
+/** Who a punch belongs to when the person has no account: the same typed name is the same worker. */
+export const workerIdForName = (name) => `name:${String(name).trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 100)}`;
+
+/** Start and end for hours typed in for a day, or null when the day hasn't had that many hours yet. */
+export function typedSpan(dayStartMs, hours, nowMs) {
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 24) return null;
+  const length = Math.floor(hours * HOUR_MS);
+  const start = Math.min(dayStartMs + 7 * HOUR_MS, Math.min(dayStartMs + 24 * HOUR_MS, nowMs) - length);
+  return start < dayStartMs ? null : { start, end: start + length };
+}
+
+// ---------------- where a punch was made ----------------
+
+export function milesBetween(a, b) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 3958.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const METERS_PER_MILE = 1609.34;
+
+/**
+ * Is the phone at the job? The GPS's own error comes off first. An address the map only knows by its street gets a mile,
+ * because the point it gives can be anywhere along the road. miles is null when there's nothing to compare.
+ */
+export function siteCheck(here, site) {
+  if (!here || !site) return { miles: null, away: false };
+  const miles = milesBetween(here, site);
+  return { miles, away: miles - (here.accuracyM || 0) / METERS_PER_MILE > (site.exact ? 0.25 : 1) };
+}
+
+export const formatMiles = (m) => (m < 0.1 ? 'under 0.1 mi' : `${m < 10 ? m.toFixed(1) : Math.round(m)} mi`);
+
+const clock = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+/**
+ * What the office should know about a punch, from the clock-in page's records. Workers can't change those records, so a
+ * time or job that was changed afterward shows here. warn marks the ones worth a question.
+ */
+export function punchNotes(entry, records) {
+  const mine = records.filter((r) => r.laborLocalId === entry.localId);
+  if (!mine.length) return [{ text: 'No location: not made on the clock-in page', warn: false }];
+  const notes = [];
+  [['in', 'In', entry.startedAtMs], ['out', 'Out', entry.endedAtMs]].forEach(([kind, label, time]) => {
+    const r = mine.find((x) => x.kind === kind);
+    if (!r) {
+      if (time > 0) notes.push({ text: `${label}: no location, typed in later`, warn: true });
+      return;
+    }
+    const point = Number.isFinite(r.lat) && Number.isFinite(r.lng) ? { lat: r.lat, lng: r.lng } : null;
+    if (point) notes.push({ text: `${label}: ${r.address || 'location saved'}`, warn: false, point });
+    else notes.push({ text: `${label}: ${r.gps === 'denied' ? 'location was blocked on the phone' : 'the phone couldn\'t get a location'}`, warn: true });
+    if (r.reason) {
+      notes.push({ text: `${point ? `${Number.isFinite(r.jobMiles) ? `${formatMiles(r.jobMiles)} from the job` : 'Not at the job'}. ` : ''}They said: ${r.reason}`, warn: true });
+    } else if (point && !Number.isFinite(r.jobMiles)) notes.push({ text: `${label}: not checked against the job's address`, warn: false });
+    if (Math.abs((time || 0) - r.atMs) > 60000) notes.push({ text: `Time changed: they clocked ${kind} at ${clock(r.atMs)}`, warn: true });
+    if (kind === 'in' && r.estimateLocalId !== entry.estimateLocalId) notes.push({ text: 'Job changed after they clocked in', warn: true });
+    const sent = typeof r.createdAt?.toMillis === 'function' ? r.createdAt.toMillis() : 0;
+    const late = Math.round((sent - r.atMs) / 60000);
+    if (sent && Math.abs(late) > 10) {
+      notes.push({ text: `${label}: reached the office ${late > 0 ? `${late} min after` : `${-late} min before`} the time on it (no signal, or the phone's clock is off)`, warn: true });
+    }
+  });
+  return notes;
+}

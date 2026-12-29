@@ -83,7 +83,7 @@ tr.outdated { position: relative; }
 .dlg-form { padding: 20px 22px; display: flex; flex-direction: column; gap: 10px; }
 .dlg-form h2 { margin: 0; font-size: 18px; }
 .dlg-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-.dlg-form input, .dlg-form textarea { font: inherit; color: var(--slate); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.dlg-form input, .dlg-form textarea, .dlg-form select { font: inherit; color: var(--slate); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .dlg-form label.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--slate); }
 .dlg-form label.chk input { width: auto; }
 button.danger { color: var(--red) !important; border-color: #fca5a5 !important; }

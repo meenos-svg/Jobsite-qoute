@@ -31,6 +31,7 @@ class JobSiteRepository(
 ) {
     /** Line edits the cloud hasn't confirmed; cloud sync keeps these over its own older copy. */
     val unsentLines = UnsentLines(context)
+    val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
 
     private val estimateDao = database.estimateDao()
@@ -167,6 +168,7 @@ class JobSiteRepository(
         templateDao.deleteAllTemplates()
         settingsStore.clearActiveEstimateId()
         unsentLines.clearAll()
+        unsentHours.clearAll()
         notDuplicates.clearAll()
     }
 
@@ -1280,7 +1282,10 @@ class JobSiteRepository(
     fun scheduleClockReminder(entry: LaborEntryEntity, jobTitle: String) =
         ClockReminders.schedule(context, entry.id, jobTitle, entry.startedAt)
     fun cancelClockReminder(entryId: Long) = ClockReminders.cancel(context, entryId)
-    suspend fun deleteLaborEntry(id: Long) = laborEntryDao.deleteById(id)
+    suspend fun deleteLaborEntry(id: Long) {
+        laborEntryDao.deleteById(id)
+        unsentHours.remove(id)
+    }
 
     /** Remote entries can arrive before their estimate; skip those until the estimate syncs. */
     suspend fun upsertLaborEntryFromCloud(entry: LaborEntryEntity): Boolean =

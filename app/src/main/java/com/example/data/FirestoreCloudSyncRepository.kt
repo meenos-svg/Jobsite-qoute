@@ -1467,6 +1467,13 @@ class FirestoreCloudSyncRepository(
         )
     }
 
+    /** The latest clock-in page records (admins only), newest first. Limited because every one read is billed. */
+    fun observeClockPunches(companyId: String): Flow<List<CloudClockPunch>> =
+        companyDoc(companyId).collection("clockPunches")
+            .orderBy("atMs", com.google.firebase.firestore.Query.Direction.DESCENDING).limit(CloudClockPunch.LIMIT.toLong())
+            .snapshots()
+            .map { it.toObjects(CloudClockPunch::class.java) }
+
     suspend fun upsertLaborEntry(userId: String, companyId: String, entity: LaborEntryEntity): Result<Unit> {
         val docId = CloudDocIds.laborEntryDocId(entity.id)
         val path = "companies/$companyId/laborEntries/$docId"

@@ -169,6 +169,9 @@ fun TimeClockDialog(
     onAddPunch: (() -> Unit)?,
     onOpenJob: (() -> Unit)?,
     onDismiss: () -> Unit,
+    /** Opens the weekly hours; [seesEveryone] is false for crew, who only see their own. */
+    onShowHours: () -> Unit,
+    seesEveryone: Boolean,
     /** Filed change orders on this job, as clock tasks. */
     changeOrderTasks: List<String> = emptyList(),
     /** Files a change order form and clocks into it; null when the job can't have one. */
@@ -347,6 +350,10 @@ fun TimeClockDialog(
                         enabled = (manualHours.toDoubleOrNull() ?: 0.0) > 0.0,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Add hours") }
+                }
+
+                OutlinedButton(onClick = onShowHours, modifier = Modifier.fillMaxWidth().testTag("clock_worker_hours")) {
+                    Text(if (seesEveryone) "Worker hours by week" else "My hours by week")
                 }
 
                 HorizontalDivider()

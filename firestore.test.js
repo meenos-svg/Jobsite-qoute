@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const { serverTimestamp } = require("firebase/firestore");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -1975,6 +1976,55 @@ test("Admin-only private/ai_config BYOK isolation: only company admins can manag
   await assertSucceeds(aliceCfgRef.delete());
 });
 
+async function seedCompanyAAndMemberBob() {
+  const db = (uid) => testEnv.authenticatedContext(uid).firestore();
+  await createCompanyAsUser(db(ALICE_UID), ALICE_UID, COMPANY_A_ID, COMPANY_A_CODE, "Apex Field Builders LLC");
+  await joinCompanyAsUser(db(BOB_UID), BOB_UID, COMPANY_A_ID, COMPANY_A_CODE);
+  await createCompanyAsUser(db(CHARLIE_UID), CHARLIE_UID, COMPANY_B_ID, COMPANY_B_CODE, "Beacon Builders");
+}
 
+test("Clock-in records: workers add their own, only admins read them, and nobody can change one", async () => {
+  await seedCompanyAAndMemberBob();
+  const punches = (uid) => testEnv.authenticatedContext(uid).firestore().collection("companies").doc(COMPANY_A_ID).collection("clockPunches");
+  const punch = (extra = {}) => ({
+    companyId: COMPANY_A_ID, workerUid: BOB_UID, laborLocalId: 77, estimateLocalId: 1, kind: "in", atMs: Date.now(), gps: "ok",
+    lat: 39.63, lng: -79.95, accuracyM: 12, address: "12 High St, Morgantown, West Virginia", jobMiles: 0.02, reason: "",
+    createdAt: serverTimestamp(), ...extra,
+  });
 
+  await assertSucceeds(punches(BOB_UID).doc("lab_77_in").set(punch()));
+  await assertSucceeds(punches(BOB_UID).doc("lab_78_out").set({
+    companyId: COMPANY_A_ID, workerUid: BOB_UID, laborLocalId: 78, estimateLocalId: 1, kind: "out", atMs: Date.now(), gps: "denied",
+    reason: "I can't turn location on", createdAt: serverTimestamp(),
+  }));
 
+  // Not changed, replaced or removed by the worker, and not even changed by an admin
+  await assertFails(punches(BOB_UID).doc("lab_77_in").set(punch({ lat: 40 })));
+  await assertFails(punches(BOB_UID).doc("lab_77_in").update({ atMs: 1 }));
+  await assertFails(punches(BOB_UID).doc("lab_77_in").delete());
+  await assertFails(punches(ALICE_UID).doc("lab_77_in").update({ atMs: 1 }));
+
+  // Not for someone else, not backdated on the server's clock, not under another punch's id, not "ok" with no location
+  await assertFails(punches(BOB_UID).doc("lab_79_in").set(punch({ laborLocalId: 79, workerUid: ALICE_UID })));
+  await assertFails(punches(BOB_UID).doc("lab_79_in").set(punch({ laborLocalId: 79, createdAt: pastDate(3600000) })));
+  await assertFails(punches(BOB_UID).doc("lab_80_in").set(punch({ laborLocalId: 79 })));
+  const { lat, ...noLat } = punch({ laborLocalId: 79 });
+  await assertFails(punches(BOB_UID).doc("lab_79_in").set(noLat));
+
+  await assertFails(punches(BOB_UID).get());
+  await assertSucceeds(punches(ALICE_UID).get());
+  await assertFails(punches(CHARLIE_UID).get());
+  await assertFails(punches(CHARLIE_UID).doc("lab_79_in").set(punch({ laborLocalId: 79, workerUid: CHARLIE_UID })));
+  await assertSucceeds(punches(ALICE_UID).doc("lab_77_in").delete());
+});
+
+test("Admins add hours for a worker with no account; crew can't add someone else's", async () => {
+  await seedCompanyAAndMemberBob();
+  const labor = (uid) => testEnv.authenticatedContext(uid).firestore().collection("companies").doc(COMPANY_A_ID).collection("laborEntries");
+  const entry = (uid) => ({
+    companyId: COMPANY_A_ID, updatedByUid: uid, localId: 90, estimateLocalId: 1, workerUid: "name:mike smith", workerName: "Mike Smith",
+    startedAtMs: 1000, endedAtMs: 9000, note: "Added manually", clientUpdatedAtMs: Date.now(), createdAt: pastDate(), updatedAt: pastDate(),
+  });
+  await assertFails(labor(BOB_UID).doc("lab_90").set(entry(BOB_UID)));
+  await assertSucceeds(labor(ALICE_UID).doc("lab_90").set(entry(ALICE_UID)));
+});

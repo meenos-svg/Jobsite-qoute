@@ -349,6 +349,26 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // Where and when a clock-in page punch was made. The time in createdAt is the server's, not the phone's.
+    function isValidClockPunch(data, companyId, punchId) {
+      return data.companyId is string && data.companyId == companyId &&
+             data.workerUid is string && data.workerUid.size() >= 1 && data.workerUid.size() <= 128 &&
+             data.laborLocalId is int && data.laborLocalId >= 1 &&
+             data.estimateLocalId is int && data.estimateLocalId >= 1 &&
+             data.kind in ['in', 'out'] &&
+             punchId == 'lab_' + string(data.laborLocalId) + '_' + data.kind &&
+             data.atMs is int && data.atMs >= 0 &&
+             data.gps in ['ok', 'denied', 'unavailable'] &&
+             (data.gps != 'ok' || (data.lat is number && data.lng is number)) &&
+             (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90)) &&
+             (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180)) &&
+             (!('accuracyM' in data) || (data.accuracyM is number && data.accuracyM >= 0)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+             (!('jobMiles' in data) || (data.jobMiles is number && data.jobMiles >= 0 && data.jobMiles <= 13000)) &&
+             data.reason is string && data.reason.size() <= 300 &&
+             data.createdAt == request.time;
+    }
+
     function isValidCalendarEvent(data, companyId) {
       return data.companyId is string && data.companyId == companyId && data.companyId.size() <= 128 &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
@@ -1150,6 +1170,23 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isCompanyAdmin(companyId) && isValidId(entryId);
+      }
+
+      // --- Clock-in page records: a worker adds their own and nobody can change one, so hours edited later show up ---
+      match /clockPunches/{punchId} {
+        allow get, list: if isCompanyAdmin(companyId);
+
+        allow create: if isCompanyMember(companyId) &&
+                         isValidId(punchId) &&
+                         isValidClockPunch(incoming(), companyId, punchId) &&
+                         incoming().workerUid == request.auth.uid &&
+                         incoming().keys().hasOnly([
+                           'companyId', 'workerUid', 'laborLocalId', 'estimateLocalId', 'kind', 'atMs', 'gps',
+                           'lat', 'lng', 'accuracyM', 'address', 'jobMiles', 'reason', 'createdAt'
+                         ]);
+
+        allow update: if false;
+        allow delete: if isCompanyAdmin(companyId);
       }
 
       // --- Calendar meetings / appointments (whole company) ---

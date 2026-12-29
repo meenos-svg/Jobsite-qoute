@@ -1,0 +1,73 @@
+// Run with: TZ=America/New_York node --test web/test. The numbers match WorkerHoursTest in the phone app.
+process.env.TZ = 'America/New_York';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { weekStart, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes } from '../js/hours.js';
+
+const HOUR = 3600000;
+const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
+const punch = (uid, name, job, start, hours, breakMinutes = 0) => ({ workerUid: uid, workerName: name, estimateLocalId: job, startedAtMs: start, endedAtMs: start + hours * HOUR, breakMinutes });
+const title = (id) => (id === 1 ? 'Deck, back yard' : 'Bathroom');
+const week = at(12, 27, 0);
+
+test('the week starts Sunday and runs across New Year', () => {
+  assert.equal(weekStart(at(12, 29, 12)), week);
+  assert.equal(weekStart(week), week);
+  assert.equal(weekStart(at(1, 5, 9, 0, 2027), -1), week);
+});
+
+test('hours add up by worker, job and day', () => {
+  const w = weekHours([
+    punch('a', 'Mike', 1, at(12, 28, 7), 8.5, 30), punch('a', 'Mike', 1, at(12, 29, 7), 4), punch('a', 'Mike', 2, at(12, 29, 12), 3),
+    punch('b', 'Ann', 2, at(1, 2, 22, 0, 2027), 4), punch('b', 'Ann', 2, at(12, 26, 23), 2), punch('b', 'Ann', 2, at(1, 3, 0, 0, 2027), 2),
+    { workerUid: 'c', workerName: 'Zed', estimateLocalId: 1, startedAtMs: at(12, 29, 7), endedAtMs: 0 },
+  ], week, title);
+  assert.deepEqual(w.map((x) => [x.name, x.total, !!x.running]), [['Ann', 4, false], ['Mike', 15, false], ['Zed', 0, true]]);
+  assert.deepEqual(w[1].jobs.find((j) => j.jobId === 1).days, [0, 8, 4, 0, 0, 0, 0]);
+});
+
+test('a week with a clock change keeps its days', () => {
+  const w = weekHours([punch('a', 'Mike', 1, at(3, 9, 0, 15), 2), punch('a', 'Mike', 1, at(3, 14, 23), 1)], at(3, 8, 0), title);
+  assert.deepEqual(w[0].jobs[0].days, [0, 2, 0, 0, 0, 0, 1]);
+});
+
+test('the spreadsheet matches the phone app\'s', () => {
+  assert.equal(hoursCsv(weekHours([punch('a', '=Mike', 1, at(12, 28, 7), 8)], week, title), week),
+    'Worker,Job,Sun 12/27,Mon 12/28,Tue 12/29,Wed 12/30,Thu 12/31,Fri 1/1,Sat 1/2,Total\r\n\'=Mike,"Deck, back yard",0.00,8.00,0.00,0.00,0.00,0.00,0.00,8.00\r\n');
+});
+
+test('typed hours stay inside their day and the past', () => {
+  const day = at(12, 29, 0);
+  assert.equal(workerIdForName('Mike  Smith '), 'name:mike smith');
+  assert.deepEqual(typedSpan(day, 8, day + 48 * HOUR), { start: day + 7 * HOUR, end: day + 15 * HOUR });
+  assert.deepEqual(typedSpan(day, 8, day + 12 * HOUR), { start: day + 4 * HOUR, end: day + 12 * HOUR });
+  assert.equal(typedSpan(day, 8, day + 5 * HOUR), null);
+});
+
+test('not at the job: GPS error comes off first, and a street-only address gets more room', () => {
+  const here = { lat: 39.63, lng: -79.95, accuracyM: 20 };
+  assert.ok(Math.abs(milesBetween(here, { lat: 40.63, lng: -79.95 }) - 69.09) < 0.1);
+  const north = (miles, exact = true) => ({ lat: 39.63 + miles / 69.09, lng: -79.95, exact });
+  assert.equal(siteCheck(here, north(0.1)).away, false);
+  assert.equal(siteCheck(here, north(0.4)).away, true);
+  assert.equal(siteCheck({ ...here, accuracyM: 400 }, north(0.4)).away, false);
+  assert.equal(siteCheck(here, north(0.8, false)).away, false);
+  assert.equal(siteCheck(here, north(1.5, false)).away, true);
+  assert.deepEqual(siteCheck(here, null), { miles: null, away: false });
+});
+
+test('punch notes show the place, the answer, and anything changed afterward', () => {
+  const start = at(12, 29, 7);
+  const entry = { localId: 5, estimateLocalId: 1, startedAtMs: start, endedAtMs: start + 8 * HOUR };
+  const rec = (kind, atMs, x = {}) => ({ laborLocalId: 5, estimateLocalId: 1, kind, atMs, gps: 'ok', lat: 39.63, lng: -79.95, address: '12 High St', jobMiles: 0.02, reason: '', createdAt: { toMillis: () => atMs + 5000 }, ...x });
+  const texts = (e, r, warnOnly = true) => punchNotes(e, r).filter((n) => !warnOnly || n.warn).map((n) => n.text);
+  const good = [rec('in', start), rec('out', start + 8 * HOUR)];
+  assert.deepEqual(texts(entry, good, false), ['In: 12 High St', 'Out: 12 High St']);
+  assert.deepEqual(texts({ ...entry, startedAtMs: start - HOUR }, good), ['Time changed: they clocked in at 7:00 AM'.replace(' AM', new Date(start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).slice(4))]);
+  assert.deepEqual(texts({ ...entry, estimateLocalId: 2 }, good), ['Job changed after they clocked in']);
+  assert.deepEqual(texts(entry, [rec('in', start, { jobMiles: 3.24, reason: 'Picking up materials' }), good[1]]), ['3.2 mi from the job. They said: Picking up materials']);
+  assert.deepEqual(texts(entry, [good[0]]), ['Out: no location, typed in later']);
+  assert.match(texts(entry, [rec('in', start, { createdAt: { toMillis: () => start + HOUR } }), good[1]])[0], /60 min after/);
+  assert.match(texts(entry, [rec('in', start, { gps: 'denied', lat: undefined, lng: undefined, reason: 'I can\'t turn location on' }), good[1]])[0], /blocked/);
+  assert.deepEqual(punchNotes(entry, []).map((n) => n.warn), [false]);
+});

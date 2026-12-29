@@ -68,6 +68,8 @@ data class CloudSyncUiState(
     val currentUserId: String = "",
     val currentUserRole: String = CompanyRoles.MEMBER,
     val teamMembers: List<CloudCompanyMember> = emptyList(),
+    /** Where the crew's clock-in page punches were made. Empty for crew. */
+    val clockPunches: List<CloudClockPunch> = emptyList(),
     val isTeamActionInProgress: Boolean = false,
     val financialRecords: List<CloudCompanyFinancialRecord> = emptyList(),
     val monthlyOverheadCost: Double = 0.0,
@@ -121,6 +123,7 @@ class CloudSyncCoordinator(
     private val activeJobs = mutableListOf<Job>()
     private var financialsListenerJob: Job? = null
     private var aiConfigListenerJob: Job? = null
+    private var clockPunchesListenerJob: Job? = null
 
     @Volatile
     private var activeCustomApiKeyRaw: String? = null
@@ -217,6 +220,8 @@ class CloudSyncCoordinator(
         financialsListenerJob = null
         aiConfigListenerJob?.cancel()
         aiConfigListenerJob = null
+        clockPunchesListenerJob?.cancel()
+        clockPunchesListenerJob = null
         activeCustomApiKeyRaw = null
         onCustomApiKeyChanged(null)
         activeJobs.forEach { it.cancel() }
@@ -642,8 +647,10 @@ class CloudSyncCoordinator(
     suspend fun pushLaborEntryNow(entry: LaborEntryEntity): Result<Unit> {
         if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
         val res = cloudRepository.upsertLaborEntry(currentUserId, companyId, entry)
-        if (res.isSuccess) syncedLaborIds = syncedLaborIds + entry.id
-        else Log.w(SYNC_TAG, "Labor entry ${entry.id} not synced yet: ${res.exceptionOrNull()?.message}")
+        if (res.isSuccess) {
+            syncedLaborIds = syncedLaborIds + entry.id
+            localRepository.unsentHours.remove(entry.id)
+        } else Log.w(SYNC_TAG, "Labor entry ${entry.id} not synced yet: ${res.exceptionOrNull()?.message}")
         return res
     }
 
@@ -842,6 +849,22 @@ class CloudSyncCoordinator(
             )
         }
         return Result.success(Unit)
+    }
+
+    /** Quiet on errors: until the updated Firestore rules are published, the collection is denied. */
+    private fun updateClockPunchesListener(isAdmin: Boolean) {
+        if (isStopped || (isAdmin && clockPunchesListenerJob?.isActive == true)) return
+        clockPunchesListenerJob?.cancel()
+        clockPunchesListenerJob = null
+        if (!isAdmin) {
+            _syncState.update { if (it.clockPunches.isEmpty()) it else it.copy(clockPunches = emptyList()) }
+            return
+        }
+        clockPunchesListenerJob = scope.launch {
+            cloudRepository.observeClockPunches(companyId)
+                .catch { error -> Log.w(SYNC_TAG, "Clock-in locations unavailable: ${error.message}") }
+                .collectLatest { punches -> if (!isStopped) _syncState.update { it.copy(clockPunches = punches) } }
+        }
     }
 
     private fun updateAdminFinancialsListener(isAdmin: Boolean) {
@@ -1568,6 +1591,7 @@ class CloudSyncCoordinator(
             )
             updateAdminFinancialsListener(resolvedRole == CompanyRoles.ADMIN)
             updateAdminPrivateAiConfigListener(resolvedRole == CompanyRoles.ADMIN)
+            updateClockPunchesListener(resolvedRole == CompanyRoles.ADMIN)
             return firstError == null
         } finally {
             finishRemoteApply(250L)
@@ -1643,6 +1667,7 @@ class CloudSyncCoordinator(
                         }
                         updateAdminFinancialsListener(effectiveRole == CompanyRoles.ADMIN)
                         updateAdminPrivateAiConfigListener(effectiveRole == CompanyRoles.ADMIN)
+                        updateClockPunchesListener(effectiveRole == CompanyRoles.ADMIN)
                     }
             }
         )
@@ -1650,6 +1675,7 @@ class CloudSyncCoordinator(
         // 1c. Start admin-only private financials & private AI key listeners if currently an admin
         updateAdminFinancialsListener(_syncState.value.isAdmin)
         updateAdminPrivateAiConfigListener(_syncState.value.isAdmin)
+        updateClockPunchesListener(_syncState.value.isAdmin)
 
         // 2. Estimates real-time listener (pulls child lineItems & reflects team edits/deletes)
         activeJobs.add(
@@ -2061,9 +2087,14 @@ class CloudSyncCoordinator(
                             localRepository.deleteLaborEntry(removedId)
                             syncedLaborIds = syncedLaborIds - removedId
                         }
-                        // Catch up this user's entries logged while offline or before the rules were published
+                        // Catch up entries logged while offline or before the rules were published: this user's own, and
+                        // hours typed in here for someone else
+                        val typedForOthers = localRepository.unsentHours.ids()
                         localById.values
-                            .filter { it.id !in remoteIds && it.id !in syncedLaborIds && it.workerUid == currentUserId }
+                            .filter {
+                                it.id !in remoteIds && it.id !in syncedLaborIds &&
+                                    (it.workerUid == currentUserId || it.id in typedForOthers)
+                            }
                             .forEach { pushLaborEntryNow(it) }
                     }
             }
