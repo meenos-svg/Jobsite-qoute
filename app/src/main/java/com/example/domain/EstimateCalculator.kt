@@ -18,7 +18,9 @@ data class CalculatedLineItem(
     /** Client-facing labor price for this line (labor cost + labor markup). */
     val clientLaborTotal: BigDecimal = BigDecimal.ZERO,
     /** Client-facing materials price; always clientLineTotal - clientLaborTotal so the two add up exactly. */
-    val clientMaterialTotal: BigDecimal = clientLineTotal.subtract(clientLaborTotal)
+    val clientMaterialTotal: BigDecimal = clientLineTotal.subtract(clientLaborTotal),
+    /** The man-hours this line is charged at: the item's own hours plus the quote's cushion. */
+    val chargedHours: Double = item.laborHours
 )
 
 data class CategoryGroupSummary(
@@ -54,6 +56,7 @@ data class EstimateCalculation(
     val hiddenLineCount: Int = 0,
     val visibleLineCount: Int = 0,
     val verificationItems: List<EstimateLineItemEntity>,
+    /** The man-hours the client pays for, cushion included. */
     val totalLaborHours: Double,
     val effectiveHourlyRate: BigDecimal = BigDecimal.ZERO,
     val materialSubtotal: BigDecimal,
@@ -68,8 +71,12 @@ data class EstimateCalculation(
     /** Sum of every line's client-facing labor price (included in subtotalBeforeTax). */
     val clientLaborTotal: BigDecimal = BigDecimal.ZERO,
     /** Client price of fee lines (permits, dumpsters...) left out of the taxable amount. See [TaxRules]. */
-    val nonTaxableTotal: BigDecimal = BigDecimal.ZERO
-)
+    val nonTaxableTotal: BigDecimal = BigDecimal.ZERO,
+    /** The man-hours the work itself should take: what to compare clocked hours with. */
+    val baseLaborHours: Double = totalLaborHours
+) {
+    val cushionHours: Double get() = totalLaborHours - baseLaborHours
+}
 
 /**
  * Strictly deterministic arithmetic engine for JobSite Quote.
@@ -106,12 +113,14 @@ object EstimateCalculator {
         var materialSub = BigDecimal.ZERO
         var laborSub = BigDecimal.ZERO
         var totalHours = 0.0
+        var baseHours = 0.0
         var unpriced = 0
 
         val rawCalculatedLines = items.map { item ->
             val billedQty = computeBilledQty(item.qty, item.wastePct)
             val safeUnitCost = safeNonNegative(item.unitMaterialCost)
-            val safeHours = safeNonNegative(item.laborHours)
+            val ownHours = safeNonNegative(item.laborHours)
+            val safeHours = settings.hoursCushion.charged(item.id, ownHours)
 
             if (safeUnitCost <= 0.0 && billedQty > 0) {
                 unpriced += 1
@@ -133,6 +142,7 @@ object EstimateCalculator {
             materialSub = materialSub.add(lineMat)
             laborSub = laborSub.add(lineLab)
             totalHours += safeHours
+            baseHours += ownHours
 
             CalculatedLineItem(
                 item = item,
@@ -142,7 +152,8 @@ object EstimateCalculator {
                 lineTotal = lineTot,
                 clientLineTotal = clientLineTot,
                 clientLaborTotal = clientLineLab,
-                clientMaterialTotal = clientLineMat
+                clientMaterialTotal = clientLineMat,
+                chargedHours = safeHours
             )
         }
 
@@ -221,7 +232,7 @@ object EstimateCalculator {
                 CategoryGroupSummary(
                     category = cat,
                     itemCount = linesInCat.size,
-                    totalLaborHours = linesInCat.sumOf { safeNonNegative(it.item.laborHours) },
+                    totalLaborHours = linesInCat.sumOf { it.chargedHours },
                     materialSubtotal = gMat,
                     laborSubtotal = gLab,
                     groupTotal = gMat.add(gLab).setScale(2, RoundingMode.HALF_UP),
@@ -264,7 +275,8 @@ object EstimateCalculator {
             unpricedCount = unpriced,
             clientLaborTotal = calculatedLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
                 .setScale(2, RoundingMode.HALF_UP),
-            nonTaxableTotal = nonTaxableTotal
+            nonTaxableTotal = nonTaxableTotal,
+            baseLaborHours = baseHours
         )
     }
 

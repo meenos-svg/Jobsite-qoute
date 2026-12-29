@@ -527,6 +527,25 @@ internal object GeminiByokRestClient {
         required = listOf("assistant_note", "items_to_add", "items_to_update")
     )
 
+    fun laborHoursResponseSchemaJson(): JSONObject = objSchema(
+        properties = mapOf(
+            "lines" to arraySchema(
+                items = objSchema(
+                    properties = mapOf(
+                        "line" to JSONObject().put("type", "INTEGER").put("description", "The line's number"),
+                        "hours" to numberSchema("Most likely man-hours for the whole quantity, without padding"),
+                        "hours_low" to numberSchema("Man-hours when all goes well"),
+                        "hours_high" to numberSchema("Man-hours on a bad day"),
+                        "why" to stringSchema("One short reason")
+                    ),
+                    required = listOf("line", "hours", "hours_low", "hours_high", "why")
+                ),
+                description = "One entry for every line of the quote"
+            )
+        ),
+        required = listOf("lines")
+    )
+
     fun batchPriceResponseSchemaJson(): JSONObject = objSchema(
         properties = mapOf(
             "items" to arraySchema(

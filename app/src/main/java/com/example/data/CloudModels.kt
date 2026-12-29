@@ -1562,7 +1562,7 @@ data class CloudBilling(
             "estimateLocalId" to estimateId.coerceAtLeast(1L),
             "timeAndMaterials" to timeAndMaterials,
             "closedOut" to closedOut,
-            "lockedRates" to lockedRates.clampStr(200),
+            "lockedRates" to lockedRates.clampStr(5000),
             "crewCostPerHour" to 0.0,
             "clientUpdatedAtMs" to updatedAtMs.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()

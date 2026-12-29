@@ -55,8 +55,42 @@ object QuoteLaborCheck {
         /** The whole quote, so a fix can show what it does to the total before it's made. */
         val items: List<EstimateLineItemEntity> = emptyList(), val rates: GlobalSettings = GlobalSettings(),
         /** True when changing the rate changes this quote alone, not every draft on the company's rate. */
-        val rateIsThisQuotes: Boolean = false
+        val rateIsThisQuotes: Boolean = false,
+        /** The cushion a new quote starts with; null when this one can't have a cushion (time and material). */
+        val usualCushionPct: Double? = null,
+        val ai: AiHours.State = AiHours.State()
     ) {
+        /** Puts in what the AI said, and shows the lines without hours that it thinks have work in them. */
+        fun withAi(state: AiHours.State): Result {
+            val shown = lines.map { it.item.id }.toSet()
+            val extra = items.filter { it.id !in shown && (state.answer?.forLine(it)?.hours ?: 0.0) > 0.0 }
+                .map { Line(it.copy(laborHours = 0.0), BigDecimal.ZERO, emptyList()) }
+            return copy(ai = state, lines = lines + extra)
+        }
+        fun aiGuess(line: Line): AiHours.Guess? = ai.answer?.forLine(line.item)
+        /** Every line the AI answered for, added up. Null when it hasn't, or when the quote has changed too much since. */
+        val aiTotal: AiHours.Guess? get() {
+            val guesses = items.mapNotNull { ai.answer?.forLine(it) }
+            if (guesses.isEmpty() || guesses.sumOf { it.hours } <= 0.0) return null
+            return AiHours.Guess(guesses.sumOf { it.hours }, guesses.sumOf { it.low }, guesses.sumOf { it.high }, "")
+        }
+        /** Lines with hours that the AI gave no answer for, so its total leaves them out. */
+        val aiMissed: List<Line> get() = lines.filter { it.hours > 0.0 && aiGuess(it) == null }
+        /** The hours are under even the AI's good day. Worth a look, but a guess never holds a quote up. */
+        fun underAi(line: Line): Boolean = !line.okayed && (aiGuess(line)?.low ?: 0.0) > line.hours + 0.005
+
+        /** Extra man-hours the client pays for on top of [hours]. */
+        val cushionHours: Double get() = EstimateCalculator.calculate(items, rates).cushionHours
+        /** Lines with hours that get no cushion because the contractor set them. */
+        val withoutCushion: Int get() = lines.count { it.hours > 0.0 && rates.hoursCushion.skips(it.item.id, it.hours) }
+        fun withCushion(pct: Double): GlobalSettings = rates.copy(hoursCushion = rates.hoursCushion.copy(pct = pct))
+        fun totalWithCushion(pct: Double): BigDecimal = totalOf(items, withCushion(pct))
+        /** [totalWithHours] for hours the contractor typed: those get no cushion. */
+        fun totalWithTypedHours(lineId: Long, hours: Double): BigDecimal = totalOf(
+            items.map { if (it.id == lineId) it.copy(laborHours = hours) else it },
+            rates.copy(hoursCushion = rates.hoursCushion.copy(handSet = rates.hoursCushion.handSet + (lineId to hours)))
+        )
+
         val total: BigDecimal get() = totalOf(items)
         fun totalWithHours(lineId: Long, hours: Double): BigDecimal = totalOf(items.map { if (it.id == lineId) it.copy(laborHours = hours) else it })
         fun totalWithDump(dump: Dump, fee: Double, hours: Double): BigDecimal =
@@ -78,7 +112,7 @@ object QuoteLaborCheck {
         fun ranLong(line: Line): Boolean = !line.okayed && past?.lines?.get(line.item.id)?.provesShort(line.hours) == true
 
         /** Something about this line's hours to say yes to or change. */
-        fun asksAbout(line: Line): Boolean = line.flags.isNotEmpty() || line.bookHours != null || ranLong(line)
+        fun asksAbout(line: Line): Boolean = line.flags.isNotEmpty() || line.bookHours != null || ranLong(line) || underAi(line)
 
         /** The man-hours a labor price pays for at the crew cost. Past this the work costs more than it brings in. */
         fun paysFor(price: BigDecimal): Double? =

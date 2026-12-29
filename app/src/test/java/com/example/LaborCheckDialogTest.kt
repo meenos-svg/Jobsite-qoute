@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -114,5 +116,48 @@ class LaborCheckDialogTest {
         rule.onNodeWithText("Second look: your Price Book baseline is 6 hrs for 10.").assertExists()
         rule.onNodeWithText("Hours are right").performScrollTo().performClick()
         assertEquals(listOf("rate 65.0 0.0", "dump 200.0 2.0", "hours 6.0", "okay 1"), did)
+    }
+
+    @Test
+    fun showsBothHoursAndChangesTheCushion() {
+        val rates = GlobalSettings(hourlyLaborRate = 75.0, laborMarkupPct = 0.0, materialMarkupPct = 0.0, taxRatePct = 0.0, hoursCushion = com.example.data.HoursCushion(10.0, mapOf(2L to 20.0)))
+        fun framing(id: Long, hours: Double) = EstimateLineItemEntity(id = id, estimateId = 1, category = "Framing", itemName = "Wall $id", qty = 1.0, unit = "each", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = hours)
+        val bid = QuoteLaborCheck.check(listOf(framing(1, 80.0), framing(2, 20.0)), rates, emptyList(), emptyMap(), 0.0)!!.copy(usualCushionPct = 10.0)
+        val did = mutableListOf<String>()
+        rule.setContent { LaborCheckDialog("Bath", bid, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, onSetCushion = { pct, all -> did += "$pct $all" }) }
+        rule.onNodeWithText("100 man-hours on the whole job").assertExists()
+        rule.onNodeWithText("Plus 8 hrs of cushion (10%), so the client pays for 108.").assertExists()
+        rule.onNodeWithText("1 line gets no cushion because you set the hours yourself.").assertExists()
+        rule.onNodeWithTag("change_cushion").performScrollTo().performClick()
+        rule.onNodeWithTag("cushion_pct").performScrollTo().performTextReplacement("15")
+        rule.onNodeWithText("Total goes from \$8,100.00 to \$8,400.00.").assertExists()
+        rule.onNodeWithTag("save_cushion_new").performScrollTo().performClick()
+        rule.onNodeWithTag("change_cushion").performScrollTo().performClick()
+        rule.onNodeWithTag("cushion_pct").performScrollTo().performTextReplacement("5")
+        rule.onNodeWithTag("save_cushion").performScrollTo().performClick()
+        assertEquals(listOf("15.0 true", "5.0 false"), did)
+    }
+
+    @Test
+    fun asksTheAiOnlyWhenTappedAndOffersItsHours() {
+        val wall = EstimateLineItemEntity(id = 1, estimateId = 1, category = "Framing", itemName = "Frame wall", qty = 1.0, unit = "each", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = 4.0)
+        val rates = GlobalSettings(hourlyLaborRate = 75.0, laborMarkupPct = 0.0, materialMarkupPct = 0.0, taxRatePct = 0.0, hoursCushion = com.example.data.HoursCushion(10.0))
+        val quote = QuoteLaborCheck.check(listOf(wall), rates, emptyList(), emptyMap(), 0.0)!!
+        var shown by androidx.compose.runtime.mutableStateOf(quote)
+        var asked = 0
+        var used = 0.0
+        rule.setContent { LaborCheckDialog("Bath", shown, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, onUseHours = { _, h -> used = h }, onAskAi = { asked++ }) }
+        assertEquals(0, asked)
+        rule.onNodeWithText("Ask AI about the hours").performScrollTo().performClick()
+        assertEquals(1, asked)
+        val answer = com.example.domain.AiHours.answer(listOf(wall), """{"lines":[{"line":1,"hours":6,"hours_low":5,"hours_high":9,"why":"12 ft wall"}]}""")
+        shown = quote.withAi(com.example.domain.AiHours.State(answer = answer))
+        rule.onNodeWithText("About 6 man-hours, somewhere from 5 to 9. You have 4 before the cushion.").assertExists()
+        rule.onNodeWithText("AI guess: 6 hrs, from 5 to 9. 12 ft wall").assertExists()
+        rule.onNodeWithText("Total goes from \$330.00 to \$495.00.").assertExists()
+        rule.onNodeWithTag("use_ai_hours_1").performScrollTo().performClick()
+        assertEquals(6.0, used, 0.0)
+        shown = quote.withAi(com.example.domain.AiHours.State(problem = "You're offline."))
+        rule.onNodeWithText("You're offline.").assertExists()
     }
 }

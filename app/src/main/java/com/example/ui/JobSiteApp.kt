@@ -249,6 +249,9 @@ fun JobSiteApp(
             showMoney = state.cloudSyncState.isAdmin,
             onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
             onUseHours = { line, hours -> viewModel.useCheckHours(line, hours) },
+            onTypeHours = { line, hours -> viewModel.useCheckHours(line, hours, typed = true) },
+            onAskAi = { viewModel.askAiAboutHours(warning.estimateId) },
+            onSetCushion = { pct, forNewQuotes -> viewModel.setHoursCushion(warning.estimateId, pct, forNewQuotes) },
             onOkayHours = { viewModel.okayHours(it) },
             onAddDump = { dump, fee, hours -> viewModel.addDump(warning.estimateId, dump, fee, hours) },
             onSetRate = { rate, markup -> viewModel.setCheckRate(warning.estimateId, rate, markup) },
@@ -726,7 +729,7 @@ fun JobSiteApp(
                                     myRunningJobTitle = myRunningClock?.let { jobLabel(it.estimateId) },
                                     taskOptions = (jobCategories + DEFAULT_LABOR_TASKS).distinctBy { it.lowercase() },
                                     estimatedHours = if (clockJobId != null && clockJobId == state.activeEstimate?.id) {
-                                        state.calculation.totalLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta
+                                        state.calculation.baseLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta
                                     } else 0.0,
                                     changeOrderTasks = clockJobId?.let { id ->
                                         allChangeOrders.filter { it.estimateId == id && !it.isDeclined }
@@ -777,7 +780,7 @@ fun JobSiteApp(
                                 )
                             }
                             if (showWorkerHours) {
-                                val quotedHours by viewModel.estimatedLaborHoursByEstimate.collectAsState()
+                                val quotedHours by viewModel.paidLaborHoursByEstimate.collectAsState()
                                 WorkerHoursDialog(
                                     entries = allLabor,
                                     estimates = state.allEstimateSummaries.map { it.estimate },

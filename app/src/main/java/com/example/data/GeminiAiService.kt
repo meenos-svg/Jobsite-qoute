@@ -44,6 +44,7 @@ private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
 private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 // Room for deck takeoffs and quote checks, which add hardware and connector lines.
 private const val SCOPE_MAX_OUTPUT_TOKENS = 8192
+private const val LABOR_HOURS_MAX_TOKENS = 16384
 internal const val LABOR_MATH_FIELD = "Your short math for labor_hours in minutes: count x time each, then each extra and what it is for, like \"34 studs x 5 min + 20 min layout\"; empty string when labor_hours is 0"
 private val SCOPE_EXTRACTION_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(120_000L)
 private val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS: Long get() = LocalAi.scaleTimeout(70_000L)
@@ -747,6 +748,32 @@ class GeminiAiService {
                 responseMimeType = "application/json"
                 responseSchema = scopeResponseSchema
                 maxOutputTokens = SCOPE_MAX_OUTPUT_TOKENS
+            }
+        )
+    }
+
+    private val laborHoursModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = Schema.obj(
+                    properties = mapOf(
+                        "lines" to Schema.array(
+                            items = Schema.obj(
+                                properties = mapOf(
+                                    "line" to Schema.integer(description = "The line's number"),
+                                    "hours" to Schema.double(description = "Most likely man-hours for the whole quantity, without padding"),
+                                    "hours_low" to Schema.double(description = "Man-hours when all goes well"),
+                                    "hours_high" to Schema.double(description = "Man-hours on a bad day"),
+                                    "why" to Schema.string(description = "One short reason")
+                                )
+                            )
+                        )
+                    )
+                )
+                maxOutputTokens = LABOR_HOURS_MAX_TOKENS
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             }
         )
     }
@@ -2191,6 +2218,37 @@ class GeminiAiService {
      * to `gemini-3.8-flash` (with `gemini-3.5-flash-lite` fallback) and returns ONLY structured
      * additions and quantity/labor updates—never deleting or overwriting untouched items.
      */
+    /** One request for the whole quote and no web search. A failed one isn't tried again on its own, because each try costs money. */
+    suspend fun estimateLaborHours(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>): com.example.domain.AiHours.Answer = withContext(Dispatchers.IO) {
+        val promptText = com.example.domain.AiHours.prompt(lines, estimate)
+        try {
+            val key = requestApiKeyIfReachable()
+            val text = if (key != null) {
+                GeminiByokRestClient.generateContent(
+                    apiKey = key,
+                    modelName = PRIMARY_MODEL_NAME,
+                    parts = listOf(GeminiRestPart(text = promptText)),
+                    responseSchema = GeminiByokRestClient.laborHoursResponseSchemaJson(),
+                    maxOutputTokens = LABOR_HOURS_MAX_TOKENS,
+                    useGoogleSearch = false,
+                    thinkingLevel = "LOW",
+                    timeoutMs = AI_TIMEOUT_MS
+                ).text
+            } else withTimeout(AI_TIMEOUT_MS) { laborHoursModel.generateContent(promptText) }.text
+            com.example.domain.AiHours.answer(lines, text?.takeIf { it.isNotBlank() } ?: throw IllegalStateException("The AI sent back an empty answer. Try again."))
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("The AI took too long. Try again.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: org.json.JSONException) {
+            throw IllegalStateException("The AI's answer couldn't be read. Try again.", e)
+        } catch (e: Exception) {
+            Log.w(TAG, "Labor hours estimate failed: ${e.message}")
+            throw IllegalStateException(formatApiError(e, e.message.orEmpty().ifBlank { "The AI couldn't be reached." }), e)
+        }
+    }
+
     suspend fun modifyScopeWithAi(
         existingLines: List<EstimateLineItemEntity>,
         priceBook: List<PriceBookItemEntity>,

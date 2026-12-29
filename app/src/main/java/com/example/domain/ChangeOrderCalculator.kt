@@ -96,7 +96,8 @@ object ChangeOrderCalculator {
         val syntheticLines = items.mapIndexed { idx, item ->
             item.toEstimateLineItemEntity(estimateId = 0L, syntheticId = (idx + 1).toLong())
         }
-        return EstimateCalculator.calculate(syntheticLines, settings)
+        // Extra work is priced on its own hours. The cushion was for the bid.
+        return EstimateCalculator.calculate(syntheticLines, settings.copy(hoursCushion = com.example.data.HoursCushion.NONE))
     }
 
     fun calculateChangeOrder(

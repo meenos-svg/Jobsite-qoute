@@ -83,6 +83,8 @@ fun LaborTimeCard(
     myUid: String,
     myRunningElsewhereTitle: String?,
     estimatedHours: Double,
+    /** Extra hours the bid pays for past [estimatedHours]. */
+    cushionHours: Double = 0.0,
     isAdmin: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
@@ -198,6 +200,10 @@ fun LaborTimeCard(
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (ratio > 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (cushionHours >= 0.005) Text(
+                    "The bid pays for ${formatHours(estimatedHours + cushionHours)} hrs with your ${formatHours(cushionHours)} hr cushion.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 

@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.EstimateLineItemEntity
+import com.example.data.HoursCushion
+import com.example.domain.AiHours
 import com.example.domain.EstimateCalculator
 import com.example.domain.PastJobs
 import com.example.domain.QuoteLaborCheck
@@ -40,7 +42,10 @@ fun LaborCheckDialog(
     onUseHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
     onAddDump: ((QuoteLaborCheck.Dump, Double, Double) -> Unit)? = null,
     onSetRate: ((Double, Double) -> Unit)? = null,
-    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null
+    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
+    onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
+    onSetCushion: ((Double, Boolean) -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
@@ -48,7 +53,7 @@ fun LaborCheckDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("On $quoteTitle:", style = MaterialTheme.typography.bodyMedium)
-                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney })
+                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney }, onAskAi.takeIf { showMoney })
             }
         },
         confirmButton = {
@@ -65,6 +70,7 @@ fun LaborCheckDialog(
 /**
  * The labor part of Check quote and of [LaborCheckDialog]. [showMoney] is off for crew, who don't see what a worker costs.
  * [onUseHours], [onAddDump] and [onSetRate] fix what it found, one tap each, and [onOkayHours] keeps a line's hours as they are; null when the quote can't be changed.
+ * [onTypeHours] takes hours the contractor typed. [onSetCushion] takes a percent and whether new quotes start with it too.
  */
 @Composable
 fun LaborCheckSection(
@@ -74,7 +80,10 @@ fun LaborCheckSection(
     onUseHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
     onAddDump: ((QuoteLaborCheck.Dump, Double, Double) -> Unit)? = null,
     onSetRate: ((Double, Double) -> Unit)? = null,
-    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null
+    onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
+    onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
+    onSetCushion: ((Double, Boolean) -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null
 ) {
     val small = MaterialTheme.typography.bodySmall
     val red = MaterialTheme.colorScheme.error
@@ -86,6 +95,7 @@ fun LaborCheckSection(
         if (check.hours > 0.0) Text(
             "That's ${days(check.hours, 1)} for 1 person, or ${days(check.hours, 2)} for 2, at 8 hours a day.", style = small
         )
+        if (showMoney && check.usualCushionPct != null) CushionPart(check, check.usualCushionPct, onSetCushion)
         if (showMoney) {
             if (check.rate > 0.0) Text(
                 "You're charging ${money(check.chargedPerHour.toBigDecimal())} a man-hour" +
@@ -106,6 +116,7 @@ fun LaborCheckSection(
             }
         }
         check.past?.let { PastJobsSection(it, check.hours, showMoney) }
+        if (onAskAi != null || check.aiTotal != null) AiHoursPart(check, onAskAi)
         check.dump?.let {
             Text("• ${it.why}", style = small, color = red)
             if (onAddDump != null) key(it.line?.id) { DumpFix(check, it, onAddDump, onOkayHours) }
@@ -130,7 +141,8 @@ fun LaborCheckSection(
                 }
                 if (onUseHours != null) line.bookHours?.let { UseHours(check, line.item, it, "use_book_hours_${line.item.id}", onUseHours) }
                 check.past?.lines?.get(line.item.id)?.let { PastPace(check, line, it, onUseHours) }
-                if (onUseHours != null && check.asksAbout(line)) TypeHours(check, line.item, onUseHours)
+                check.aiGuess(line)?.let { AiLine(check, line, it, onUseHours) }
+                if (onTypeHours != null && check.asksAbout(line)) TypeHours(check, line.item, onTypeHours)
             } }
         }
     }
@@ -201,9 +213,9 @@ private fun totalChange(check: QuoteLaborCheck.Result, after: java.math.BigDecim
 private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun UseHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, hours: Double, tag: String, onUseHours: (EstimateLineItemEntity, Double) -> Unit) {
+private fun UseHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntity, hours: Double, tag: String, onUseHours: (EstimateLineItemEntity, Double) -> Unit, typed: Boolean = false) {
     TextButton(onClick = { onUseHours(item, hours) }, modifier = Modifier.testTag(tag)) { Text("Use ${EstimateCalculator.formatDecimal(hours)} hrs") }
-    Note(totalChange(check, check.totalWithHours(item.id, hours)))
+    Note(totalChange(check, if (typed) check.totalWithTypedHours(item.id, hours) else check.totalWithHours(item.id, hours)))
 }
 
 /** For a flagged line when none of the offered hours are right. */
@@ -217,7 +229,7 @@ private fun TypeHours(check: QuoteLaborCheck.Result, item: EstimateLineItemEntit
     var text by rememberSaveable { mutableStateOf("") }
     val hours = text.toDoubleOrNull()?.takeIf { it > 0.0 }
     NumberField("Man-hours for this line", text, "hours_${item.id}") { text = it }
-    if (hours != null) UseHours(check, item, hours, "use_typed_hours_${item.id}") { line, h -> open = false; text = ""; onUseHours(line, h) }
+    if (hours != null) UseHours(check, item, hours, "use_typed_hours_${item.id}", { line, h -> open = false; text = ""; onUseHours(line, h) }, typed = true)
 }
 
 @Composable
@@ -271,6 +283,80 @@ private fun RateFix(check: QuoteLaborCheck.Result, onSetRate: (Double, Double) -
                 if (check.rateIsThisQuotes) "Changes this quote only." else "Changes every draft on your company rate, not just this one."
         )
         TextButton(onClick = { open = false; onSetRate(rate, markup) }, modifier = Modifier.testTag("save_rate")) { Text("Save rate") }
+    }
+    TextButton(onClick = { open = false }) { Text("Cancel") }
+}
+
+/** The AI's man-hours for the job next to the quote's, and the button that asks for them. */
+@Composable
+private fun AiHoursPart(check: QuoteLaborCheck.Result, onAskAi: (() -> Unit)?) {
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v, 1)
+    val small = MaterialTheme.typography.bodySmall
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("ai_hours")) {
+        Text("What an AI would guess", style = MaterialTheme.typography.titleSmall)
+        check.aiTotal?.let { ai ->
+            val missed = check.aiMissed
+            val yours = check.hours - missed.sumOf { it.hours }
+            Text(
+                "About ${hrs(ai.hours)} man-hours, somewhere from ${hrs(ai.low)} to ${hrs(ai.high)}. You have ${hrs(yours)}" +
+                    (if (check.cushionHours > 0.0) " before the cushion." else "."),
+                style = small, fontWeight = FontWeight.SemiBold, color = if (yours < ai.low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+            if (missed.isNotEmpty()) Note("Not counting ${if (missed.size == 1) "1 line" else "${missed.size} lines"} it gave no hours for.")
+            Note("This is a guess. Go by your own past jobs first, then your Price Book.")
+        }
+        check.ai.problem?.let { Text(it, style = small, color = MaterialTheme.colorScheme.error) }
+        if (onAskAi != null) {
+            TextButton(onClick = onAskAi, enabled = !check.ai.asking, modifier = Modifier.testTag("ask_ai_hours")) {
+                Text(if (check.ai.asking) "Asking the AI…" else if (check.ai.answer != null) "Ask again" else "Ask AI about the hours")
+            }
+            if (check.ai.answer == null) Note("Sends the work on this quote, without the client's name, address or your prices. Nothing on the quote changes.")
+        }
+    }
+}
+
+@Composable
+private fun AiLine(check: QuoteLaborCheck.Result, line: QuoteLaborCheck.Line, guess: AiHours.Guess, onUseHours: ((EstimateLineItemEntity, Double) -> Unit)?) {
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v)
+    Text(
+        (if (guess.hours <= 0.0) "AI guess: no hours of its own" else "AI guess: ${hrs(guess.hours)} hrs, from ${hrs(guess.low)} to ${hrs(guess.high)}") +
+            (if (guess.why.isBlank()) "." else ". ${guess.why}"),
+        style = MaterialTheme.typography.bodySmall, color = if (check.underAi(line)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    // Only ever offered upward: coming up short costs more than a guess is worth
+    if (onUseHours != null && !line.okayed && guess.hours > line.hours + 0.005) UseHours(check, line.item, guess.hours, "use_ai_hours_${line.item.id}", onUseHours)
+}
+
+/** The hours on the lines, the cushion on top, and what the client pays for. */
+@Composable
+private fun CushionPart(check: QuoteLaborCheck.Result, usualPct: Double, onSetCushion: ((Double, Boolean) -> Unit)?) {
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v)
+    val pct = check.rates.hoursCushion.pct
+    if (pct > 0.0) {
+        Text(
+            "Plus ${hrs(check.cushionHours)} hrs of cushion (${hrs(pct)}%), so the client pays for ${hrs(check.hours + check.cushionHours)}.",
+            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("cushion")
+        )
+        if (check.withoutCushion > 0) Note("${if (check.withoutCushion == 1) "1 line gets" else "${check.withoutCushion} lines get"} no cushion because you set the hours yourself.")
+    } else Note("No hours cushion on this quote.")
+    if (onSetCushion == null) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (!open) {
+        TextButton(onClick = { open = true }, modifier = Modifier.testTag("change_cushion")) { Text(if (pct > 0.0) "Change cushion" else "Add an hours cushion") }
+        return
+    }
+    var text by rememberSaveable { mutableStateOf(plain(if (pct > 0.0) pct else usualPct)) }
+    NumberField("Extra hours %", text, "cushion_pct") { text = it }
+    val typed = (if (text.isBlank()) 0.0 else text.toDoubleOrNull())?.takeIf { it <= HoursCushion.MAX_PCT }
+    if (typed == null) Note("Put in a number from 0 to 100.")
+    else {
+        if (typed != pct) {
+            Note(totalChange(check, check.totalWithCushion(typed)))
+            TextButton(onClick = { open = false; onSetCushion(typed, false) }, modifier = Modifier.testTag("save_cushion")) { Text("Use on this quote") }
+        }
+        if (typed != usualPct) {
+            TextButton(onClick = { open = false; onSetCushion(typed, true) }, modifier = Modifier.testTag("save_cushion_new")) { Text("Use on this and all new quotes") }
+        }
     }
     TextButton(onClick = { open = false }) { Text("Cancel") }
 }
