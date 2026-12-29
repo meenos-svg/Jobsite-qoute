@@ -36,7 +36,8 @@ fun DeckCheckDialog(
     onEditRules: (() -> Unit)? = null,
     onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null,
     showMoney: Boolean = false,
-    onSetCrewCost: (Double) -> Unit = {}
+    onSetCrewCost: (Double) -> Unit = {},
+    onUseHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -47,7 +48,7 @@ fun DeckCheckDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 result.labor?.let {
-                    LaborCheckSection(it, showMoney, onSetCrewCost)
+                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours)
                     androidx.compose.material3.HorizontalDivider()
                 }
                 if (onCheckAs != null) {

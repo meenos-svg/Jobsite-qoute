@@ -18,6 +18,7 @@ object LaborCheck {
 
     data class Result(val estimated: Double, val clocked: Double, val rows: List<Row>) {
         val difference: Double get() = clocked - estimated
+        fun rowFor(category: String): Row? = rows.firstOrNull { sameWork(it.name) == sameWork(category.ifBlank { "General" }) }
         val notPicked: Double get() = rows.firstOrNull { it.name == NOT_PICKED }?.clocked ?: 0.0
         /** False when nobody picked a kind of work, so there's only the whole job to compare. */
         val hasKinds: Boolean get() = rows.any { it.clocked > 0.0 && it.name != NOT_PICKED }
@@ -25,6 +26,9 @@ object LaborCheck {
 
     /** Clock choices that go by another name on a quote. */
     private val SAME_WORK = mapOf("paint" to "painting", "demolition" to "demo")
+
+    /** One name for a kind of work, however it was written on the quote or the clock. */
+    fun sameWork(name: String): String = name.trim().lowercase(Locale.US).let { SAME_WORK[it] ?: it }
 
     /** [taskOf] reads the kind of work off a punch. Null when there's nothing to compare. */
     fun forJob(
@@ -37,10 +41,7 @@ object LaborCheck {
         val names = linkedMapOf<String, String>()
         val estimated = mutableMapOf<String, Double>()
         val clocked = mutableMapOf<String, Double>()
-        fun key(name: String): String {
-            val low = name.trim().lowercase(Locale.US)
-            return (SAME_WORK[low] ?: low).also { names.putIfAbsent(it, name.trim()) }
-        }
+        fun key(name: String): String = sameWork(name).also { names.putIfAbsent(it, name.trim()) }
 
         lines.filter { it.laborHours.isFinite() && it.laborHours > 0.0 }
             .forEach { estimated.merge(key(it.category.ifBlank { "General" }), it.laborHours, Double::plus) }

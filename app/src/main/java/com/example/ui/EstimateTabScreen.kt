@@ -1599,6 +1599,8 @@ fun EstimateTabScreen(
                 result = result.copy(labor = result.labor?.copy(crewCostPerHour = crewCostPerHour)),
                 showMoney = state.cloudSyncState.isAdmin,
                 onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
+                onUseHours = if (isAdmin && activeEstimate != null && (!activeEstimate.isQuoteLocked || viewModel.unlockedQuoteId.collectAsState().value == activeEstimate.id))
+                    ({ line, hours -> viewModel.usePastHours(line, hours) }) else null,
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
                 onEditPlan = { deckPlanEditing = result },
