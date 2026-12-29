@@ -55,8 +55,9 @@ internal fun LowesFindDialog(
 ) {
     val uriHandler = LocalUriHandler.current
     AlertDialog(
-        // Tapping outside a running search would throw away a paid lookup
-        onDismissRequest = { if (result != null) onClose() },
+        // Back always closes it. Tapping outside a running search doesn't, as that would throw away a paid lookup
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = result != null),
         title = { Text(if (result == null) "Looking at Lowe's…" else itemName) },
         text = {
             if (result == null) {

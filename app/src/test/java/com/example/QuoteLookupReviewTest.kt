@@ -48,4 +48,14 @@ class QuoteLookupReviewTest {
         rule.runOnIdle { assertEquals("7001" to "", rows[0].choice.itemNumber to rows[0].priceText) }
         rule.onNodeWithText("Tile: Nothing found").assertExists()
     }
+
+    @Test
+    fun anEmptyPageHasACloseButtonAndBackClosesIt() {
+        var closed by mutableStateOf(0)
+        rule.setContent { JobSiteQuoteTheme { com.example.ui.QuoteLookupPage(emptyList(), listOf("Drywall" to "Nothing found"), emptyList(), {}, {}, { closed++ }) } }
+        rule.onNodeWithTag("quote_lookup_close").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(1, closed) }
+        rule.runOnUiThread { @Suppress("DEPRECATION") org.robolectric.shadows.ShadowDialog.getLatestDialog().onBackPressed() }
+        rule.runOnIdle { assertEquals(2, closed) }
+    }
 }

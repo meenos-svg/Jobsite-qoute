@@ -75,6 +75,9 @@ object QuoteLookup {
         /** A pack price, or another size, looks like this. */
         val farOff: Boolean get() = price?.let { before > 0.0 && (it > before * 3 || it < before / 3) } == true
 
+        /** A typed price is meant to go on, so it ticks the item. */
+        fun type(text: String): Row = copy(priceText = text).let { it.copy(use = use || it.price != null) }
+
         fun pick(index: Int): Row = copy(picked = index).let { it.copy(priceText = if (it.offered > 0.0) String.format(Locale.US, "%.2f", it.offered) else "", use = true) }
     }
 
@@ -87,7 +90,6 @@ object QuoteLookup {
             val custom = PriceBookIdNormalizer.isCustomId(req.lowesItemNumber)
             // It already has its number, so only the price is news
             val choices = if (!custom) {
-                if (found.unitCost <= 0.0) return@mapNotNull null
                 listOf(LowesCandidate("", req.lowesItemNumber, found.unitCost, "", true))
             } else {
                 val number = found.discoveredLowesItemNumber
@@ -98,8 +100,25 @@ object QuoteLookup {
             if (choices.isEmpty() || lines.isEmpty()) return@mapNotNull null
             val bookPrices = choices.mapNotNull { c -> StoreNumbers.currentPrice(c.itemNumber, priceBook, nowMs)?.let { c.itemNumber to it } }.toMap()
             val row = Row(req.lowesItemNumber, lines, choices, if (custom) bookPrices else emptyMap()).pick(0)
-            row.copy(use = !row.farOff && (!custom || found.discoveredLowesItemNumber.isNotBlank()))
+            // With its number already on and no new price there's nothing to put on until one is typed
+            row.copy(use = !row.farOff && (if (!custom) row.price != null else found.discoveredLowesItemNumber.isNotBlank()))
         }
+    }
+
+    /** Most single searches one lookup may add for items the big one found nothing for. */
+    const val MAX_SECOND_LOOKS = 8
+
+    /** Items to search for one at a time, because the big search worked but came back with nothing for them. */
+    fun secondLook(ask: Ask, results: List<PriceLookupResult>, foundNothing: Set<String>): List<PriceLookupRequest> {
+        val answered = results.map { PriceBookIdNormalizer.normalize(it.lowesItemNumber) }.toSet()
+        return ask.requests.filter { PriceBookIdNormalizer.isCustomId(it.lowesItemNumber) && it.lowesItemNumber in foundNothing && it.lowesItemNumber !in answered }.take(MAX_SECOND_LOOKS)
+    }
+
+    /** What a single search found, in the big one's shape. Null when it has no Item # to show either. */
+    fun fromFind(req: PriceLookupRequest, find: LowesFind): PriceLookupResult? {
+        if (find.candidates.isEmpty()) return null
+        val sure = find.sureFor(req.itemName)
+        return PriceLookupResult(req.lowesItemNumber, req.itemName, sure?.price ?: 0.0, sure?.title.orEmpty(), req.unit, null, sure?.itemNumber.orEmpty(), find.candidates)
     }
 
     /** What saving the ticked rows changes. [fromGoogle] are the lines whose price Google gave. */
@@ -134,7 +153,12 @@ object QuoteLookup {
                     book = book.filterNot { b -> b.lowes_item_number in put.renumbered || put.save.any { it.lowes_item_number == b.lowes_item_number } } + put.save
                     renumbered += put.renumbered
                     saved += put.save.map { it.lowes_item_number }
-                    if (google != null) put.line.copy(unitMaterialCost = google) else put.line
+                    when {
+                        google != null -> put.line.copy(unitMaterialCost = google)
+                        // Left blank, the line keeps the price it had
+                        row.price == null && line.unitMaterialCost > 0.0 -> put.line.copy(unitMaterialCost = line.unitMaterialCost)
+                        else -> put.line
+                    }
                 }
                 if (google != null) fromGoogle += done
                 changed += done

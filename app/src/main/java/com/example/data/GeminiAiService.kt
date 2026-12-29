@@ -59,6 +59,9 @@ private const val ITEM_LOOKUP_TIMEOUT_MESSAGE =
     "The search took too long. Check your signal and try again, try more specific words, or add it as a Custom item."
 // Prices looked up together in one call, and how long that call gets
 internal const val PRICES_PER_CALL = 15
+
+/** The search worked, but had no price for the item. */
+internal const val NO_PRICE_FOUND = "No price found"
 private const val PRICE_CALL_TIMEOUT_MS = 90_000L
 // Thinking counts toward this too, and an answer cut off partway loses every item in it
 private const val PRICE_CALL_MAX_TOKENS = 16_384
@@ -1350,7 +1353,7 @@ class GeminiAiService {
                 val page = askForPrices(pricesTogetherPrompt(batch, near, withChoices, oneSearchEach, lowesOnly), batch, PRICE_CALL_TIMEOUT_MS, withChoices)
                 onPage(page.results, page.queries, page.sources)
                 val priced = page.results.filter { it.unitCost > 0.0 }.map { it.lowesItemNumber }.toSet()
-                batch.filter { PriceBookIdNormalizer.normalize(it.lowesItemNumber) !in priced }.forEach { skip(it, "No price found") }
+                batch.filter { PriceBookIdNormalizer.normalize(it.lowesItemNumber) !in priced }.forEach { skip(it, NO_PRICE_FOUND) }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 batch.forEach { skip(it, "The lookup took too long") }

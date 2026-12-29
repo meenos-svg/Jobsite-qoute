@@ -117,6 +117,7 @@ import kotlinx.coroutines.Dispatchers
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -462,6 +463,8 @@ class JobSiteViewModel(
     data class QuoteLookupUi(
         val estimateId: Long,
         val total: Int,
+        /** How many items are being searched for again, one at a time. */
+        val secondLook: Int = 0,
         val rows: List<QuoteLookup.Row>? = null,
         /** Items nothing was found for, and why. */
         val missed: List<Pair<String, String>> = emptyList(),
@@ -5751,9 +5754,10 @@ class JobSiteViewModel(
                 val rows = withContext(Dispatchers.Default) { QuoteLookup.rows(ask, results.toList(), book, System.currentTimeMillis()) }
                 val shown = rows.map { it.id }.toSet()
                 val missed = ask.requests.filter { it.lowesItemNumber !in shown }.map {
-                    it.itemName to (skipped[it.lowesItemNumber] ?: if (stopped) "Stopped before it was looked up" else "Nothing found")
+                    val name = it.itemName + (ask.lines[it.lowesItemNumber]?.size?.takeIf { n -> n > 1 }?.let { n -> " ($n lines)" } ?: "")
+                    name to (skipped[it.lowesItemNumber] ?: if (stopped) "Stopped before it was looked up" else "Nothing found")
                 }
-                _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, rows, missed, searches.distinct())
+                _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, 0, rows, missed, searches.distinct())
             }
             try {
                 val wanted = QuoteLookup.wanted(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), googlePriceMarks.value, System.currentTimeMillis())
@@ -5778,6 +5782,24 @@ class JobSiteViewModel(
                     },
                     onSkipped = { skipped[it.lowesItemNumber] = it.reason }
                 )
+                val foundNothing = skipped.filterValues { it == com.example.data.NO_PRICE_FOUND }.keys
+                // One that already has its number still gets a price box
+                ask.requests.filter { it.lowesItemNumber in foundNothing && !PriceBookIdNormalizer.isCustomId(it.lowesItemNumber) }
+                    .forEach { results.add(PriceLookupResult(it.lowesItemNumber, it.itemName, 0.0, "", it.unit, null)) }
+                // The big search can come back empty for an item that "Find at Lowe's" does find
+                val again = QuoteLookup.secondLook(ask, results.toList(), foundNothing)
+                if (again.isNotEmpty()) {
+                    _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, again.size)
+                    coroutineScope {
+                        again.forEach { req ->
+                            launch {
+                                val find = aiService.findAtLowes(req.itemName, req.unit, settings.cleanZipCode, settings.formattedCityStateZip)
+                                searches.addAll(find.queries)
+                                QuoteLookup.fromFind(req, find)?.let { results.add(it) } ?: run { skipped[req.lowesItemNumber] = find.why() }
+                            }
+                        }
+                    }
+                }
                 show(stopped = false)
             } catch (ce: CancellationException) {
                 // Searches that already came back were used up, so they're still worth showing
