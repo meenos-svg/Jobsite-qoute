@@ -165,7 +165,7 @@ fun JobReceiptsCard(
                             InfoTip(HelpTopics.JobReceipts)
                         }
                         Text(
-                            text = "Tracks actual material spend — never shown on client PDF or CSV",
+                            text = "What you've spent on materials. Clients never see this.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -360,7 +360,7 @@ fun JobReceiptsCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "No supply receipts logged for this job yet. Scan a Lowe's, Home Depot, or lumberyard receipt to track actual material costs and update your shared Price Book.",
+                        text = "No receipts on this job yet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)

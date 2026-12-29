@@ -133,7 +133,7 @@ object HelpTopics {
         "Record notes hands-free on site. Memos can be transcribed to text and added to the scope notes."
     )
     val OfflineNotes = HelpTopic(
-        "offline_notes", "Offline quick notes",
+        "offline_notes", "Notes",
         "Notes saved on this phone with no signal needed. They sync to the job when you're back online."
     )
     val ExteriorWeather = HelpTopic(
@@ -156,8 +156,8 @@ object HelpTopics {
     )
 
     val LaborTime = HelpTopic(
-        "labor_time", "Time on this job",
-        "Tap the clock (at the top of the Estimate tab, floating on the others) or Start here when you begin work. Tap Change to clock into any job — or pick a client: if they have no job yet, a new Time & Materials job is created for them. Pick what the hours are for (Framing, Plumbing, Travel…). Extra work needs a change order form filed first, then you clock into it. Lunch only comes out if you tick Took lunch. When you clock out you're asked what you got done, what you used, and for photos — that goes to the office for invoices and the daily report. Forgot? Use Add hours. Worker hours by week shows everyone's hours by job, and admins can add hours there for someone who doesn't use the app. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Once the job is Completed or closed out, this card also shows estimated next to clocked for each kind of work, and how the hours were figured. Starting a clock on another job stops this one."
+        "labor_time", "Hours on this job",
+        "Tap the clock (at the top of the Estimate tab, floating on the others) or Start here when you begin work. Tap Change to clock into any job — or pick a client: if they have no job yet, a new Time & Materials job is created for them. Pick what the hours are for (Framing, Plumbing, Travel…). Extra work needs a change order form filed first, then you clock into it. Lunch only comes out if you tick Took lunch. When you clock out you're asked what you got done, what you used, and for photos — that goes to the office for invoices and the daily report. Forgot? Use Forgot to clock in, or Just add hours. Worker hours by week shows everyone's hours by job, and admins can add hours there for someone who doesn't use the app. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Once the job is Completed or closed out, this card also shows estimated next to clocked for each kind of work, and how the hours were figured. Starting a clock on another job stops this one."
     )
     val LaborVsEstimate = HelpTopic(
         "labor_vs_estimate", "Labor: estimated vs actual",
@@ -185,8 +185,8 @@ object HelpTopics {
         "Turn this on for jobs you bill by the hour. The P&L then counts what you invoiced (before tax) as revenue, your logged receipts as material cost, and clocked hours times your crew cost per hour as labor cost, instead of the quoted price. Saving a T&M invoice turns it on by itself when nothing is quoted on the job. A quoted job keeps its bid as the limit unless you turn this on."
     )
     val TmInvoice = HelpTopic(
-        "tm_invoice", "Time & Materials invoice",
-        "For jobs billed by the hour. The invoice adds up clocked hours times your labor rate, plus every receipt logged on this job with your material markup. Scan receipts here (tap \"Log as job expense\" after the scan), pick the work period, enter any payment already received, then generate a PDF to text or email."
+        "tm_invoice", "Bill for hours and receipts",
+        "For jobs billed by the hour. The invoice adds up clocked hours times your labor rate, plus every receipt logged on this job with your material markup. Pick the dates, then share the PDF by text or email. Add receipts further down (tap \"Log as job expense\" after a scan)."
     )
     val DailyReport = HelpTopic(
         "daily_report", "Daily log",

@@ -93,14 +93,14 @@
     <string name="receipt_review_update_price_book">Price Book Only</string>
 
     <!-- Project Voice Memos -->
-    <string name="voice_memos_title">Onsite Voice Memos</string>
-    <string name="voice_memos_subtitle">Record short jobsite audio notes offline and transcribe later</string>
-    <string name="voice_memos_record">Record Voice Memo</string>
-    <string name="voice_memos_stop_save">Save Memo</string>
-    <string name="voice_memos_transcribe">Transcribe</string>
-    <string name="voice_memos_transcribe_all">Transcribe All Pending</string>
-    <string name="voice_memos_add_to_scope">Add to Scope Notes</string>
-    <string name="voice_memos_empty">Tap Record to capture hands-free walkthrough audio notes for this project. Memos stay saved offline so you can replay or transcribe them anytime.</string>
+    <string name="voice_memos_title">Voice memos</string>
+    <string name="voice_memos_subtitle">Works with no signal. Turn it into words later.</string>
+    <string name="voice_memos_record">Record</string>
+    <string name="voice_memos_stop_save">Save memo</string>
+    <string name="voice_memos_transcribe">Write it out</string>
+    <string name="voice_memos_transcribe_all">Write them all out</string>
+    <string name="voice_memos_add_to_scope">Add to site notes</string>
+    <string name="voice_memos_empty">Nothing recorded yet.</string>
 
     <!-- Proposal Line-Item Visibility -->
     <string name="proposal_visibility_title">Client Line-Item Visibility</string>
@@ -218,10 +218,10 @@
 
     <!-- Job Receipts & Actual Expense Tracking -->
     <string name="receipt_review_log_job_expense">Log as Job Expense</string>
-    <string name="job_receipts_title">Job Receipts &amp; Actual Spend</string>
-    <string name="job_receipts_internal_badge">Internal Only</string>
-    <string name="job_receipts_scan">Scan Receipt</string>
-    <string name="job_receipts_add_manual">Add Manual</string>
+    <string name="job_receipts_title">Receipts</string>
+    <string name="job_receipts_internal_badge">Only you</string>
+    <string name="job_receipts_scan">Scan receipt</string>
+    <string name="job_receipts_add_manual">Type one in</string>
     <string name="receipt_sync_done">Done</string>
     <string name="receipt_sync_retry">Retry Cloud Upload</string>
     <string name="receipt_sync_uploaded_title">Uploaded to Company Workspace</string>

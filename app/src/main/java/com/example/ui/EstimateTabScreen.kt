@@ -93,6 +93,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Percent
@@ -658,66 +659,6 @@ fun EstimateTabScreen(
                     }
 
                     EstimateWorkspaceSection.FIELD -> {
-                        // Quick Jump Pills for Field Documentation tools
-                        item(key = "field_jump_bar") {
-                            FieldCaptureQuickJumpRow(
-                                galleryPhotoCount = unifiedPhotoCount,
-                                voiceMemoCount = state.voiceMemos.size,
-                                quickNoteCount = state.quickNotes.size,
-                                onJumpToIndex = { targetIdx ->
-                                    coroutineScope.launch { listState.animateScrollToItem(targetIdx) }
-                                },
-                                onOpenPhotos = if (isAdmin) {
-                                    {
-                                        tool = QuoteTool.PHOTOS
-                                    }
-                                } else {
-                                    {
-                                        activeSection = EstimateWorkspaceSection.SCOPE
-                                        coroutineScope.launch { listState.scrollToItem(0) }
-                                    }
-                                }
-                            )
-                        }
-
-                        // Onsite Audio Voice Memos
-                        item(key = "project_voice_memos") {
-                            VoiceMemosCard(
-                                estimateId = activeEstimate?.id,
-                                memos = state.voiceMemos,
-                                isOnline = state.priceBookSync.isOnline,
-                                voiceMemoAiState = state.voiceMemoAiState,
-                                transcribingMemoId = state.transcribingMemoId,
-                                onCreateOutputFile = { viewModel.createVoiceMemoOutputFile() },
-                                onSaveRecording = { path, durationMs ->
-                                    viewModel.saveRecordedVoiceMemo(path, durationMs)
-                                },
-                                onRenameMemo = { id, newTitle -> viewModel.renameVoiceMemo(id, newTitle) },
-                                onDeleteMemo = { memo -> viewModel.deleteVoiceMemo(memo) },
-                                canDelete = isAdmin,
-                                onTranscribeMemo = { id -> viewModel.transcribeVoiceMemo(id) },
-                                onTranscribeAllPending = { viewModel.transcribeAllPendingVoiceMemos() },
-                                onAddTranscriptToScope = { memo -> viewModel.addVoiceMemoTranscriptToScopeNotes(memo) },
-                                onDismissError = { viewModel.dismissVoiceMemoError() },
-                                onNotify = { viewModel.notifyMessage(it) }
-                            )
-                        }
-
-                        // Offline Quick Notes
-                        item(key = "offline_quick_notes") {
-                            OfflineQuickNotesCard(
-                                notes = state.quickNotes,
-                                isOnline = state.priceBookSync.isOnline,
-                                isConverting = state.scopeAiState is AiTaskState.Loading,
-                                onSaveNote = { viewModel.saveOfflineQuickNote(it) },
-                                onDeleteNote = { viewModel.deleteOfflineQuickNote(it) },
-                                canDelete = isAdmin,
-                                onConvertSingle = { viewModel.convertQuickNotesToScope(singleNoteId = it) },
-                                onConvertAllPending = { viewModel.convertQuickNotesToScope() },
-                                onNotify = { viewModel.notifyMessage(it) }
-                            )
-                        }
-
                         fieldHoursAlert?.let { alert ->
                             item(key = "field_hours_alert") {
                                 HoursAlertCard(
@@ -728,7 +669,7 @@ fun EstimateTabScreen(
                             }
                         }
 
-                        // Actual hours on this job (start/stop clock); kept last so jump-pill positions don't shift
+                        // Actual hours on this job (start/stop clock)
                         if (activeEstimate != null) {
                             item(key = "field_labor_time") {
                                 val myUid = viewModel.currentLaborWorkerUid()
@@ -780,48 +721,73 @@ fun EstimateTabScreen(
                             }
 
                             item(key = "field_daily_report") {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    shape = MaterialTheme.shapes.large,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = onOpenDailyLog, modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("field_daily_log")) {
+                                        Text("Daily log")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (isAdmin) tool = QuoteTool.PHOTOS
+                                            else {
+                                                activeSection = EstimateWorkspaceSection.SCOPE
+                                                coroutineScope.launch { listState.scrollToItem(0) }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("field_photos")
                                     ) {
-                                        OutlinedButton(
-                                            onClick = onOpenDailyLog,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 52.dp)
-                                                .testTag("field_daily_log")
-                                        ) {
-                                            Text("Daily log")
-                                        }
-                                        InfoTip(HelpTopics.DailyReport)
+                                        Text("Photos ($unifiedPhotoCount)")
                                     }
                                 }
                             }
+                        }
+
+                        // Notes, saved even with no signal
+                        item(key = "offline_quick_notes") {
+                            OfflineQuickNotesCard(
+                                notes = state.quickNotes,
+                                isOnline = state.priceBookSync.isOnline,
+                                isConverting = state.scopeAiState is AiTaskState.Loading,
+                                onSaveNote = { viewModel.saveOfflineQuickNote(it) },
+                                onDeleteNote = { viewModel.deleteOfflineQuickNote(it) },
+                                canDelete = isAdmin,
+                                onConvertSingle = { viewModel.convertQuickNotesToScope(singleNoteId = it) },
+                                onConvertAllPending = { viewModel.convertQuickNotesToScope() },
+                                onNotify = { viewModel.notifyMessage(it) }
+                            )
+                        }
+
+                        // Onsite Audio Voice Memos
+                        item(key = "project_voice_memos") {
+                            VoiceMemosCard(
+                                estimateId = activeEstimate?.id,
+                                memos = state.voiceMemos,
+                                isOnline = state.priceBookSync.isOnline,
+                                voiceMemoAiState = state.voiceMemoAiState,
+                                transcribingMemoId = state.transcribingMemoId,
+                                onCreateOutputFile = { viewModel.createVoiceMemoOutputFile() },
+                                onSaveRecording = { path, durationMs ->
+                                    viewModel.saveRecordedVoiceMemo(path, durationMs, activeEstimate?.id)
+                                },
+                                onRenameMemo = { id, newTitle -> viewModel.renameVoiceMemo(id, newTitle) },
+                                onDeleteMemo = { memo -> viewModel.deleteVoiceMemo(memo) },
+                                canDelete = isAdmin,
+                                onTranscribeMemo = { id -> viewModel.transcribeVoiceMemo(id) },
+                                onTranscribeAllPending = { viewModel.transcribeAllPendingVoiceMemos() },
+                                onAddTranscriptToScope = { memo -> viewModel.addVoiceMemoTranscriptToScopeNotes(memo) },
+                                onDismissError = { viewModel.dismissVoiceMemoError() },
+                                onNotify = { viewModel.notifyMessage(it) }
+                            )
                         }
                     }
 
                     EstimateWorkspaceSection.INVOICE -> {
                         if (activeEstimate != null && isAdmin) {
-                            item(key = "invoice_billing") {
-                                JobBillingCard(
-                                    isTimeAndMaterials = activeEstimate.isTimeAndMaterials,
-                                    crewCostPerHour = crewCostPerHour,
-                                    onSetTimeAndMaterials = { viewModel.setJobTimeAndMaterials(activeEstimate.id, it) },
-                                    onSetCrewCost = { viewModel.setCrewCostPerHour(it) }
-                                )
-                            }
                             item(key = "invoice_tm_panel") {
                                 TmInvoicePanel(
                                     estimate = activeEstimate,
                                     settings = state.quoteSettings,
                                     laborEntries = laborEntries.filter { it.estimateId == activeEstimate.id },
                                     receipts = state.activeJobReceipts.filter { it.estimateId == activeEstimate.id },
-                                    onScanReceipt = { requestCameraForReceiptScan() },
                                     overBid = { BidGuard.overBid(activeEstimate, it, savedInvoices, state.changeOrdersSummary) },
                                     onGeneratePdf = { draft ->
                                         val recorded = savedInvoices.firstOrNull {
@@ -843,6 +809,20 @@ fun EstimateTabScreen(
                                     onMarkUnpaid = { viewModel.markInvoiceUnpaid(it.id) },
                                     onDelete = { viewModel.deleteInvoice(it.id) }
                                 )
+                            }
+                            item(key = "invoice_billing") {
+                                FoldRow(
+                                    Icons.Default.Tune, "How this job is billed",
+                                    if (activeEstimate.isTimeAndMaterials) "Time and materials job" else "Quoted job",
+                                    "invoice_billing_row", key = activeEstimate.id
+                                ) {
+                                    JobBillingCard(
+                                        isTimeAndMaterials = activeEstimate.isTimeAndMaterials,
+                                        crewCostPerHour = crewCostPerHour,
+                                        onSetTimeAndMaterials = { viewModel.setJobTimeAndMaterials(activeEstimate.id, it) },
+                                        onSetCrewCost = { viewModel.setCrewCostPerHour(it) }
+                                    )
+                                }
                             }
                             // Every receipt logged on this job (scanned or typed in), with photos and delete
                             item(key = "invoice_job_receipts_card") {
@@ -1374,7 +1354,7 @@ fun EstimateTabScreen(
                                 {
                                     Text(
                                         if (isAdmin) "Locked. Unlock it on the Quote tab to change it."
-                                        else "Only admins can change the scope. Add what you find in Field → Quick Notes or a voice memo."
+                                        else "Only admins can change the scope. Add what you find in Field, under Notes, or a voice memo."
                                     )
                                 }
                             },

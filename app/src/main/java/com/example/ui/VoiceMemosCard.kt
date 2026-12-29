@@ -219,6 +219,8 @@ fun VoiceMemosCard(
     // Stop playback / recording cleanly when switching estimates or leaving screen
     DisposableEffect(estimateId) {
         onDispose {
+            // Scrolling away or leaving the screen keeps what was said so far
+            if (isRecording) finishAndSaveRecording()
             audioController.release()
             isRecording = false
             isPlaybackActive = false
@@ -280,7 +282,7 @@ fun VoiceMemosCard(
                             text = if (memos.isEmpty()) {
                                 stringResource(R.string.voice_memos_subtitle)
                             } else {
-                                "${memos.size} saved • $pendingCount awaiting transcript"
+                                "${memos.size} saved • $pendingCount not written out yet"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
