@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.EstimateLineItemEntity
 import com.example.data.HoursCushion
+import com.example.domain.AiHours
 import com.example.domain.EstimateCalculator
 import com.example.domain.PastJobs
 import com.example.domain.QuoteLaborCheck
@@ -43,7 +44,8 @@ fun LaborCheckDialog(
     onSetRate: ((Double, Double) -> Unit)? = null,
     onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
     onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
-    onSetCushion: ((Double, Boolean) -> Unit)? = null
+    onSetCushion: ((Double, Boolean) -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
@@ -51,7 +53,7 @@ fun LaborCheckDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("On $quoteTitle:", style = MaterialTheme.typography.bodyMedium)
-                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney })
+                LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney }, onAskAi.takeIf { showMoney })
             }
         },
         confirmButton = {
@@ -80,7 +82,8 @@ fun LaborCheckSection(
     onSetRate: ((Double, Double) -> Unit)? = null,
     onOkayHours: ((EstimateLineItemEntity) -> Unit)? = null,
     onTypeHours: ((EstimateLineItemEntity, Double) -> Unit)? = null,
-    onSetCushion: ((Double, Boolean) -> Unit)? = null
+    onSetCushion: ((Double, Boolean) -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null
 ) {
     val small = MaterialTheme.typography.bodySmall
     val red = MaterialTheme.colorScheme.error
@@ -113,6 +116,7 @@ fun LaborCheckSection(
             }
         }
         check.past?.let { PastJobsSection(it, check.hours, showMoney) }
+        if (onAskAi != null || check.aiTotal != null) AiHoursPart(check, onAskAi)
         check.dump?.let {
             Text("• ${it.why}", style = small, color = red)
             if (onAddDump != null) key(it.line?.id) { DumpFix(check, it, onAddDump, onOkayHours) }
@@ -137,6 +141,7 @@ fun LaborCheckSection(
                 }
                 if (onUseHours != null) line.bookHours?.let { UseHours(check, line.item, it, "use_book_hours_${line.item.id}", onUseHours) }
                 check.past?.lines?.get(line.item.id)?.let { PastPace(check, line, it, onUseHours) }
+                check.aiGuess(line)?.let { AiLine(check, line, it, onUseHours) }
                 if (onTypeHours != null && check.asksAbout(line)) TypeHours(check, line.item, onTypeHours)
             } }
         }
@@ -280,6 +285,46 @@ private fun RateFix(check: QuoteLaborCheck.Result, onSetRate: (Double, Double) -
         TextButton(onClick = { open = false; onSetRate(rate, markup) }, modifier = Modifier.testTag("save_rate")) { Text("Save rate") }
     }
     TextButton(onClick = { open = false }) { Text("Cancel") }
+}
+
+/** The AI's man-hours for the job next to the quote's, and the button that asks for them. */
+@Composable
+private fun AiHoursPart(check: QuoteLaborCheck.Result, onAskAi: (() -> Unit)?) {
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v, 1)
+    val small = MaterialTheme.typography.bodySmall
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("ai_hours")) {
+        Text("What an AI would guess", style = MaterialTheme.typography.titleSmall)
+        check.aiTotal?.let { ai ->
+            val missed = check.aiMissed
+            val yours = check.hours - missed.sumOf { it.hours }
+            Text(
+                "About ${hrs(ai.hours)} man-hours, somewhere from ${hrs(ai.low)} to ${hrs(ai.high)}. You have ${hrs(yours)}" +
+                    (if (check.cushionHours > 0.0) " before the cushion." else "."),
+                style = small, fontWeight = FontWeight.SemiBold, color = if (yours < ai.low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+            if (missed.isNotEmpty()) Note("Not counting ${if (missed.size == 1) "1 line" else "${missed.size} lines"} it gave no hours for.")
+            Note("This is a guess. Go by your own past jobs first, then your Price Book.")
+        }
+        check.ai.problem?.let { Text(it, style = small, color = MaterialTheme.colorScheme.error) }
+        if (onAskAi != null) {
+            TextButton(onClick = onAskAi, enabled = !check.ai.asking, modifier = Modifier.testTag("ask_ai_hours")) {
+                Text(if (check.ai.asking) "Asking the AI…" else if (check.ai.answer != null) "Ask again" else "Ask AI about the hours")
+            }
+            if (check.ai.answer == null) Note("Sends the work on this quote, without the client's name, address or your prices. Nothing on the quote changes.")
+        }
+    }
+}
+
+@Composable
+private fun AiLine(check: QuoteLaborCheck.Result, line: QuoteLaborCheck.Line, guess: AiHours.Guess, onUseHours: ((EstimateLineItemEntity, Double) -> Unit)?) {
+    fun hrs(v: Double) = EstimateCalculator.formatDecimal(v)
+    Text(
+        (if (guess.hours <= 0.0) "AI guess: no hours of its own" else "AI guess: ${hrs(guess.hours)} hrs, from ${hrs(guess.low)} to ${hrs(guess.high)}") +
+            (if (guess.why.isBlank()) "." else ". ${guess.why}"),
+        style = MaterialTheme.typography.bodySmall, color = if (check.underAi(line)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    // Only ever offered upward: coming up short costs more than a guess is worth
+    if (onUseHours != null && !line.okayed && guess.hours > line.hours + 0.005) UseHours(check, line.item, guess.hours, "use_ai_hours_${line.item.id}", onUseHours)
 }
 
 /** The hours on the lines, the cushion on top, and what the client pays for. */

@@ -5416,7 +5416,33 @@ class JobSiteViewModel(
             nowMs = System.currentTimeMillis(),
             taskOf = ::laborTaskOf
         )
-    )
+    )?.withAi(aiHours[estimate.id] ?: com.example.domain.AiHours.State())
+
+    /** What the AI said about each quote's hours. Kept until the app closes, so looking again doesn't cost another request. */
+    private val aiHours = mutableMapOf<Long, com.example.domain.AiHours.State>()
+
+    /** "Ask AI about the hours": one request for the whole quote, only ever from a tap. It changes nothing on the quote. */
+    fun askAiAboutHours(estimateId: Long) {
+        if (!requireAdminPermission("ask the AI about hours") || aiHours[estimateId]?.asking == true) return
+        val last = aiHours[estimateId]?.answer
+        aiHours[estimateId] = com.example.domain.AiHours.State(asking = true, answer = last)
+        viewModelScope.launch {
+            lookOverAgain(estimateId)
+            aiHours[estimateId] = try {
+                if (!uiState.value.priceBookSync.isOnline) throw IllegalStateException("You're offline. Try again once you're back online.")
+                val estimate = repository.getEstimateById(estimateId) ?: throw IllegalStateException("This quote was deleted.")
+                val lines = repository.getLineItemsSnapshot(estimateId).filter { it.itemName.isNotBlank() && it.qty > 0.0 }
+                if (lines.isEmpty()) throw IllegalStateException("There's nothing on this quote to ask about.")
+                com.example.domain.AiHours.State(answer = aiService.estimateLaborHours(estimate, lines))
+            } catch (e: CancellationException) {
+                aiHours.remove(estimateId)
+                throw e
+            } catch (e: Exception) {
+                com.example.domain.AiHours.State(problem = e.message ?: "The AI couldn't be reached. Try again.", answer = last)
+            }
+            lookOverAgain(estimateId)
+        }
+    }
 
     /** "Use 5.1 hrs": puts past jobs' hours, the Price Book's or typed ones on one line, then looks the open check over again. */
     fun useCheckHours(line: EstimateLineItemEntity, hours: Double, typed: Boolean = false) {

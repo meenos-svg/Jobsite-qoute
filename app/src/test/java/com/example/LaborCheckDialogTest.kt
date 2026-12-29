@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -134,5 +136,28 @@ class LaborCheckDialogTest {
         rule.onNodeWithTag("cushion_pct").performScrollTo().performTextReplacement("5")
         rule.onNodeWithTag("save_cushion").performScrollTo().performClick()
         assertEquals(listOf("15.0 true", "5.0 false"), did)
+    }
+
+    @Test
+    fun asksTheAiOnlyWhenTappedAndOffersItsHours() {
+        val wall = EstimateLineItemEntity(id = 1, estimateId = 1, category = "Framing", itemName = "Frame wall", qty = 1.0, unit = "each", wastePct = 0.0, unitMaterialCost = 0.0, laborHours = 4.0)
+        val rates = GlobalSettings(hourlyLaborRate = 75.0, laborMarkupPct = 0.0, materialMarkupPct = 0.0, taxRatePct = 0.0, hoursCushion = com.example.data.HoursCushion(10.0))
+        val quote = QuoteLaborCheck.check(listOf(wall), rates, emptyList(), emptyMap(), 0.0)!!
+        var shown by androidx.compose.runtime.mutableStateOf(quote)
+        var asked = 0
+        var used = 0.0
+        rule.setContent { LaborCheckDialog("Bath", shown, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, onUseHours = { _, h -> used = h }, onAskAi = { asked++ }) }
+        assertEquals(0, asked)
+        rule.onNodeWithText("Ask AI about the hours").performScrollTo().performClick()
+        assertEquals(1, asked)
+        val answer = com.example.domain.AiHours.answer(listOf(wall), """{"lines":[{"line":1,"hours":6,"hours_low":5,"hours_high":9,"why":"12 ft wall"}]}""")
+        shown = quote.withAi(com.example.domain.AiHours.State(answer = answer))
+        rule.onNodeWithText("About 6 man-hours, somewhere from 5 to 9. You have 4 before the cushion.").assertExists()
+        rule.onNodeWithText("AI guess: 6 hrs, from 5 to 9. 12 ft wall").assertExists()
+        rule.onNodeWithText("Total goes from \$330.00 to \$495.00.").assertExists()
+        rule.onNodeWithTag("use_ai_hours_1").performScrollTo().performClick()
+        assertEquals(6.0, used, 0.0)
+        shown = quote.withAi(com.example.domain.AiHours.State(problem = "You're offline."))
+        rule.onNodeWithText("You're offline.").assertExists()
     }
 }
