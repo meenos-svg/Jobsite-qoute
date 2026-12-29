@@ -9,7 +9,7 @@ import {
 import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
 import {
-  calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
+  calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, materialBalance, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
   D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice, itemNumberToSave,
 } from './calc.js';
 import { weekStart, dayStarts, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, isTimeAndMaterial, ADDED_NOTE } from './hours.js';
@@ -200,8 +200,9 @@ function renderJob(id) {
     hoursByTask[task] = (hoursByTask[task] || 0) + laborHours(l);
   });
   const totalHours = Object.values(hoursByWorker).reduce((a, b) => a + b, 0);
-  const receiptTotal = job.receipts.reduce((a, r) => a + (Number(r.totalAmount) || 0), 0);
   const admin = S.isAdmin;
+  const mat = materialBalance(calc, co, job.receipts, job.isTimeAndMaterials);
+  const showLeft = admin && mat.hasBudget;
   const closedOut = !!S.billing[e.localId]?.closedOut;
   const st = estimateStatus(e.status);
   const sentLocked = st === 'PROPOSAL_SENT' && !unlockedSent.has(e.localId);
@@ -226,10 +227,10 @@ function renderJob(id) {
   const coRows = co.all.map((c) => `<tr><td><strong>${esc(c.co.co_number)}</strong> ${esc(c.co.title || '')}
       <div class="muted small">${esc(c.co.reason_note || '')}</div>
       ${changeOrderHours(c.co, job.labor) > 0 ? `<div class="small"><strong>${changeOrderHours(c.co, job.labor).toFixed(2)} h clocked on it</strong></div>` : ''}</td>
-      <td>${c.approved ? '<span class="badge b-won">Approved</span>' : '<span class="badge b-sent">Pending</span>'}</td>
+      <td>${c.approved ? '<span class="badge b-won">Approved</span>' : c.declined ? '<span class="badge b-denied">Declined</span>' : '<span class="badge b-sent">Pending</span>'}</td>
       <td class="num">${(c.co.items || []).length} item(s)</td>
       ${admin ? `<td class="num">${formatMoney(c.calc.grandTotal)}</td>` : ''}
-      ${canEdit ? `<td class="num"><button class="ghost" data-action="co-status" data-id="${esc(c.co._id)}" data-approve="${c.approved ? '0' : '1'}">${c.approved ? 'Set pending' : 'Approve'}</button>
+      ${canEdit ? `<td class="num">${(c.approved || c.declined ? [['pending_approval', 'Set pending']] : [['approved', 'Approve'], ['declined', 'Decline']]).map(([to, label]) => `<button class="ghost" data-action="co-status" data-id="${esc(c.co._id)}" data-to="${to}">${label}</button>`).join(' ')}
         <button class="ghost" data-action="co-edit" data-id="${esc(c.co._id)}">Edit</button></td>` : ''}</tr>`).join('');
 
   const invRows = job.invoices.sort((a, b) => (b.issuedAtMs || 0) - (a.issuedAtMs || 0)).map((i) => {
@@ -265,10 +266,15 @@ function renderJob(id) {
         </div>
         ${co.all.length ? `<div class="card"><h2>Change orders</h2><table><thead><tr><th>Change order</th><th>Status</th><th class="num">Items</th>${admin ? '<th class="num">Total</th>' : ''}${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${coRows}</tbody></table></div>` : ''}
         <div class="card"><h2>Receipts (${job.receipts.length})</h2>
-          ${job.receipts.length ? `<table><thead><tr><th>Vendor</th><th>Date</th><th>Items</th><th class="num">Total</th></tr></thead><tbody>
-            ${job.receipts.map((r) => `<tr><td>${esc(r.vendorName || 'Receipt')}<div class="muted small">${esc(r.loggedByName || '')}</div></td><td>${esc(r.receiptDate || '')}</td>
-              <td class="small pre">${esc(r.itemsSummary || r.notes || '')}</td><td class="num">${formatMoney(r.totalAmount)}</td></tr>`).join('')}
-            <tr><td colspan="3"><strong>Total spent</strong></td><td class="num"><strong>${formatMoney(receiptTotal)}</strong></td></tr></tbody></table>`
+          ${showLeft ? `<div style="margin-bottom:8px">Materials left: <strong class="${mat.isOver ? 'neg' : 'pos'}">${formatMoney(mat.left)}</strong>
+            <span class="muted small">of ${formatMoney(mat.budget)} on the estimate and approved change orders, before your ${formatMoney(mat.markup)} markup</span>
+            ${mat.isOver ? `<div class="small neg"><strong>Over by ${formatMoney(-mat.left)}. ${-mat.left <= mat.markup ? 'That comes out of your markup.' : 'That is more than your whole markup.'}</strong></div>` : ''}</div>` : ''}
+          ${admin && job.isTimeAndMaterials ? '<div class="muted small" style="margin-bottom:8px">Time &amp; Materials job: no estimate to subtract from, so this just adds up.</div>' : ''}
+          ${job.receipts.length ? `<table><thead><tr><th>Vendor</th><th>Date</th><th>Items</th><th class="num">Total</th>${showLeft ? '<th class="num">Left after</th>' : ''}</tr></thead><tbody>
+            ${mat.rows.map(({ receipt: r, left }) => `<tr><td>${esc(r.vendorName || 'Receipt')}<div class="muted small">${esc(r.loggedByName || '')}</div></td><td>${esc(r.receiptDate || '')}</td>
+              <td class="small pre">${esc(r.itemsSummary || r.notes || '')}</td><td class="num">${formatMoney(r.totalAmount)}</td>
+              ${showLeft ? `<td class="num ${left < 0n ? 'neg' : ''}">${formatMoney(left)}</td>` : ''}</tr>`).join('')}
+            <tr><td colspan="3"><strong>Total spent</strong></td><td class="num"><strong>${formatMoney(mat.used)}</strong></td>${showLeft ? '<td></td>' : ''}</tr></tbody></table>`
             : '<div class="muted">No receipts logged on this job.</div>'}
         </div>
       </div>
@@ -1015,15 +1021,16 @@ const actions = {
   },
   'co-status': (e, el) => {
     const co = S.changeOrders.find((x) => x._id === el.dataset.id);
-    const approve = el.dataset.approve === '1';
+    const to = el.dataset.to;
+    const approve = to === 'approved';
     if (co) guarded(async () => {
       const items = co.items || [];
       if (approve && !items.length) throw new Error('Add priced items in the phone app before approving this one.');
       // Approving locks in the hours clocked onto it so far
-      Object.assign(co, await writer.setChangeOrderStatus(co, approve, approve ? withClockedLabor(items, changeOrderHours(co, S.labor)) : items));
+      Object.assign(co, await writer.setChangeOrderStatus(co, to, approve ? withClockedLabor(items, changeOrderHours(co, S.labor)) : items));
       render();
     },
-      approve ? `${co.co_number} approved — job total updated.` : `${co.co_number} set back to pending.`);
+      approve ? `${co.co_number} approved — job total updated.` : to === 'declined' ? `${co.co_number} declined. It shows as a no in the phone app.` : `${co.co_number} set back to pending.`);
   },
   'co-edit': (e, el) => {
     const co = S.changeOrders.find((x) => x._id === el.dataset.id);

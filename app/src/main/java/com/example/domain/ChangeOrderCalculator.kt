@@ -126,7 +126,7 @@ object ChangeOrderCalculator {
         )
         val calculatedAll = sortedCos.map { calculateChangeOrder(it, settings) }
         val approved = calculatedAll.filter { it.changeOrder.isApproved }
-        val pending = calculatedAll.filter { !it.changeOrder.isApproved }
+        val pending = calculatedAll.filter { it.changeOrder.isPendingApproval }
 
         val originalPreTax = baseCalculation.subtotalBeforeTax.setScale(2, RoundingMode.HALF_UP)
         val originalTotal = baseCalculation.grandTotal.setScale(2, RoundingMode.HALF_UP)

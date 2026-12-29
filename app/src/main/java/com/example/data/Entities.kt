@@ -995,10 +995,20 @@ data class ReceiptScanOutcome(
     val items: List<ScannedReceiptItem>,
     val photoPath: String = "",
     /** True for a supplier price list / quote PDF: items go to the Price Book only, never a job expense. */
-    val isPriceList: Boolean = false
+    val isPriceList: Boolean = false,
+    /** What was really paid, read off the receipt: after discounts, with tax. 0 when it couldn't be read. */
+    val paidTotal: Double = 0.0
 ) {
     val selectedTotalAmount: Double
         get() = items.filter { it.selected }.sumOf { (it.qty.coerceAtLeast(0.0) * it.unitCost.coerceAtLeast(0.0)) }
+
+    /** The ticked items' share of what was really paid, so a discount or tax is spread over all of them. */
+    val selectedPaidAmount: Double
+        get() {
+            val all = items.sumOf { it.qty.coerceAtLeast(0.0) * it.unitCost.coerceAtLeast(0.0) }
+            if (!(paidTotal > 0.0) || !(all > 0.0)) return selectedTotalAmount
+            return Math.round(paidTotal * (selectedTotalAmount / all) * 100.0) / 100.0
+        }
 }
 
 data class ProposalScopePhase(

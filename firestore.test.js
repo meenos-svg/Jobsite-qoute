@@ -1753,6 +1753,13 @@ test("Admin-only delete enforcement across all collections and Crew Change Order
   // 2b. Crew CAN submit a Pending Approval Change Order Request with site photo_ids and optional empty items
   await assertSucceeds(bobCoRef.set(crewCoRequest));
 
+  // 2b2. Crew CANNOT decline their own request; an Admin CAN say no, and crew can't edit it after that
+  const decline = (uid) => ({ status: "declined", approved_at_ms: null, updatedByUid: uid, clientUpdatedAtMs: Date.now() - 3500, updatedAt: pastDate(3500) });
+  await assertFails(bobCoRef.update(decline(BOB_UID)));
+  await assertSucceeds(aliceCoRef.update(decline(ALICE_UID)));
+  await assertFails(bobCoRef.update({ reason_note: "Please?", updatedByUid: BOB_UID, clientUpdatedAtMs: Date.now() - 3400, updatedAt: pastDate(3400) }));
+  await assertSucceeds(aliceCoRef.update({ ...decline(ALICE_UID), status: "pending_approval" }));
+
   // 2c. Crew CAN refine their own still-pending request keeping status = pending_approval
   await assertSucceeds(
     bobCoRef.update({

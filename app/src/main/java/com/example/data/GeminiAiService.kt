@@ -604,6 +604,7 @@ class GeminiAiService {
         properties = mapOf(
             "vendor_name" to Schema.string(description = "Hardware store, lumberyard, or supplier name"),
             "receipt_date" to Schema.string(description = "Date shown on the receipt or quote, or empty string if unreadable"),
+            "total_paid" to Schema.double(description = "Final total paid for the whole purchase in USD, after every discount and including tax; 0 if not shown"),
             "items" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
@@ -619,7 +620,8 @@ class GeminiAiService {
                 ),
                 description = "Line items extracted from the store receipt or pro desk quote"
             )
-        )
+        ),
+        optionalProperties = listOf("total_paid")
     )
 
     private val proposalScopeResponseSchema = Schema.obj(
@@ -1487,7 +1489,8 @@ class GeminiAiService {
                 - unit (board, sheet, box, bag, bucket, ln ft, sq ft, each)
                 - unit_cost (exact price per SINGLE unit in USD, not the extended line total)
                 - labor_hours_per_unit (typical residential contractor install labor hours for ONE unit, e.g. 0.25 for a sheet of drywall hung, 6 for a bathtub set; use 0 for fasteners, adhesives, caulk and other supplies used within another item's install)
-                Ignore sales tax, subtotals, change due, and payment lines.
+                Do not list sales tax, discounts, subtotals, change due, or payment lines as items.
+                Also read total_paid: the final total for the whole purchase, after every discount and including tax. Not the amount of cash handed over, not the subtotal, and not "you saved". Use 0 if it isn't shown.
             """.trimIndent()
 
             val customApiKey = requestApiKeyIfReachable()
@@ -1564,7 +1567,8 @@ class GeminiAiService {
                 ReceiptScanOutcome(
                     vendorName = vendor,
                     receiptDate = date,
-                    items = scannedItems
+                    items = scannedItems,
+                    paidTotal = root.optDouble("total_paid", 0.0).let { if (it.isFinite() && it > 0.0) it else 0.0 }
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Receipt scan timed out", e)

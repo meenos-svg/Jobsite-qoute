@@ -42,6 +42,7 @@ import com.example.data.GlobalSettings
 import com.example.data.JobReceiptEntity
 import com.example.data.LaborEntryEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.BidGuard
 import com.example.domain.TmInvoice
 import com.example.domain.TmInvoiceCalculator
 import com.example.domain.TmInvoiceOptions
@@ -75,6 +76,8 @@ fun TmInvoicePanel(
     laborEntries: List<LaborEntryEntity>,
     receipts: List<JobReceiptEntity>,
     onScanReceipt: () -> Unit,
+    /** Set when an invoice asks for more than the bid and approved change orders. */
+    overBid: (TmInvoice) -> BidGuard.OverBid? = { null },
     onGeneratePdf: (TmInvoice) -> Unit
 ) {
     var invoiceNumber by rememberSaveable(estimate.id) { mutableStateOf(TmInvoiceCalculator.defaultInvoiceNumber(estimate.id)) }
@@ -231,6 +234,8 @@ fun TmInvoicePanel(
                     }
                 }
             }
+
+            overBid(invoice)?.takeIf { !invoice.isEmpty }?.let { OverBidWarning(it) }
 
             Button(
                 onClick = { onGeneratePdf(invoice) },

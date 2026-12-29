@@ -731,7 +731,7 @@ fun JobSiteApp(
                                         state.calculation.baseLaborHours + state.changeOrdersSummary.approvedLaborHoursDelta
                                     } else 0.0,
                                     changeOrderTasks = clockJobId?.let { id ->
-                                        allChangeOrders.filter { it.estimateId == id }
+                                        allChangeOrders.filter { it.estimateId == id && !it.isDeclined }
                                             .sortedBy { it.createdAt }.map { ChangeOrderClock.taskFor(it) }
                                     }.orEmpty(),
                                     onFileChangeOrder = clockJobId?.takeIf { id ->
@@ -919,9 +919,10 @@ fun JobSiteApp(
             cloudSyncState = state.cloudSyncState,
             isOnline = state.priceBookSync.isOnline,
             onToggleItem = { viewModel.toggleScannedReceiptItem(it) },
-            onLogAsJobExpense = { targetEstId, notes ->
-                viewModel.logScannedReceiptAsJobExpense(targetEstId, notes)
+            onLogAsJobExpense = { targetEstId, notes, paid ->
+                viewModel.logScannedReceiptAsJobExpense(targetEstId, notes, paid)
             },
+            onLogAsOverhead = { notes, paid -> viewModel.logScannedReceiptAsOverhead(notes, paid) },
             onApplyPriceBookOnly = { viewModel.applyScannedReceiptToPriceBook() },
             onApplyToEstimateAndPriceBook = { viewModel.applyScannedReceiptToEstimateAndPriceBook() },
             onRetryCloudSync = { viewModel.retryPendingReceiptCloudSync() },

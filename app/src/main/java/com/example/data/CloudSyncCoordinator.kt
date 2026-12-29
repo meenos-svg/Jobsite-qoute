@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.util.Log
+import com.example.domain.OverheadReceipts
 import com.example.domain.PnlDashboardSummary
 import com.example.domain.ProfitLossCalculator
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -851,6 +852,20 @@ class CloudSyncCoordinator(
         return Result.success(Unit)
     }
 
+    /** Saves a purchase that isn't for any job. Shows up in [CloudSyncUiState.financialRecords] through the listener. */
+    suspend fun addOverheadReceipt(record: CloudCompanyFinancialRecord): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        if (!_syncState.value.isAdmin) return Result.failure(SecurityException("Only company admins can log overhead."))
+        return cloudRepository.upsertCompanyFinancialRecord(currentUserId, companyId, record.id, record)
+    }
+
+    suspend fun deleteOverheadReceipt(id: String): Result<Unit> {
+        if (isStopped) return Result.failure(IllegalStateException("Cloud sync is not active."))
+        if (!_syncState.value.isAdmin) return Result.failure(SecurityException("Only company admins can remove overhead."))
+        if (!id.startsWith(OverheadReceipts.ID_PREFIX)) return Result.failure(IllegalArgumentException("Not an overhead receipt."))
+        return cloudRepository.deleteCompanyFinancialRecord(currentUserId, companyId, id)
+    }
+
     /** Quiet on errors: until the updated Firestore rules are published, the collection is denied. */
     private fun updateClockPunchesListener(isAdmin: Boolean) {
         if (isStopped || (isAdmin && clockPunchesListenerJob?.isActive == true)) return
@@ -893,7 +908,7 @@ class CloudSyncCoordinator(
                             it.id == CloudCompanyFinancialRecord.FINANCIAL_SUMMARY_DOC_ID
                         } ?: records.firstOrNull {
                             it.recordType == CloudCompanyFinancialRecord.RECORD_TYPE_SUMMARY
-                        } ?: records.firstOrNull()
+                        } ?: records.firstOrNull { !OverheadReceipts.isReceipt(it) } // one receipt isn't the monthly figure
                         _syncState.update { state ->
                             state.copy(
                                 financialRecords = records,

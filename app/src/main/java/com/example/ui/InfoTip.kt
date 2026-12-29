@@ -138,7 +138,7 @@ object HelpTopics {
     )
     val JobReceipts = HelpTopic(
         "job_receipts", "Receipts & actual spend",
-        "Log what you really spent on materials. It's compared to the estimate's material budget so you can see if a job is running over. Clients never see this."
+        "A running tab for the job. It starts with the material money on the estimate (your cost, before markup), and every receipt comes off it, so you see what's left and when you go over. Clients never see this."
     )
     val VoiceMemos = HelpTopic(
         "voice_memos", "Voice memos",
@@ -203,7 +203,7 @@ object HelpTopics {
     )
     val TmBilling = HelpTopic(
         "tm_billing", "Time & Materials job",
-        "Turn this on for jobs you bill by the hour. The P&L then counts what you invoiced (before tax) as revenue, your logged receipts as material cost, and clocked hours times your crew cost per hour as labor cost, instead of the quoted price. Saving a T&M invoice turns it on automatically."
+        "Turn this on for jobs you bill by the hour. The P&L then counts what you invoiced (before tax) as revenue, your logged receipts as material cost, and clocked hours times your crew cost per hour as labor cost, instead of the quoted price. Saving a T&M invoice turns it on by itself when nothing is quoted on the job. A quoted job keeps its bid as the limit unless you turn this on."
     )
     val TmInvoice = HelpTopic(
         "tm_invoice", "Time & Materials invoice",
