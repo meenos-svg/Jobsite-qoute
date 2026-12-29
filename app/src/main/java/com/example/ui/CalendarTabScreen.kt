@@ -168,7 +168,7 @@ fun CalendarTabScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("calendar_tab"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "cal_header") {

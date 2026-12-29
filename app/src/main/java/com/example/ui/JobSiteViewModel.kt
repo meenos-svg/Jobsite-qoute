@@ -150,17 +150,22 @@ data class UndoSnackbarEvent(
 )
 
 enum class AppTab(val label: String, val showInNavigation: Boolean = true) {
-    HUB("Hub"),
+    HUB("Home"),
     ESTIMATE("Estimate"),
     CALENDAR("Calendar"),
     CLIENTS("Clients"),
-    PRICE_BOOK("Price Book"),
-    // Opened from the Estimate screen's "Preview & Send" button; not a bottom-bar tab.
-    PROPOSAL("Proposal", showInNavigation = false),
-    PROFIT_LOSS("P&L");
+    MORE("More"),
+    // Opened from More, or from the Estimate screen's Send button; not in the bottom bar.
+    PRICE_BOOK("Price Book", showInNavigation = false),
+    PROPOSAL("Preview & Send", showInNavigation = false),
+    PROFIT_LOSS("P&L", showInNavigation = false);
 
     /** The tab highlighted in the navigation bar while this screen is shown. */
-    val navigationTab: AppTab get() = if (this == PROPOSAL) ESTIMATE else this
+    val navigationTab: AppTab get() = when (this) {
+        PROPOSAL -> ESTIMATE
+        PRICE_BOOK, PROFIT_LOSS -> MORE
+        else -> this
+    }
 }
 
 sealed interface AiTaskState {
@@ -377,7 +382,7 @@ internal fun userFacingAiError(e: Throwable, fallback: String): String {
                 "Private DNS, then try again."
         }
         if (cause.message?.contains("App Check", ignoreCase = true) == true) {
-            return "This phone isn't approved for the built-in AI yet. Open your profile (top right) → " +
+            return "This phone isn't approved for the built-in AI yet. Open More, then Account and syncing → " +
                 "AI access, copy the token and add it in Firebase Console → App Check → Manage debug tokens. " +
                 "Or use your own Gemini key."
         }
