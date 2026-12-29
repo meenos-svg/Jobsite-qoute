@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -343,6 +344,7 @@ fun ProposalTabScreen(
                         priceBook = state.priceBook,
                         isAdmin = isAdmin,
                         allowCreateAndEdit = est.estimateStatus().isActiveJob,
+                        crewCostPerHour = viewModel.crewCostPerHour.collectAsState().value,
                         testTagPrefix = "proposal",
                         jobPhotos = state.projectPhotos,
                         currentUserId = state.cloudSyncState.currentUserId,

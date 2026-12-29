@@ -114,6 +114,19 @@ test('P&L: T&M job uses invoices, receipts and clocked hours', () => {
   assert.equal(money(pnl.totalOutstanding), '560.00');
 });
 
+test('P&L: quoted labor counts at what a worker costs, not the charge rate', () => {
+  const job = {
+    est: { status: 'won_in_progress' }, createdMs: 1_700_000_000_000, changeOrders: [], receipts: [], invoices: [], labor: [],
+    lineItems: [{ qty: 1, wastePct: 0, unitMaterialCost: 1000, laborHours: 40 }],
+  };
+  const settings = settingsFromCompany({ hourlyLaborRate: 75, laborMarkupPct: 0, materialMarkupPct: 15 });
+  const pnl = calculatePnl([job], settings, { crewCostPerHour: 55 });
+  assert.equal(money(pnl.netProfit), '950.00');
+  assert.equal(pnl.profitMarginPct, 22.89);
+  assert.equal(pnl.missingCrewCost, false);
+  assert.equal(calculatePnl([job], settings).missingCrewCost, true);
+});
+
 test('labor hours take out lunch', async () => {
   const { laborHours } = await import('../js/calc.js');
   const start = 1_700_000_000_000;

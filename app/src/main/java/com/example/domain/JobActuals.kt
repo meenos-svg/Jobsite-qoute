@@ -24,6 +24,15 @@ object JobActuals {
     fun clockedHours(entries: List<LaborEntryEntity>, nowMs: Long): Double =
         entries.filter { !it.isRunning }.sumOf { it.hours(nowMs) }
 
+    /**
+     * What a quote's man-hours cost the company. [priced] is those hours at the rate the client is charged, which already
+     * has profit in it, so it only stands in until a worker's cost is saved.
+     */
+    fun quotedLabor(priced: BigDecimal, hours: Double, crewCostPerHour: Double): BigDecimal =
+        if (knowsCrewCost(crewCostPerHour)) crewCost(hours.coerceAtLeast(0.0), crewCostPerHour) else priced.setScale(2, RoundingMode.HALF_UP)
+
+    fun knowsCrewCost(crewCostPerHour: Double): Boolean = crewCostPerHour.isFinite() && crewCostPerHour > 0.0
+
     fun crewCost(hours: Double, crewCostPerHour: Double): BigDecimal {
         val rate = if (crewCostPerHour.isFinite()) crewCostPerHour.coerceAtLeast(0.0) else 0.0
         return BigDecimal.valueOf(rate).multiply(BigDecimal.valueOf(hours)).setScale(2, RoundingMode.HALF_UP)

@@ -123,6 +123,7 @@ fun HubTabScreen(
     modifier: Modifier = Modifier
 ) {
     val hubWeatherState by viewModel.hubWeatherState.collectAsStateWithLifecycle()
+    val crewCostPerHour by viewModel.crewCostPerHour.collectAsStateWithLifecycle()
     val focusedChangeOrderTarget by viewModel.focusedChangeOrderTarget.collectAsStateWithLifecycle()
     val isAdmin = state.cloudSyncState.isAdmin
     val acceptedJobs = state.acceptedScheduledJobs
@@ -255,6 +256,7 @@ fun HubTabScreen(
                         allowCreateAndEdit = activeJob.estimateStatus().isActiveJob ||
                             (isAdmin && state.activeJobChangeOrders.any { it.isPendingApproval }),
                         testTagPrefix = "hub",
+                        crewCostPerHour = crewCostPerHour,
                         jobPhotos = state.projectPhotos,
                         currentUserId = state.cloudSyncState.currentUserId,
                         onOpenPhoto = { photo -> zoomViewerPhotoId = photo.id },
