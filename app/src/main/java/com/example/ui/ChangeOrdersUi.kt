@@ -154,6 +154,7 @@ fun ChangeOrdersCard(
     onRequestAddJobPhoto: (() -> Unit)? = null,
     focusedChangeOrderId: Long? = null,
     onFocusedChangeOrderHandled: () -> Unit = {},
+    crewCostPerHour: Double = 0.0,
     modifier: Modifier = Modifier
 ) {
     val darkTheme = isSystemInDarkTheme()
@@ -422,6 +423,7 @@ fun ChangeOrdersCard(
                         ChangeOrderRowCard(
                             coCalc = coCalc,
                             clockedHours = clockedHours(coCalc.changeOrder),
+                            crewCostPerHour = crewCostPerHour,
                             attachedPhotos = attachedPhotos,
                             isAdmin = isAdmin,
                             allowAdminEdit = isAdmin && allowCreateAndEdit,
@@ -588,6 +590,7 @@ private fun ContractSummaryLine(
 private fun ChangeOrderRowCard(
     coCalc: ChangeOrderCalculation,
     clockedHours: Double,
+    crewCostPerHour: Double,
     attachedPhotos: List<ProjectPhotoEntity>,
     isAdmin: Boolean,
     allowAdminEdit: Boolean,
@@ -770,10 +773,10 @@ private fun ChangeOrderRowCard(
 
             // Admin-only direct cost & profit preview (hidden from Crew Members)
             if (isAdmin && coCalc.calculation.subtotalBeforeTax > BigDecimal.ZERO) {
-                val directCost = coCalc.calculation.materialSubtotal + coCalc.calculation.laborSubtotal
-                val estProfit = coCalc.calculation.subtotalBeforeTax - directCost
+                val margin = com.example.domain.QuoteMargin.of(coCalc.calculation, crewCostPerHour)
                 Text(
-                    text = "Admin P&L impact: Rev +${EstimateCalculator.formatCurrency(coCalc.calculation.subtotalBeforeTax)} • Cost +${EstimateCalculator.formatCurrency(directCost)} • Profit +${EstimateCalculator.formatCurrency(estProfit)}",
+                    text = if (margin.knowsCost) "Only admins see this: price ${EstimateCalculator.formatCurrency(margin.price)} • cost ${EstimateCalculator.formatCurrency(margin.cost)} • profit ${EstimateCalculator.formatCurrency(margin.profit)} (${margin.pct}% margin)"
+                    else "Only admins see this: price ${EstimateCalculator.formatCurrency(margin.price)}. Save what a worker costs you on the P&L tab to see the profit.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

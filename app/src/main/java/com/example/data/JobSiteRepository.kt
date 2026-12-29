@@ -1374,6 +1374,8 @@ class JobSiteRepository(
     suspend fun getEstimate(estimateId: Long): EstimateEntity? = estimateDao.getEstimateById(estimateId)
 
     val crewCostPerHourFlow: Flow<Double> = settingsStore.crewCostPerHourFlow
+    val targetMarginPctFlow: Flow<Double> = settingsStore.targetMarginPctFlow
+    suspend fun setTargetMarginPct(pct: Double) = settingsStore.setTargetMarginPct(pct)
     suspend fun getCrewCost(): Pair<Double, Long> = settingsStore.getCrewCost()
     suspend fun setCrewCost(costPerHour: Double, updatedAt: Long) = settingsStore.setCrewCost(costPerHour, updatedAt)
 

@@ -322,6 +322,7 @@ fun FieldScopeSummaryView(
     onEditSiteNotes: ((String) -> Unit)? = null,
     /** Saves a corrected scope narrative. Null hides the Edit button. */
     onEditScopeNarrative: ((String) -> Unit)? = null,
+    crewCostPerHour: Double = 0.0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -638,6 +639,7 @@ fun FieldScopeSummaryView(
                     isAdmin = isAdmin,
                     allowCreateAndEdit = estimate.estimateStatus().isActiveJob,
                     testTagPrefix = "field_scope",
+                    crewCostPerHour = crewCostPerHour,
                     jobPhotos = photos,
                     currentUserId = currentUserId,
                     onOpenPhoto = { photo -> onOpenPhoto?.invoke(photo) },

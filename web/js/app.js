@@ -525,6 +525,7 @@ function renderPnl(params) {
       ${sel('status', [['ALL', 'All jobs'], ['APPROVED_WON', 'Won & completed'], ['PENDING', 'Open quotes']], statusFilter)}
       ${sel('time', [['ALL_TIME', 'All time'], ['YEAR_TO_DATE', 'Year to date'], ['LAST_90_DAYS', 'Last 90 days'], ['THIS_MONTH', 'This month']], timeframe)}
     </div>
+    ${pnl.missingCrewCost ? '<div class="card neg">These margins aren\'t right yet: labor is counted at the rate you charge, so it shows no profit on labor. Save what a worker costs you on the P&amp;L tab in the phone app.</div>' : ''}
     <div class="kpis">
       <div class="kpi"><div class="label">Revenue (pre-tax)</div><div class="value">${formatMoney(pnl.totalRevenue)}</div></div>
       <div class="kpi"><div class="label">Costs (actual)</div><div class="value">${formatMoney(pnl.totalActualCosts)}</div><div class="small muted">Quoted ${formatMoney(pnl.totalCosts)}</div></div>
@@ -534,12 +535,11 @@ function renderPnl(params) {
     ${pnl.tmJobCount ? `<div class="card"><h2>Time &amp; Materials billing (${pnl.tmJobCount} job${pnl.tmJobCount === 1 ? '' : 's'})</h2>
       <div class="kpis" style="margin:0"><div class="kpi"><div class="label">Invoiced</div><div class="value">${formatMoney(pnl.totalInvoiced)}</div></div>
       <div class="kpi"><div class="label">Collected</div><div class="value">${formatMoney(pnl.totalCollected)}</div></div>
-      <div class="kpi"><div class="label">Owed</div><div class="value ${pnl.totalOutstanding > 0n ? 'neg' : ''}">${formatMoney(pnl.totalOutstanding)}</div></div></div>
-      ${pnl.missingCrewCost ? '<div class="small neg" style="margin-top:8px">Set your crew cost per hour on a job\'s Invoice tab in the phone app — until then clocked hours don\'t count as a cost.</div>' : ''}</div>` : ''}
+      <div class="kpi"><div class="label">Owed</div><div class="value ${pnl.totalOutstanding > 0n ? 'neg' : ''}">${formatMoney(pnl.totalOutstanding)}</div></div></div></div>` : ''}
     <div class="card"><h2>By month</h2>${barChart(pnl.monthly)}</div>
     <div class="card" style="padding:4px 8px"><table><thead><tr><th>Job</th><th>Status</th><th class="num">Revenue</th><th class="num">Cost</th><th class="num">Profit</th><th class="num">Margin</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6" class="center muted">No jobs match these filters.</td></tr>'}</tbody></table>
-      <div class="small muted" style="padding:8px 10px">Open jobs start at the quoted cost, and receipts and clocked hours come out of it. Finished jobs count what was really spent. T&amp;M jobs count invoiced amounts plus approved change orders, less receipts and clocked hours × crew cost. A job counts in the month it was won.</div></div>`;
+      <div class="small muted" style="padding:8px 10px">Open jobs start at the quoted cost, and receipts and clocked hours come out of it. Finished jobs count what was really spent. T&amp;M jobs count invoiced amounts plus approved change orders, less receipts and clocked hours × crew cost. Labor counts at what a worker costs you, not the rate you charge. Overhead isn't taken out of the margin. A job counts in the month it was won.</div></div>`;
 }
 
 // ---------------- calendar ----------------

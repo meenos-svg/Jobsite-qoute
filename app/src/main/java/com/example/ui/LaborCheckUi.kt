@@ -394,7 +394,7 @@ private fun days(hours: Double, people: Int): String {
 }
 
 @Composable
-private fun CrewCostField(onSave: (Double) -> Unit) {
+internal fun CrewCostField(onSave: (Double) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val cost = text.toDoubleOrNull()?.takeIf { it > 0.0 }
     OutlinedTextField(

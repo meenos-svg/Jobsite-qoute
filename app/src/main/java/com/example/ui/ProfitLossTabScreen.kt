@@ -266,6 +266,14 @@ fun ProfitLossTabScreen(
             }
         }
 
+        // What the margins below count for labor, and where to set it
+        if (state.cloudSyncState.isAdmin) {
+            item(key = "pnl_worker_cost") {
+                val crewCost by viewModel.crewCostPerHour.collectAsState()
+                WorkerCostCard(crewCost, onSave = { viewModel.setCrewCostPerHour(it) })
+            }
+        }
+
         // 1. Top KPI Summary Row (dynamically reflects Quoted vs. Actuals)
         item(key = "pnl_kpi_row") {
             PnlKpiSummarySection(
@@ -443,7 +451,7 @@ fun ProfitLossTabScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "${summary.displayLowMarginCount} <20%",
+                                        text = "${summary.displayLowMarginCount} <${summary.targetMarginPct.toInt()}%",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -563,21 +571,21 @@ private fun PnlKpiSummarySection(
     val profitBg = when {
         summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < 10.0 ->
             MaterialTheme.colorScheme.errorContainer
-        summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < 20.0 ->
+        summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < summary.targetMarginPct ->
             MaterialTheme.colorScheme.primaryContainer
         else -> if (darkTheme) ProfitGreenDarkContainer else ProfitGreenContainer
     }
     val profitFg = when {
         summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < 10.0 ->
             MaterialTheme.colorScheme.onErrorContainer
-        summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < 20.0 ->
+        summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < summary.targetMarginPct ->
             MaterialTheme.colorScheme.onPrimaryContainer
         else -> if (darkTheme) ProfitGreenOnDarkContainer else ProfitGreenOnContainer
     }
     val profitAccent = when {
         summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < 10.0 ->
             MaterialTheme.colorScheme.error
-        summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < 20.0 ->
+        summary.totalRevenue > BigDecimal.ZERO && activeMarginPct < summary.targetMarginPct ->
             MaterialTheme.colorScheme.primary
         else -> if (darkTheme) ProfitGreenBright else ProfitGreen
     }
@@ -1036,7 +1044,7 @@ private fun JobPnlBreakdownCard(
                             if (isLow || highlightOverBudget) {
                                 Icon(
                                     imageVector = Icons.Default.WarningAmber,
-                                    contentDescription = if (highlightOverBudget) "Over budget warning" else "Low margin under 20 percent",
+                                    contentDescription = if (highlightOverBudget) "Over budget warning" else "Margin under your target",
                                     tint = marginFg,
                                     modifier = Modifier.size(12.dp)
                                 )
@@ -1054,7 +1062,7 @@ private fun JobPnlBreakdownCard(
             if (row.hasReceipts) {
                 val actualProfitColor = when {
                     row.actualNetProfit < BigDecimal.ZERO -> MaterialTheme.colorScheme.error
-                    row.actualMarginPct < 20.0 -> MaterialTheme.colorScheme.primary
+                    row.actualMarginPct < row.targetMarginPct -> MaterialTheme.colorScheme.primary
                     else -> if (darkTheme) ProfitGreenBright else ProfitGreen
                 }
                 val varianceBg = if (row.isOverMaterialBudget) {
@@ -1149,7 +1157,7 @@ private fun ActualReceiptsVsBudgetCard(
     val isOverMatBudget = matVariance < BigDecimal.ZERO
     val actualProfitColor = when {
         summary.actualNetProfit < BigDecimal.ZERO -> MaterialTheme.colorScheme.error
-        summary.actualProfitMarginPct < 20.0 -> MaterialTheme.colorScheme.primary
+        summary.actualProfitMarginPct < summary.targetMarginPct -> MaterialTheme.colorScheme.primary
         else -> if (darkTheme) ProfitGreenBright else ProfitGreen
     }
     val varianceBg = if (isOverMatBudget) {
@@ -1323,13 +1331,6 @@ private fun TmBillingSummaryCard(summary: PnlDashboardSummary) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (summary.missingCrewCost) {
-                Text(
-                    "Set your crew cost per hour on a job's Invoice tab — until then clocked hours don't count as a cost and profit can look too high.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
         }
     }
 }

@@ -333,23 +333,23 @@ class PhillipsAnswersTest {
         crewCostPerHour = crew
     )
 
-    // Budget: 2 boards x $100 = $200 of materials, 10 hours x $100 = $1,000 of labor
+    // Budget: 2 boards x $100 = $200 of materials, 10 hours x the $50 a worker costs = $500 of labor (the client pays $100)
     private val won = EstimateEntity(id = 9, projectTitle = "Deck", status = EstimateStatus.WON_IN_PROGRESS.wireValue)
 
     @Test
     fun receiptsAndClockedHoursComeOutOfTheBudgetWhileTheJobIsOpen() {
         fun cost(est: EstimateEntity, spent: Double? = null, hours: Double = 0.0) = pnl(est, spent, hours).jobRows.single().actualJobCost.toDouble()
-        assertEquals(1200.0, cost(won), 0.0)
-        assertEquals("$50 of $200 used", 1200.0, cost(won, spent = 50.0), 0.0)
+        assertEquals(700.0, cost(won), 0.0)
+        assertEquals("$50 of $200 used", 700.0, cost(won, spent = 50.0), 0.0)
         assertEquals("$150 left", 150.0, pnl(won, 50.0).jobRows.single().materialVariance.toDouble(), 0.0)
-        assertEquals("past the budget", 1300.0, cost(won, spent = 300.0), 0.0)
-        assertEquals("10 h x $50 is under $1,000", 1200.0, cost(won, hours = 10.0), 0.0)
+        assertEquals("past the budget", 800.0, cost(won, spent = 300.0), 0.0)
+        assertEquals("clocked what was quoted", 700.0, cost(won, hours = 10.0), 0.0)
         val over = pnl(won.copy(), hours = 23.0, crew = 50.0).jobRows.single()
         assertEquals(1350.0, over.actualJobCost.toDouble(), 0.0)
         assertTrue(over.isOverBudget)
         val done = won.copy(status = EstimateStatus.COMPLETED.wireValue)
         assertEquals("finished = what was really spent", 550.0, cost(done, spent = 50.0, hours = 10.0), 0.0)
-        assertEquals("nothing logged keeps the budget", 1200.0, cost(done), 0.0)
+        assertEquals("nothing logged keeps the budget", 700.0, cost(done), 0.0)
         assertTrue(pnl(won, hours = 5.0, crew = 0.0).missingCrewCost)
     }
 

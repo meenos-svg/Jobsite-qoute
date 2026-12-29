@@ -265,7 +265,7 @@ object HelpTopics {
     )
     val MarginHealth = HelpTopic(
         "margin_health", "Profit margins",
-        "How much of each job's price is profit after materials and labor. Red bars are jobs with a thin margin. Tap one for ways to fix it."
+        "The share of each job's price left after materials and labor, with labor at what a worker costs you, not the rate you charge. Overhead isn't taken out, so your target has to cover it. Margin isn't markup: a 15% markup only keeps about 13% of the price. Red bars are jobs with a thin margin. Tap one for ways to fix it."
     )
     val Overhead = HelpTopic(
         "overhead", "Company overhead",

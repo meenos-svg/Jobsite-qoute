@@ -399,7 +399,10 @@ object ActiveMarginHealthCalculator {
 
             val revenue = calc.subtotalBeforeTax.add(coSummary.approvedPreTaxDelta).setScale(2, RoundingMode.HALF_UP)
             val quotedMaterialCost = calc.materialSubtotal.add(coSummary.approvedMaterialCostDelta).setScale(2, RoundingMode.HALF_UP)
-            val quotedLaborCost = calc.laborSubtotal.add(coSummary.approvedLaborCostDelta).setScale(2, RoundingMode.HALF_UP)
+            val quotedLaborCost = JobActuals.quotedLabor(
+                calc.laborSubtotal.add(coSummary.approvedLaborCostDelta),
+                calc.totalLaborHours + coSummary.approvedLaborHoursDelta, crewCostPerHour
+            )
             val receiptSpend = jobReceipts
                 .fold(BigDecimal.ZERO) { acc, r -> acc.add(BigDecimal.valueOf(r.totalAmount.coerceAtLeast(0.0))) }
                 .setScale(2, RoundingMode.HALF_UP)
@@ -455,7 +458,7 @@ object ActiveMarginHealthCalculator {
                 isOverBudget = isOverBudget,
                 overBudgetAmount = overBudgetAmount,
                 laborHours = totalLaborHours,
-                effectiveHourlyLaborRate = calc.effectiveHourlyRate.setScale(2, RoundingMode.HALF_UP)
+                effectiveHourlyLaborRate = JobActuals.quotedLabor(calc.effectiveHourlyRate, 1.0, crewCostPerHour)
             )
         }
 
