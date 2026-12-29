@@ -27,6 +27,7 @@ import com.example.data.EstimateLineItemEntity
 import com.example.data.GeminiAiService
 import com.example.data.JobSiteDatabase
 import com.example.data.JobSiteRepository
+import com.example.data.LaborEntryEntity
 import com.example.data.SettingsStore
 import com.example.ui.AppTab
 import com.example.ui.JobSiteApp
@@ -215,6 +216,60 @@ class EstimateScreenTest {
         rule.onNodeWithTag("copy_field_pull_list_button").assertExists()
         rule.onNodeWithTag("shopping_list_check_1").performScrollTo()
         picture("scope-materials")
+    }
+
+    private fun top(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+
+    private fun hour(id: Long, name: String, daysAgo: Int, hours: Int) = (System.currentTimeMillis() - daysAgo * 86_400_000L).let {
+        LaborEntryEntity(id = id, estimateId = 1, workerUid = name, workerName = name, startedAt = it - hours * 3_600_000L, endedAt = it)
+    }
+
+    @Test
+    fun fieldOpensOnTheClockAndTheDailyLog() {
+        start()
+        runBlocking { (1..5).forEach { repo.upsertLaborEntry(hour(it.toLong(), "Worker $it", it, 2)) } }
+        rule.onNodeWithTag("estimate_section_field").performClick()
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithTag("labor_show_all").fetchSemanticsNodes().isNotEmpty() }
+        picture("field")
+        rule.onNodeWithTag("labor_start_button").assertIsDisplayed()
+        rule.onNodeWithTag("field_daily_log").assertIsDisplayed()
+        assertTrue(top("labor_start_button") < top("field_daily_log"))
+        assertTrue(rule.onAllNodesWithText("Worker 5").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithTag("labor_show_all").performClick()
+        scrollTo("field_daily_log")
+        rule.onNodeWithText("Worker 5").assertExists()
+        scrollTo("voice_memos_card")
+        rule.onNodeWithTag("offline_quick_note_input").assertExists()
+        picture("field-notes")
+        scrollTo("field_photos")
+        rule.onNodeWithTag("field_photos").performClick()
+        rule.onNodeWithTag("quote_tool_close").assertExists()
+    }
+
+    @Test
+    fun invoiceOpensOnWhatsOwedAndFoldsTheSettings() {
+        start()
+        rule.onNodeWithTag("estimate_section_invoice").performClick()
+        rule.waitForIdle()
+        picture("invoice-empty")
+        rule.onNodeWithTag("tm_invoice_empty").assertExists()
+        rule.onNodeWithTag("tm_invoice_generate_pdf").assertIsNotEnabled()
+        runBlocking { repo.upsertLaborEntry(hour(1, "Worker 1", 1, 2)) }
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithTag("tm_invoice_balance").fetchSemanticsNodes().isNotEmpty() }
+        picture("invoice")
+        rule.onNodeWithTag("tm_invoice_balance").assertIsDisplayed()
+        rule.onNodeWithTag("tm_invoice_generate_pdf").assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithText("Terms").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithTag("tm_invoice_options").performScrollTo().performClick()
+        rule.onNodeWithText("Terms").assertExists()
+        rule.onNodeWithTag("tm_invoice_options").performScrollTo().performClick()
+        rule.onNodeWithTag("tm_invoice_lines").performScrollTo().performClick()
+        rule.onNodeWithText("Worker 1", substring = true).assertExists()
+        scrollTo("invoice_billing_row")
+        rule.onNodeWithTag("invoice_billing_row").performClick()
+        rule.onNodeWithText("Time & Materials job").assertExists()
+        scrollTo("job_receipts_card_1")
+        picture("invoice-receipts")
     }
 
     @Test

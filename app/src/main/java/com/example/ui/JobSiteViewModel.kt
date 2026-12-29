@@ -2478,7 +2478,7 @@ class JobSiteViewModel(
             } else {
                 ""
             }
-            _snackbarEvents.tryEmit("Saved offline quick note$suffix.")
+            _snackbarEvents.tryEmit("Saved the note$suffix.")
         }
     }
 
@@ -2486,7 +2486,7 @@ class JobSiteViewModel(
         if (!requireAdminPermission("delete field notes")) return
         viewModelScope.launch {
             repository.deleteQuickNote(noteId)
-            _snackbarEvents.tryEmit("Deleted quick note.")
+            _snackbarEvents.tryEmit("Deleted the note.")
         }
     }
 
@@ -2494,13 +2494,13 @@ class JobSiteViewModel(
 
     fun createVoiceMemoOutputFile(): java.io.File = repository.createVoiceMemoOutputFile()
 
-    fun saveRecordedVoiceMemo(filePath: String, durationMs: Long) {
+    fun saveRecordedVoiceMemo(filePath: String, durationMs: Long, estimateId: Long? = null) {
         val state = uiState.value
-        val current = state.activeEstimate ?: return
+        val jobId = estimateId ?: state.activeEstimate?.id ?: return
         val nextNum = state.voiceMemos.size + 1
         viewModelScope.launch {
             repository.addVoiceMemo(
-                estimateId = current.id,
+                estimateId = jobId,
                 title = "Onsite Voice Memo #$nextNum",
                 filePath = filePath,
                 durationMs = durationMs
@@ -2632,7 +2632,7 @@ class JobSiteViewModel(
         val current = uiState.value.activeEstimate ?: return
         val cleanTranscript = memo.transcript.trim()
         if (cleanTranscript.isBlank()) {
-            _snackbarEvents.tryEmit("Transcribe this voice memo first.")
+            _snackbarEvents.tryEmit("Tap Write it out first.")
             return
         }
         viewModelScope.launch {

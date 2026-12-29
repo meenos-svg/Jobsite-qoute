@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.EstimateLineItemEntity
 import com.example.data.LaborEntryEntity
@@ -74,6 +75,9 @@ internal fun formatClock(ms: Long): String {
 
 internal fun formatHours(h: Double): String = String.format(Locale.US, "%.2f", h)
 
+/** How many time entries show before "Show all". */
+private const val SHORT_LIST = 3
+
 /**
  * Field tab card: start/stop the clock on this job, add forgotten hours, and see actual vs estimated hours.
  */
@@ -101,6 +105,7 @@ fun LaborTimeCard(
     val now = rememberNow(anyRunning)
     val actualHours = entries.sumOf { it.hours(now) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<LaborEntryEntity?>(null) }
 
     Surface(
@@ -118,7 +123,7 @@ fun LaborTimeCard(
                 Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Time on this job",
+                    text = "Hours on this job",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
@@ -174,11 +179,11 @@ fun LaborTimeCard(
             // Actual vs estimated hours
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Actual", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Clocked", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${formatHours(actualHours)} hrs", style = MonoNumberMedium)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("Estimated", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("In the quote", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         if (estimatedHours > 0.0) "${formatHours(estimatedHours)} hrs" else "—",
                         style = MonoNumberMedium
@@ -194,9 +199,9 @@ fun LaborTimeCard(
                 )
                 Text(
                     text = if (ratio > 1f) {
-                        "${formatHours(actualHours - estimatedHours)} hrs over estimate"
+                        "${formatHours(actualHours - estimatedHours)} hrs over the quote"
                     } else {
-                        "${formatHours(estimatedHours - actualHours)} hrs left in estimate"
+                        "${formatHours(estimatedHours - actualHours)} hrs left in the quote"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (ratio > 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -209,23 +214,23 @@ fun LaborTimeCard(
 
             if (finished != null) FinishedLabor(finished, howFigured)
 
-            OutlinedButton(
-                onClick = { onEditPunch(null) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("labor_add_hours_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Add a missed punch")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onEditPunch(null) },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("labor_add_punch_button")
+                ) { Text("Forgot to clock in", textAlign = TextAlign.Center) }
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("labor_add_hours_button")
+                ) { Text("Just add hours", textAlign = TextAlign.Center) }
             }
-            TextButton(onClick = { showAddDialog = true }) { Text("Or just add hours") }
 
             if (entries.isNotEmpty()) {
                 HorizontalDivider()
                 val dateFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
-                entries.take(10).forEach { e ->
+                (if (showAll) entries else entries.take(SHORT_LIST)).forEach { e ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -258,12 +263,10 @@ fun LaborTimeCard(
                         }
                     }
                 }
-                if (entries.size > 10) {
-                    Text(
-                        text = "+ ${entries.size - 10} earlier entries",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                if (entries.size > SHORT_LIST) {
+                    TextButton(onClick = { showAll = !showAll }, modifier = Modifier.testTag("labor_show_all")) {
+                        Text(if (showAll) "Show fewer" else "Show all ${entries.size}")
+                    }
                 }
             }
         }

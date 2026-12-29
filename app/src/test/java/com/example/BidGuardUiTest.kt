@@ -60,7 +60,7 @@ class BidGuardUiTest {
                 TmInvoicePanel(
                     job, GlobalSettings(hourlyLaborRate = 65.0),
                     listOf(LaborEntryEntity(estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = start, endedAt = start + 10 * 3_600_000L)),
-                    emptyList(), {}, overBid = { BidGuard.overBid(job, it, emptyList(), agreed) }, onGeneratePdf = { saved = true }
+                    emptyList(), overBid = { BidGuard.overBid(job, it, emptyList(), agreed) }, onGeneratePdf = { saved = true }
                 )
             }
         }

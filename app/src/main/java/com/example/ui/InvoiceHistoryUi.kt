@@ -114,10 +114,10 @@ fun InvoiceHistoryCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Saved invoices", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("Invoices so far", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             if (invoices.isEmpty()) {
                 Text(
-                    "None yet. Tap \"Save & share PDF\" above and the invoice is saved here and counted on the P&L.",
+                    "None yet. When you share one, it's saved here so you can mark it paid.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

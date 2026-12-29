@@ -13,14 +13,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -75,7 +74,6 @@ fun TmInvoicePanel(
     settings: GlobalSettings,
     laborEntries: List<LaborEntryEntity>,
     receipts: List<JobReceiptEntity>,
-    onScanReceipt: () -> Unit,
     /** Set when an invoice asks for more than the bid and approved change orders. */
     overBid: (TmInvoice) -> BidGuard.OverBid? = { null },
     onGeneratePdf: (TmInvoice) -> Unit
@@ -120,17 +118,13 @@ fun TmInvoicePanel(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Time & Materials invoice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("Bill for hours and receipts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 InfoTip(HelpTopics.TmInvoice)
             }
-            Text(
-                "Bill to: ${estimate.clientName.ifBlank { "(no client name)" }}" +
-                    if (estimate.jobAddress.isNotBlank()) " · ${estimate.jobAddress}" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Muted(
+                "To ${estimate.clientName.ifBlank { "(no client name)" }}" +
+                    if (estimate.jobAddress.isNotBlank()) ", ${estimate.jobAddress}" else ""
             )
-
-            Text("Work period", style = MaterialTheme.typography.labelLarge)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -142,98 +136,28 @@ fun TmInvoicePanel(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = rateText, onValueChange = { rateText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Labor rate \$/hr") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = markupText, onValueChange = { markupText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Material markup %") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            ToggleRow("Round time up to 15 minutes (per person, per day)", roundQuarter) { roundQuarter = it }
-            ToggleRow(
-                "Add sales tax (${numberText(settings.taxRatePct)}%" + (if (settings.taxMaterialsOnly) " on materials)" else " on total)"),
-                addTax
-            ) { addTax = it }
-            if (addTax) {
+            if (invoice.isEmpty) {
                 Text(
-                    "Receipts usually include the tax you already paid. Only turn this on if you need to charge tax again.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (period == InvoicePeriod.ALL) "Nothing to bill yet. Hours clocked on Field and receipts added below show up here."
+                    else "No finished hours or receipts in this time.",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("tm_invoice_empty")
                 )
-            }
-
-            HorizontalDivider()
-            // Labor summary
-            Text("Labor", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            if (invoice.laborLines.isEmpty()) {
-                Muted("No finished clock entries in this period. Use the time clock above to log hours.")
             } else {
-                invoice.laborLines.forEach { l ->
-                    LineRow("${l.dateLabel} · ${l.worker} · ${String.format(Locale.US, "%.2f", l.hours)} h", EstimateCalculator.formatCurrency(l.amount))
-                }
-            }
-            if (running > 0) Muted("$running clock(s) still running — stop them to include that time.")
-
-            // Materials summary
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Materials (receipts)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = onScanReceipt, modifier = Modifier.testTag("tm_invoice_scan_receipt")) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Scan receipt")
-                }
-            }
-            Muted("After the scan, tap \"Log as Job Expense\" (check this job is picked). It then shows here and in the receipt list below.")
-            if (invoice.materialLines.isEmpty()) {
-                Muted("No receipts logged for this period yet.")
-            } else {
-                invoice.materialLines.forEach { m ->
-                    LineRow("${m.dateLabel} · ${m.vendor}", EstimateCalculator.formatCurrency(m.amount))
-                }
-            }
-
-            HorizontalDivider()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = invoiceNumber, onValueChange = { invoiceNumber = it.take(30) },
-                    label = { Text("Invoice #") }, singleLine = true, modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = paidText, onValueChange = { paidText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Paid so far \$") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            OutlinedTextField(
-                value = terms, onValueChange = { terms = it.take(60) },
-                label = { Text("Terms") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = notes, onValueChange = { notes = it.take(1000) },
-                label = { Text("Notes on invoice (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth()
-            )
-
-            // Totals
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LineRow(String.format(Locale.US, "Labor (%.2f h)", invoice.laborHours), EstimateCalculator.formatCurrency(invoice.laborTotal))
-                    LineRow("Materials (cost ${EstimateCalculator.formatCurrency(invoice.materialCost)})", EstimateCalculator.formatCurrency(invoice.materialTotal))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LineRow(String.format(Locale.US, "Labor, %.2f hours", invoice.laborHours), EstimateCalculator.formatCurrency(invoice.laborTotal))
+                    LineRow("Materials", EstimateCalculator.formatCurrency(invoice.materialTotal))
                     if (invoice.tax.signum() > 0) LineRow("Sales tax", EstimateCalculator.formatCurrency(invoice.tax))
                     if (invoice.paymentsReceived.signum() > 0) LineRow("Paid so far", "−" + EstimateCalculator.formatCurrency(invoice.paymentsReceived))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Balance due", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text(EstimateCalculator.formatCurrency(invoice.balanceDue), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            EstimateCalculator.formatCurrency(invoice.balanceDue), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("tm_invoice_balance")
+                        )
                     }
                 }
             }
+            if (running > 0) Muted(if (running == 1) "1 person is still on the clock. Their time shows up once they clock out." else "$running people are still on the clock. Their time shows up once they clock out.")
 
             overBid(invoice)?.takeIf { !invoice.isEmpty }?.let { OverBidWarning(it) }
 
@@ -247,11 +171,72 @@ fun TmInvoicePanel(
             ) {
                 Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Save & share PDF")
+                Text("Save & share PDF", fontWeight = FontWeight.Bold)
+            }
+            if (invoiceNumber.isBlank()) Muted("It needs an invoice number. Open Rate, tax and notes to put one in.")
+
+            if (!invoice.isEmpty) FoldRow(
+                Icons.AutoMirrored.Filled.ReceiptLong, "What's on it",
+                listOfNotNull(
+                    invoice.laborLines.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "day" else "days"} of labor" },
+                    invoice.materialLines.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "receipt" else "receipts"}" }
+                ).joinToString(", "),
+                "tm_invoice_lines", key = estimate.id
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    invoice.laborLines.forEach { l ->
+                        LineRow("${l.dateLabel} · ${l.worker} · ${String.format(Locale.US, "%.2f", l.hours)} h", EstimateCalculator.formatCurrency(l.amount))
+                    }
+                    invoice.materialLines.forEach { m ->
+                        LineRow("${m.dateLabel} · ${m.vendor}", EstimateCalculator.formatCurrency(m.amount))
+                    }
+                    if (invoice.materialLines.isNotEmpty()) Muted("Materials cost you ${EstimateCalculator.formatCurrency(invoice.materialCost)} before markup. The client doesn't see that.")
+                }
+            }
+
+            FoldRow(
+                Icons.Default.Tune, "Rate, tax and notes",
+                "\$${rateText.ifBlank { "0" }} an hour, ${markupText.ifBlank { "0" }}% on materials, ${if (addTax) "tax added" else "no tax"}",
+                "tm_invoice_options", key = estimate.id
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MoneyField(rateText, "Labor rate \$/hr", Modifier.weight(1f)) { rateText = it }
+                        MoneyField(markupText, "Material markup %", Modifier.weight(1f)) { markupText = it }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = invoiceNumber, onValueChange = { invoiceNumber = it.take(30) },
+                            label = { Text("Invoice #") }, singleLine = true, modifier = Modifier.weight(1f)
+                        )
+                        MoneyField(paidText, "Paid so far \$", Modifier.weight(1f)) { paidText = it }
+                    }
+                    ToggleRow("Round time up to 15 minutes (per person, per day)", roundQuarter) { roundQuarter = it }
+                    ToggleRow(
+                        "Add sales tax (${numberText(settings.taxRatePct)}%" + (if (settings.taxMaterialsOnly) " on materials)" else " on total)"),
+                        addTax
+                    ) { addTax = it }
+                    if (addTax) Muted("Receipts usually include the tax you already paid. Only turn this on if you need to charge tax again.")
+                    OutlinedTextField(
+                        value = terms, onValueChange = { terms = it.take(60) },
+                        label = { Text("Terms") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = notes, onValueChange = { notes = it.take(1000) },
+                        label = { Text("Notes on invoice (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
 }
+
+@Composable
+private fun MoneyField(value: String, label: String, modifier: Modifier, onChange: (String) -> Unit) = OutlinedTextField(
+    value = value, onValueChange = { onChange(it.filter { c -> c.isDigit() || c == '.' }) },
+    label = { Text(label) }, singleLine = true,
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = modifier
+)
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {

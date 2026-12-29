@@ -29,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -128,14 +129,14 @@ fun OfflineQuickNotesCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Offline Quick Notes",
+                                text = "Notes",
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             InfoTip(HelpTopics.OfflineNotes)
                         }
                         Text(
-                            text = "Dictate or jot shorthand offline, then convert to scope later",
+                            text = "Works with no signal. AI can turn them into quote items later.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -144,19 +145,14 @@ fun OfflineQuickNotesCard(
                 Spacer(Modifier.width(8.dp))
                 when {
                     !isOnline -> StatusChip(
-                        text = "Offline Ready",
+                        text = "No signal",
                         container = MaterialTheme.colorScheme.primaryContainer,
                         content = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     pendingCount > 0 -> StatusChip(
-                        text = "$pendingCount Pending",
+                        text = "$pendingCount waiting",
                         container = MaterialTheme.colorScheme.primaryContainer,
                         content = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    else -> StatusChip(
-                        text = "Saved Locally",
-                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -170,7 +166,7 @@ fun OfflineQuickNotesCard(
                 OutlinedTextField(
                     value = draftNote,
                     onValueChange = { draftNote = it },
-                    label = { Text("Shorthand field note") },
+                    label = { Text("New note") },
                     placeholder = { Text("e.g., 12x16 PT deck, 2x8 joists 16\" OC, 36ft rail, 6 posts") },
                     minLines = 2,
                     maxLines = 4,
@@ -210,7 +206,7 @@ fun OfflineQuickNotesCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                Button(
+                FilledTonalButton(
                     onClick = {
                         val trimmed = draftNote.trim()
                         if (trimmed.isNotEmpty()) {
@@ -226,7 +222,7 @@ fun OfflineQuickNotesCard(
                 ) {
                     Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Save Quick Note")
+                    Text("Save note")
                 }
             }
 
@@ -279,13 +275,13 @@ fun OfflineQuickNotesCard(
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             StatusChip(
-                                                text = "Converted",
+                                                text = "Used",
                                                 container = MaterialTheme.colorScheme.tertiaryContainer,
                                                 content = MaterialTheme.colorScheme.onTertiaryContainer
                                             )
                                         } else {
                                             StatusChip(
-                                                text = if (isOnline) "Ready to Convert" else "Queued Offline",
+                                                text = "Waiting",
                                                 container = MaterialTheme.colorScheme.primaryContainer,
                                                 content = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
@@ -310,7 +306,7 @@ fun OfflineQuickNotesCard(
                                             .height(48.dp)
                                             .testTag("convert_single_note_${note.id}")
                                     ) {
-                                        Text("Convert", fontWeight = FontWeight.SemiBold)
+                                        Text("To quote", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                                 if (canDelete) IconButton(
@@ -353,11 +349,11 @@ fun OfflineQuickNotesCard(
                                     color = MaterialTheme.colorScheme.onSecondary
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Converting notes to scope…", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Working on it…", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             } else {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Sync & Convert $pendingCount Note(s) to Scope")
+                                Text("Turn notes into quote items")
                             }
                         }
                     } else {
@@ -380,7 +376,7 @@ fun OfflineQuickNotesCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Offline — $pendingCount note(s) saved locally. Tap Sync & Convert once connected.",
+                                    text = "Saved on this phone. You can turn them into quote items once you have signal.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
