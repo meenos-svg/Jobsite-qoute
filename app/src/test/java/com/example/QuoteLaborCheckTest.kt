@@ -23,7 +23,7 @@ class QuoteLaborCheckTest {
 
     private val ceiling = line(1, "Tear out and dispose of existing drop ceiling", 253.0, "sq ft", 3.5)
     private val drywall = line(2, "Tear out and dispose of existing drywall", 550.0, "sq ft", 7.5)
-    private val dumpster = line(3, "10-yard dumpster", 1.0, "each", 0.0, cost = 400.0)
+    private val dumpster = line(3, "10-yard dumpster", 1.0, "each", 2.0, cost = 400.0)
 
     @Test
     fun showsManHoursAndPace() {
@@ -42,9 +42,9 @@ class QuoteLaborCheckTest {
         assertFalse(unknown.knowsCost || unknown.losesMoney || unknown.needsALook)
         assertNull(unknown.paysFor(unknown.laborPrice))
         val good = check(ceiling, drywall, dumpster, crew = 40.0)
-        assertEquals("715.00", good.laborPrice.toPlainString())
-        assertEquals("275.00", good.left.toPlainString())
-        assertEquals(17.87, good.paysFor(good.laborPrice)!!, 0.001)
+        assertEquals("845.00", good.laborPrice.toPlainString())
+        assertEquals("325.00", good.left.toPlainString())
+        assertEquals(21.12, good.paysFor(good.laborPrice)!!, 0.001)
         assertFalse(good.needsALook)
         assertTrue(check(ceiling, drywall, dumpster, crew = 70.0).losesMoney)
         val marked = check(ceiling, rates = GlobalSettings(hourlyLaborRate = 75.0, laborMarkupPct = 10.0))
@@ -53,13 +53,35 @@ class QuoteLaborCheckTest {
     }
 
     @Test
-    fun tearOutNeedsSomethingPayingForTheDump() {
-        assertTrue(check(ceiling, drywall).dump != null)
+    fun theDumpNeedsItsChargeAndManHours() {
+        val none = check(ceiling, drywall).dump!!
+        assertTrue(none.line == null && none.needsFee && none.needsHours)
+        assertEquals("shown so hauling isn't counted twice", 11.0, none.tearOutHours, 0.001)
         assertNull(check(ceiling, dumpster).dump)
-        assertNull(check(ceiling.copy(unitMaterialCost = 0.4)).dump)
+        val feeOnly = check(ceiling, dumpster.copy(laborHours = 0.0)).dump!!
+        assertTrue(feeOnly.line!!.id == 3L && !feeOnly.needsFee && feeOnly.needsHours)
+        val hoursOnly = check(ceiling, line(4, "Haul away debris", 1.0, "each", 3.0)).dump!!
+        assertTrue(hoursOnly.line!!.id == 4L && hoursOnly.needsFee && !hoursOnly.needsHours)
+        assertTrue("a dump line is looked at without any tear-out", check(dumpster.copy(laborHours = 0.0)).dump != null)
+        assertNull("the charge and hours are on the tear-out line", check(ceiling.copy(unitMaterialCost = 0.4)).dump)
+        val bare = dumpster.copy(laborHours = 0.0)
+        assertNull("he said the hauling is in the tear-out", QuoteLaborCheck.check(listOf(ceiling, bare), rates, emptyList(), emptyMap(), 0.0, setOf(QuoteLaborCheck.okayKey(bare)))!!.dump)
         assertTrue("a kitchen disposal doesn't pay for the dump", check(ceiling, line(4, "1/2 HP Garbage Disposal", 1.0, "each", 1.0, cost = 120.0, category = "Plumbing")).dump != null)
         assertNull(check(line(4, "Install garbage disposal", 1.0, "each", 1.0, category = "Plumbing")).dump)
         assertNull(check(line(5, "Hang doors", 2.0, "each", 3.0, category = "Trim")).dump)
+    }
+
+    @Test
+    fun theDumpLineKeepsWhatItHasAndItsHoursCount() {
+        val filled = QuoteLaborCheck.dumpLine(dumpster.copy(laborHours = 0.0), 1, 0.0, 3.0)
+        assertEquals(400.0, filled.unitMaterialCost, 0.0)
+        assertEquals(3.0, filled.laborHours, 0.0)
+        val made = QuoteLaborCheck.dumpLine(null, 1, 250.0, 4.0).copy(id = 9)
+        val r = check(ceiling, made)
+        assertNull(r.dump)
+        assertEquals(7.5, r.hours, 0.001)
+        val before = check(ceiling)
+        assertEquals(r.total, before.totalWithDump(before.dump!!, 250.0, 4.0))
     }
 
     @Test
@@ -77,10 +99,24 @@ class QuoteLaborCheckTest {
     fun flagsHoursUnderYourPriceBookAndHoursForAnotherQuantity() {
         val sheets = line(1, "Drywall sheet", 20.0, "sheet", 6.0, cost = 15.0, category = "Drywall", sku = "11")
         val book = PriceBookItemEntity(lowes_item_number = "11", category = "Drywall", itemName = "Drywall sheet", unit = "sheet", unitCost = 15.0, defaultLaborHrs = 0.5)
-        assertEquals(listOf("Your Price Book has 10 man-hours for 20"), check(sheets, book = listOf(book)).flagged.single().flags)
-        assertTrue(check(sheets.copy(laborHours = 9.5), book = listOf(book)).flagged.isEmpty())
-        assertTrue("the app's own guess isn't proof", check(sheets, book = listOf(book.copy(sourceNote = LaborDefaults.ESTIMATE_TAG))).flagged.isEmpty())
+        val short = check(sheets, book = listOf(book))
+        assertEquals(10.0, short.lines.single().bookHours!!, 0.001)
+        assertTrue(short.asksAbout(short.lines.single()))
+        assertFalse("the Price Book is a baseline, not proof", short.needsALook)
+        assertNull(check(sheets.copy(laborHours = 9.5), book = listOf(book)).lines.single().bookHours)
+        assertTrue("the app's own guess isn't proof", check(sheets, book = listOf(book.copy(sourceNote = LaborDefaults.ESTIMATE_TAG))).lines.single().bookHours == null)
         val grew = check(drywall, dumpster, reasons = mapOf(2L to LaborReason("253 sq ft x 1.78 min", 7.5, 253.0)))
         assertTrue(grew.flagged.single().flags.single().contains("the quantity is 550 now"))
+    }
+
+    @Test
+    fun aYesToTheHoursHoldsUntilTheHoursOrAmountChange() {
+        val book = PriceBookItemEntity(lowes_item_number = "11", category = "Drywall", itemName = "Drywall sheet", unit = "sheet", unitCost = 15.0, defaultLaborHrs = 0.5)
+        val sheets = line(1, "Drywall sheet", 20.0, "sheet", 6.0, cost = 15.0, category = "Drywall", sku = "11")
+        fun asks(l: EstimateLineItemEntity) = QuoteLaborCheck.check(listOf(l), rates, listOf(book), emptyMap(), 0.0, setOf(QuoteLaborCheck.okayKey(sheets)))!!.let { it.asksAbout(it.lines.single()) }
+        assertFalse(asks(sheets))
+        assertFalse("a new price isn't new hours", asks(sheets.copy(unitMaterialCost = 20.0)))
+        assertTrue(asks(sheets.copy(laborHours = 5.0)))
+        assertTrue(asks(sheets.copy(qty = 25.0)))
     }
 }

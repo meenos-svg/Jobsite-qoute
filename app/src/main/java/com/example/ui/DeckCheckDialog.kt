@@ -37,18 +37,22 @@ fun DeckCheckDialog(
     onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null,
     showMoney: Boolean = false,
     onSetCrewCost: (Double) -> Unit = {},
-    onUseHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null
+    onUseHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null,
+    onAddDump: ((com.example.domain.QuoteLaborCheck.Dump, Double, Double) -> Unit)? = null,
+    onSetRate: ((Double, Double) -> Unit)? = null,
+    onOkayHours: ((com.example.data.EstimateLineItemEntity) -> Unit)? = null
 ) {
+    val trade = result.kind.title.removeSuffix(" check").lowercase(java.util.Locale.US)
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(result.kind.title) },
+        title = { Text(if (result.labor != null) "Check quote" else result.kind.title) },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 result.labor?.let {
-                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours)
+                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours)
                     androidx.compose.material3.HorizontalDivider()
                 }
                 if (onCheckAs != null) {
@@ -59,6 +63,8 @@ fun DeckCheckDialog(
                             label = { Text(k.title.removeSuffix(" check")) })
                     }
                 }
+                // The labor above is for the whole job; from here down it is only this trade
+                if (result.labor != null) Text(result.kind.title, style = MaterialTheme.typography.titleMedium)
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }
@@ -170,14 +176,16 @@ fun DeckCheckDialog(
                     }
                 }
                 Text(
-                    "Checked by the app's own rules, not AI. Apply adds and changes lines; nothing is deleted. Redo the scope afterward.",
+                    "Checked by the app's own rules, not AI." +
+                        (if (result.hasFixes) " \"Apply $trade fixes\" only adds and changes the lines listed under ${result.kind.title}; nothing is deleted." +
+                            (if (result.labor != null) " Labor and dump fees have their own buttons at the top." else "") + " Redo the scope afterward." else ""),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            if (result.hasFixes) TextButton(onClick = onApply) { Text("Apply fixes") }
+            if (result.hasFixes) TextButton(onClick = onApply) { Text("Apply $trade fixes") }
         },
         dismissButton = {
             TextButton(onClick = onClose) { Text(if (result.hasFixes) "Not now" else "Close") }
