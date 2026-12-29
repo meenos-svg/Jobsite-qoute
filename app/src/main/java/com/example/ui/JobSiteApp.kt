@@ -237,6 +237,18 @@ fun JobSiteApp(
             onDismiss = { viewModel.dismissOldPriceWarning() }
         )
     }
+    val laborWarning by viewModel.laborWarning.collectAsStateWithLifecycle()
+    val crewCost by viewModel.crewCostPerHour.collectAsStateWithLifecycle()
+    laborWarning?.let { warning ->
+        LaborCheckDialog(
+            quoteTitle = warning.quoteTitle,
+            check = warning.check.copy(crewCostPerHour = crewCost),
+            showMoney = state.cloudSyncState.isAdmin,
+            onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
+            onSend = { viewModel.sendWithLabor() },
+            onGoBack = { viewModel.dismissLaborWarning() }
+        )
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp

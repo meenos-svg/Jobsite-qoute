@@ -249,8 +249,11 @@ class PhillipsAnswersTest {
         repo.updateLineItem(line(10, 1, sku = "FRESH"))
         repo.upsertPriceBookItems(listOf(bookItem(4.0, now).copy(lowes_item_number = "FRESH"), bookItem(4.0, now - 15 * day)))
         vm.updateEstimateStatus(1, EstimateStatus.PROPOSAL_SENT)
-        settle { status(1) == EstimateStatus.PROPOSAL_SENT }
+        settle { vm.laborWarning.value != null }
         assertNull(vm.oldPriceWarning.value)
+        assertEquals("the man-hours come up before it goes out", EstimateStatus.DRAFT, status(1))
+        vm.sendWithLabor()
+        settle { status(1) == EstimateStatus.PROPOSAL_SENT }
         assertTrue(vm.uiState.value.priceLookupAiState is AiTaskState.Idle)
         // An old price on the quote asks first, and Send anyway sends it
         vm.updateEstimateStatus(2, EstimateStatus.PROPOSAL_SENT)
@@ -258,7 +261,34 @@ class PhillipsAnswersTest {
         assertEquals(1, vm.oldPriceWarning.value!!.old.size)
         assertEquals(EstimateStatus.DRAFT, status(2))
         vm.sendWithOldPrices()
+        settle { vm.laborWarning.value != null }
+        vm.sendWithLabor()
         settle { status(2) == EstimateStatus.PROPOSAL_SENT }
+    }
+
+    @Test
+    fun aYesToTheLaborLastsUntilTheQuoteChanges() = runBlocking {
+        val vm = JobSiteViewModel(repo, GeminiAiService())
+        suspend fun settle(done: suspend () -> Boolean) = withTimeout(10_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(20) }
+        }
+        repo.updateLineItem(line(10, 1, sku = null))
+        var shared = 0
+        vm.checkPricesThenSend(1) { shared++ }
+        settle { vm.laborWarning.value != null }
+        vm.dismissLaborWarning()
+        assertEquals("going back sends nothing", 0, shared)
+        vm.checkPricesThenSend(1) { shared++ }
+        settle { vm.laborWarning.value != null }
+        vm.sendWithLabor()
+        assertEquals(1, shared)
+        vm.checkPricesThenSend(1) { shared++ }
+        settle { shared == 2 }
+        repo.updateLineItem(line(10, 1, sku = null, hours = 9.0))
+        vm.checkPricesThenSend(1) { shared++ }
+        settle { vm.laborWarning.value != null }
+        assertEquals(9.0, vm.laborWarning.value!!.check.hours, 0.001)
+        assertEquals(2, shared)
     }
 
     private fun pnl(

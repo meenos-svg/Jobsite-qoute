@@ -84,7 +84,7 @@ fun JobBillingCard(
                     }
                 },
                 label = { Text("Your crew cost \$/hr (wages + burden)") },
-                supportingText = { Text("What an hour of crew time costs you, not what you bill. Used for T&M profit. Same for all jobs.") },
+                supportingText = { Text("What one worker costs you for an hour, not what you bill. Used for the labor check and T&M profit. Same for all jobs.") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth()
