@@ -11,11 +11,13 @@ enum class ChangeOrderStatus(
     val shortLabel: String
 ) {
     PENDING_APPROVAL("pending_approval", "Pending Approval", "Pending"),
-    APPROVED("approved", "Approved", "Approved");
+    APPROVED("approved", "Approved", "Approved"),
+    DECLINED("declined", "Declined", "Declined");
 
     companion object {
         fun fromWire(value: String?): ChangeOrderStatus = when (value?.trim()?.lowercase()) {
             "approved" -> APPROVED
+            "declined" -> DECLINED
             else -> PENDING_APPROVAL
         }
     }
@@ -164,6 +166,10 @@ data class ChangeOrderEntity(
 
     val isPendingApproval: Boolean
         get() = statusEnum() == ChangeOrderStatus.PENDING_APPROVAL
+
+    /** The office said no. It stays on the job for the record and counts toward nothing. */
+    val isDeclined: Boolean
+        get() = statusEnum() == ChangeOrderStatus.DECLINED
 
     fun items(): List<ChangeOrderItem> = ChangeOrderItem.decodeListFromJson(itemsJson)
 

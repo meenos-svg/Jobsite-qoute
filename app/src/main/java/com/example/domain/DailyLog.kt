@@ -69,7 +69,7 @@ object DailyLog {
         val photos: List<ProjectPhotoEntity>,
         val notes: List<String>,
         val checklistDone: List<String>,
-        /** Extra work written up or approved this day. The office decides on these. */
+        /** Extra work written up or decided on this day. The office decides on these. */
         val changeOrders: List<ChangeOrderEntity>,
         /** False on a time and material job, where everything is billed, and on one that's closed out. */
         val canFlagExtra: Boolean,
@@ -145,7 +145,7 @@ object DailyLog {
             val jobPhotos = photos.filter { it.estimateId == e.id && onDay(it.takenAt) }.sortedBy { it.takenAt }
             val notes = quickNotes.filter { it.estimateId == e.id && onDay(it.createdAt) }.map { it.noteText.trim() } +
                 voiceMemos.filter { it.estimateId == e.id && onDay(it.createdAt) && it.transcript.isNotBlank() }.map { it.transcript.trim() }
-            val extras = changeOrders.filter { it.estimateId == e.id && (onDay(it.createdAt) || it.approvedAt?.let(::onDay) == true) }.sortedBy { it.createdAt }
+            val extras = changeOrders.filter { it.estimateId == e.id && (onDay(it.createdAt) || decidedAt(it)?.let(::onDay) == true) }.sortedBy { it.createdAt }
             val byTheHour = e.isTimeAndMaterials
             val logged = punches.isNotEmpty() || jobReceipts.isNotEmpty() || extras.isNotEmpty() ||
                 (e.estimateStatus() == EstimateStatus.WON_IN_PROGRESS && (jobPhotos.isNotEmpty() || notes.isNotEmpty()))
@@ -187,7 +187,14 @@ object DailyLog {
     fun isAnswered(day: String, job: Job, q: Question, saved: Map<Key, String>): Boolean =
         answer(day, job.id, q, saved).let { if (q == Question.EXTRA) it == NONE else it.isNotBlank() }
 
-    fun extraText(co: ChangeOrderEntity) = "${co.coNumber} ${co.title.trim()}: " + if (co.isApproved) "approved" else "needs a yes or no from the office"
+    /** A no has no date of its own, so it's the last time the change order was touched. */
+    private fun decidedAt(co: ChangeOrderEntity) = if (co.isDeclined) co.updatedAt else co.approvedAt
+
+    fun extraText(co: ChangeOrderEntity) = "${co.coNumber} ${co.title.trim()}: " + when {
+        co.isApproved -> "approved"
+        co.isDeclined -> "the office said no"
+        else -> "needs a yes or no from the office"
+    }
 
     /** Every question still waiting for an answer, in the order they're asked. */
     fun unanswered(day: String, jobs: List<Job>, saved: Map<Key, String>): List<Pair<Job, Question>> =
@@ -222,6 +229,23 @@ object DailyLog {
             if (job.hoursSoFar > job.quotedHours) " (${hrs(job.hoursSoFar - job.quotedHours)} over)" else ""
     } else hrs(job.hoursSoFar)
 
+    /** Everything the log has under [q]: what filled in on its own, then what was typed. Two spaces in front marks a line under the one above it. */
+    fun entries(day: String, job: Job, q: Question, saved: Map<Key, String>): List<String> {
+        val answer = answer(day, job.id, q, saved)
+        val typed = if (answer == NONE) emptyList() else answer.lines().map { it.trim() }.filter { it.isNotBlank() }
+        return when (q) {
+            Question.WORK -> job.crewNotes + job.checklistDone.map { "Finished: $it" }
+            Question.DELIVERED -> job.receipts.flatMap { r ->
+                listOf("Receipt from ${r.vendorName.ifBlank { "a store" }}") + withoutPrices(r.itemsSummary).map { "  $it" }
+            }
+            Question.EXTRA -> job.changeOrders.map(::extraLine)
+            else -> emptyList()
+        } + typed
+    }
+
+    fun extraLine(co: ChangeOrderEntity) =
+        extraText(co) + co.reasonNote.trim().takeIf { it.isNotBlank() && it != co.title.trim() }?.let { " ($it)" }.orEmpty()
+
     fun report(companyName: String, day: String, jobs: List<Job>, saved: Map<Key, String>): String = buildString {
         appendLine("Daily log: ${longDate(day)}")
         if (companyName.isNotBlank()) appendLine(companyName.trim())
@@ -232,23 +256,11 @@ object DailyLog {
             appendLine(job.title.uppercase(Locale.US))
             if (job.address.isNotBlank()) appendLine(job.address)
             job.questions.forEach { q ->
-                val answer = answer(day, job.id, q, saved)
-                val typed = if (answer == NONE) emptyList() else answer.lines().map { it.trim() }.filter { it.isNotBlank() }
-                val filledIn = when (q) {
-                    Question.WORK -> job.crewNotes + job.checklistDone.map { "Finished: $it" }
-                    Question.DELIVERED -> job.receipts.flatMap { r ->
-                        listOf("Receipt from ${r.vendorName.ifBlank { "a store" }}") + withoutPrices(r.itemsSummary).map { "  $it" }
-                    }
-                    Question.EXTRA -> job.changeOrders.map { co ->
-                        extraText(co) + co.reasonNote.trim().takeIf { it.isNotBlank() && it != co.title.trim() }?.let { " ($it)" }.orEmpty()
-                    }
-                    else -> emptyList()
-                }
                 if (q == Question.WORK && job.crew.isNotEmpty()) {
                     appendLine("Crew: ${crewText(job)}")
                     appendLine("Hours on the job so far: ${hoursText(job)}")
                 }
-                val all = filledIn + typed
+                val all = entries(day, job, q, saved)
                 if (all.size == 1 && !all[0].startsWith("Receipt")) appendLine("${q.heading}: ${all[0]}")
                 else if (all.isEmpty()) appendLine("${q.heading}: ${job.noneLabel(q)}")
                 else {

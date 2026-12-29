@@ -273,14 +273,16 @@ const coSeq = (n) => {
   return m ? parseInt(m[1], 10) : Number.MAX_SAFE_INTEGER;
 };
 export const isCoApproved = (co) => String(co.status || '').trim().toLowerCase() === 'approved';
+/** The office said no. Stays on the job for the record and counts toward nothing. */
+export const isCoDeclined = (co) => String(co.status || '').trim().toLowerCase() === 'declined';
 
 /** Port of ChangeOrderCalculator.summarizeJob. */
 export function summarizeChangeOrders(baseCalc, changeOrders, settings) {
   const sorted = [...changeOrders].sort((a, b) =>
     coSeq(a.co_number) - coSeq(b.co_number) || (a.created_at_ms || 0) - (b.created_at_ms || 0) || (a.localId || 0) - (b.localId || 0));
-  const all = sorted.map((co) => ({ co, approved: isCoApproved(co), calc: calculateEstimate(co.items || [], settings) }));
+  const all = sorted.map((co) => ({ co, approved: isCoApproved(co), declined: isCoDeclined(co), calc: calculateEstimate(co.items || [], settings) }));
   const approved = all.filter((c) => c.approved);
-  const pending = all.filter((c) => !c.approved);
+  const pending = all.filter((c) => !c.approved && !c.declined);
   const sum = (arr, f) => arr.reduce((a, c) => a + f(c), 0n);
   const approvedPreTax = sum(approved, (c) => c.calc.subtotalBeforeTax);
   const approvedGrand = sum(approved, (c) => c.calc.grandTotal);

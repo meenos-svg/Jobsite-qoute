@@ -158,10 +158,10 @@ export function makeWriter(db, ctx) {
       return touchEstimate(est);
     },
 
-    /** Approve a change order or set it back to pending (admins). */
-    async setChangeOrderStatus(co, approved, items = co.items || []) {
+    /** Approve a change order, decline it, or set it back to pending (admins). */
+    async setChangeOrderStatus(co, status, items = co.items || []) {
       const now = Date.now();
-      const patch = { status: approved ? 'approved' : 'pending_approval', approved_at_ms: approved ? now : null, items, clientUpdatedAtMs: now };
+      const patch = { status, approved_at_ms: status === 'approved' ? now : null, items, clientUpdatedAtMs: now };
       await updateDoc(doc(db, ...companyPath(), 'changeOrders', co._id), { ...patch, ...actor() });
       return patch;
     },

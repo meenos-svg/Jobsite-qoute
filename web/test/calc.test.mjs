@@ -80,6 +80,7 @@ test('change orders and payment schedule', () => {
   const co = summarizeChangeOrders(base, [
     { co_number: 'CO-1', status: 'approved', items: [{ qty: 1, unitMaterialCost: 200, laborHours: 1 }] },
     { co_number: 'CO-2', status: 'pending_approval', items: [{ qty: 1, unitMaterialCost: 50 }] },
+    { co_number: 'CO-3', status: 'declined', items: [{ qty: 1, unitMaterialCost: 900 }] },
   ], s);
   assert.equal(money(co.revisedContractTotal), '1300.00');
   assert.equal(money(co.pendingGrandTotal), '50.00');

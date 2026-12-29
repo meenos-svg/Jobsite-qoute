@@ -432,7 +432,7 @@ service cloud.firestore {
              data.co_number is string && data.co_number.size() >= 1 && data.co_number.size() <= 30 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
              data.reason_note is string && data.reason_note.size() <= 4000 &&
-             data.status is string && data.status in ['pending_approval', 'approved'] &&
+             data.status is string && data.status in ['pending_approval', 'approved', 'declined'] &&
              data.items is list && data.items.size() <= 200 &&
              (!('photo_ids' in data) || (data.photo_ids is list && data.photo_ids.size() <= 12)) &&
              data.created_by is string && data.created_by.size() <= 120 &&
