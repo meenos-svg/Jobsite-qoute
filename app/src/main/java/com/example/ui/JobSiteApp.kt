@@ -268,8 +268,9 @@ fun JobSiteApp(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            // The Estimate tab has its own top with the job's name on it, so it doesn't get two
             topBar = {
-                TopAppBar(
+                if (state.selectedTab != AppTab.ESTIMATE) TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
                         titleContentColor = MaterialTheme.colorScheme.onSecondary,
@@ -628,6 +629,9 @@ fun JobSiteApp(
                             ActivityResultContracts.RequestPermission()
                         ) { }
 
+                        // Nothing open yet: go straight to picking a job or client
+                        val openClock = { if (clockTarget == null) showClockTargetPicker = true else showTimeClock = true }
+
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             CompositionLocalProvider(LocalLaborEntries provides allLabor) {
                             when (state.selectedTab) {
@@ -644,6 +648,9 @@ fun JobSiteApp(
                                 AppTab.ESTIMATE -> EstimateTabScreen(
                                     state = state,
                                     viewModel = viewModel,
+                                    onOpenJobs = { showEstimateSwitcher = true },
+                                    onOpenClock = openClock,
+                                    runningClock = myRunningClock,
                                     onJumpToPriceBook = { viewModel.selectTab(AppTab.PRICE_BOOK) },
                                     onJumpToProposal = { viewModel.selectTab(AppTab.PROPOSAL) },
                                     onOpenDailyLog = { showDailyLog = true }
@@ -701,14 +708,14 @@ fun JobSiteApp(
                             }
                             }
 
-                            run {
+                            // On the Estimate tab the clock is a button at the top instead
+                            if (state.selectedTab != AppTab.ESTIMATE) {
                                 TimeClockBubble(
                                     running = myRunningClock,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(end = 16.dp, bottom = 96.dp),
-                                    // Nothing open yet: go straight to picking a job or client
-                                    onClick = { if (clockTarget == null) showClockTargetPicker = true else showTimeClock = true }
+                                    onClick = openClock
                                 )
                             }
                             val jobLabel: (Long) -> String = { id ->

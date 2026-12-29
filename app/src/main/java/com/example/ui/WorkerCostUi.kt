@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,8 +58,12 @@ fun QuoteMarginChip(margin: QuoteMargin, targetPct: Double, onSaveWorkerCost: (D
     val under = margin.knowsCost && margin.pct < targetPct
     fun pct(v: Double) = String.format(Locale.US, "%.1f%%", v)
     Surface(
-        color = if (under) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f),
-        contentColor = if (under) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primaryContainer,
+        color = if (under) MaterialTheme.colorScheme.errorContainer else Color.Transparent,
+        contentColor = when {
+            under -> MaterialTheme.colorScheme.onErrorContainer
+            margin.knowsCost -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.primary
+        },
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier
             .then(if (margin.knowsCost) Modifier else Modifier.clickable { asking = true })
@@ -71,7 +76,7 @@ fun QuoteMarginChip(margin: QuoteMargin, targetPct: Double, onSaveWorkerCost: (D
                 else -> "Margin ${pct(margin.pct)} (${EstimateCalculator.formatCurrency(margin.profit)})"
             },
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = if (under) 6.dp else 0.dp, vertical = 2.dp)
         )
     }
     if (asking) AlertDialog(

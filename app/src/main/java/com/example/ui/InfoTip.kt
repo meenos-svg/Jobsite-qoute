@@ -96,14 +96,6 @@ object HelpTopics {
         "project_details", "Project details",
         "The job name, client and address. The address is used for weather checks and is printed on the proposal."
     )
-    val QuickStart = HelpTopic(
-        "quick_start", "Start building",
-        "Four ways to start an estimate: load a saved template, let AI build items from photos, scan a product barcode, or add items by hand."
-    )
-    val LineItems = HelpTopic(
-        "line_items", "Scope line items",
-        "Every material and task on the job. Each line's cost is quantity (plus waste) × unit cost, plus labor hours × your hourly rate. Markup and tax are added on top. A Duplicate? tag means the line may repeat another one. Delete one of them, or tap Not a duplicate if both belong."
-    )
     val RatesMarkupsTax = HelpTopic(
         "rates_markups_tax", "Rates, markups & tax",
         "Your hourly labor rate, the markup added to materials and labor, and sales tax. Turn on Just this quote for an emergency job or a different rate; off, they're your company rates and move every draft. A quote keeps its rates once it's sent."
@@ -123,10 +115,6 @@ object HelpTopics {
     val LockedScope = HelpTopic(
         "locked_scope", "Locked scope",
         "This is the scope the client approved. It's locked so the original price stays on record. Add extra work as a change order instead."
-    )
-    val JobExtras = HelpTopic(
-        "job_extras", "Photos, AI scope & receipts",
-        "Job photos, AI tools that build or change line items from photos and notes, and receipts for what you actually spent. Tap to open or close."
     )
     val PhotoGallery = HelpTopic(
         "photo_gallery", "Project photos",
@@ -148,10 +136,6 @@ object HelpTopics {
         "offline_notes", "Offline quick notes",
         "Notes saved on this phone with no signal needed. They sync to the job when you're back online."
     )
-    val Templates = HelpTopic(
-        "templates", "Estimate templates",
-        "Saved sets of line items for jobs you do often, like a bathroom remodel or deck. Apply one to start an estimate in seconds."
-    )
     val ExteriorWeather = HelpTopic(
         "exterior_weather", "Exterior weather check",
         "For outdoor work, checks the 7-day forecast at the job address and warns about rain, freezing or extreme heat that could delay the job."
@@ -160,11 +144,6 @@ object HelpTopics {
     val SentLocked = HelpTopic(
         "sent_locked", "Locked quote",
         "Once a quote is marked Sent, Won or Completed, its line items, prices and rates are locked. A sent quote is good for 14 days from the day you sent it. Only an admin can tap Unlock to edit."
-    )
-
-    val MaterialListPdf = HelpTopic(
-        "material_list_pdf", "Import a material list",
-        "Pick a Lowe's quote, cart or order PDF (or any supplier's). AI reads each item, its quantity and price, then shows them for review before adding to this estimate. Prices from the PDF are used; labor comes from your Price Book when there's a match."
     )
 
     val AddOns = HelpTopic(
@@ -178,7 +157,7 @@ object HelpTopics {
 
     val LaborTime = HelpTopic(
         "labor_time", "Time on this job",
-        "Tap the floating clock bubble (any screen) or Start here when you begin work. Tap Change to clock into any job — or pick a client: if they have no job yet, a new Time & Materials job is created for them. Pick what the hours are for (Framing, Plumbing, Travel…). Extra work needs a change order form filed first, then you clock into it. Lunch only comes out if you tick Took lunch. When you clock out you're asked what you got done, what you used, and for photos — that goes to the office for invoices and the daily report. Forgot? Use Add hours. Worker hours by week shows everyone's hours by job, and admins can add hours there for someone who doesn't use the app. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Once the job is Completed or closed out, this card also shows estimated next to clocked for each kind of work, and how the hours were figured. Starting a clock on another job stops this one."
+        "Tap the clock (at the top of the Estimate tab, floating on the others) or Start here when you begin work. Tap Change to clock into any job — or pick a client: if they have no job yet, a new Time & Materials job is created for them. Pick what the hours are for (Framing, Plumbing, Travel…). Extra work needs a change order form filed first, then you clock into it. Lunch only comes out if you tick Took lunch. When you clock out you're asked what you got done, what you used, and for photos — that goes to the office for invoices and the daily report. Forgot? Use Add hours. Worker hours by week shows everyone's hours by job, and admins can add hours there for someone who doesn't use the app. Drag the bubble anywhere. Everyone's time adds up by task and is compared with the estimate's labor hours, so the P&L shows which jobs ran over. Once the job is Completed or closed out, this card also shows estimated next to clocked for each kind of work, and how the hours were figured. Starting a clock on another job stops this one."
     )
     val LaborVsEstimate = HelpTopic(
         "labor_vs_estimate", "Labor: estimated vs actual",
@@ -215,17 +194,9 @@ object HelpTopics {
     )
 
     // --- Scope / field ---
-    val FieldScopeSummary = HelpTopic(
-        "field_scope_summary", "Field scope summary",
-        "A crew-friendly view of the job: what to do, materials needed and site notes, without any pricing."
-    )
     val ShoppingList = HelpTopic(
         "shopping_list", "Material shopping list",
         "Everything to buy for this job, with waste already added and quantities rounded up to whole units."
-    )
-    val SiteNotes = HelpTopic(
-        "site_notes", "Site notes",
-        "Instructions for the crew, such as access codes, where to park, or what to protect. Visible to everyone on the job."
     )
 
     // --- Saved estimates ---

@@ -821,7 +821,9 @@ fun EstimateStatusDropdownChip(
     status: EstimateStatus,
     onSelectStatus: (EstimateStatus) -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** One word and no icon, for the top of the Estimate tab. */
+    short: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     val darkTheme = isSystemInDarkTheme()
@@ -868,14 +870,14 @@ fun EstimateStatusDropdownChip(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
+                if (!short) Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = contentColor,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = status.label,
+                    text = if (short) status.shortLabel else status.label,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = contentColor,
                     maxLines = 1,

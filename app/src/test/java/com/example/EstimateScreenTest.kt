@@ -1,0 +1,239 @@
+package com.example
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performTextInput
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.CompanyRoles
+import com.example.data.DeckPlanStore
+import com.example.data.EstimateEntity
+import com.example.data.EstimateLineItemEntity
+import com.example.data.GeminiAiService
+import com.example.data.JobSiteDatabase
+import com.example.data.JobSiteRepository
+import com.example.data.SettingsStore
+import com.example.ui.AppTab
+import com.example.ui.JobSiteApp
+import com.example.ui.JobSiteViewModel
+import com.example.ui.theme.JobSiteQuoteTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** The whole app with a sample job open on the Estimate tab. Set SCREEN_DIR to save pictures of what it draws. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-night-xxhdpi")
+class EstimateScreenTest {
+    @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    private lateinit var db: JobSiteDatabase
+    private lateinit var repo: JobSiteRepository
+    private lateinit var vm: JobSiteViewModel
+
+    @Before
+    fun open() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        DeckPlanStore.init(context)
+        db = Room.inMemoryDatabaseBuilder(context, JobSiteDatabase::class.java).allowMainThreadQueries().build()
+        repo = JobSiteRepository(context, db, SettingsStore(context))
+    }
+
+    @After
+    fun close() = db.close()
+
+    private fun line(id: Long, cat: String, name: String, qty: Double, unit: String, cost: Double, hours: Double) =
+        EstimateLineItemEntity(id = id, estimateId = 1, category = cat, itemName = name, qty = qty, unit = unit, wastePct = 0.0, unitMaterialCost = cost, laborHours = hours, sortOrder = id.toInt())
+
+    private fun start(role: String = CompanyRoles.ADMIN, lines: Boolean = true) {
+        runBlocking {
+            repo.upsertEstimateFromCloud(EstimateEntity(
+                id = 1, projectTitle = "Basement bathroom", clientName = "Sample client", jobAddress = "12 Sample Rd",
+                scopeNotes = "Stack sticks out on the left wall. Client wants the light switch by the new door.",
+                proposalScopeNarrative = "Tear out the drop ceiling and the damaged drywall. Frame one new wall and hang moisture-resistant drywall. Set a new tub, tile the floor, and move the door to the hall side.",
+                lastUpdatedByName = "Sample"
+            ))
+            if (lines) repo.addLineItems(listOf(
+                line(1, "Demo", "Tear out drop ceiling", 253.0, "sq ft", 0.0, 3.5),
+                line(2, "Demo", "Tear out drywall", 1.0, "each", 0.0, 7.5).copy(needsVerification = true, verificationNote = "measure the left wall"),
+                line(3, "Framing", "2x4x8 stud", 18.0, "each", 3.98, 6.0).copy(matchedSkuCode = "1000221"),
+                line(4, "Drywall", "Moisture-resistant drywall 4x8", 22.0, "sheet", 18.5, 11.0),
+                line(5, "Drywall", "Tub, 60 inch alcove", 1.0, "each", 0.0, 0.0)
+            ))
+            repo.setActiveEstimate(1)
+        }
+        vm = JobSiteViewModel(repo, GeminiAiService(), userRole = role)
+        vm.selectTab(AppTab.ESTIMATE)
+        rule.setContent { JobSiteQuoteTheme { JobSiteApp(vm) } }
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.activeEstimate?.id == 1L && (!lines || vm.uiState.value.lineItems.size == 5) }
+        rule.waitForIdle()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun picture(name: String) {
+        val dir = System.getenv("SCREEN_DIR") ?: return
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            val v = rule.activity.window.decorView
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(b))
+            File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    private fun scrollTo(tag: String) = rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag(tag))
+
+    @Test
+    fun theQuoteOpensOnTheRoomBoxAndTheItems() {
+        start()
+        picture("quote")
+        rule.onNodeWithText("Basement bathroom").assertIsDisplayed()
+        rule.onNodeWithTag("room_box_text").assertIsDisplayed()
+        rule.onNodeWithText("On this quote (5)").assertIsDisplayed()
+        rule.onNodeWithTag("quote_total").assertIsDisplayed()
+        rule.onNodeWithTag("admin_estimate_margin_badge", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("line_needs_2", useUnmergedTree = true).assertTextContains("Check on site: measure the left wall")
+        // One clock, at the top, and one bar at the top
+        rule.onNodeWithTag("header_clock_button").assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithTag("time_clock_bubble").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithTag("header_wrench_settings_button").fetchSemanticsNodes().isEmpty())
+        scrollTo("line_item_card_5")
+        rule.onNodeWithTag("line_needs_5", useUnmergedTree = true).assertTextContains("No price", substring = true)
+        rule.onNodeWithText("Tear out drywall").performScrollTo().performClick()
+        rule.onNodeWithTag("delete_line_item_button_2").assertExists()
+        picture("quote-item-open")
+    }
+
+    @Test
+    fun puttingARoomOnSavesItAndKeepsTheWordsIfTheAiCantRun() {
+        start()
+        rule.onNodeWithTag("room_box_put_on").assertIsNotEnabled()
+        rule.onNodeWithTag("room_box_text").performTextInput("Hall, 4 by 12. Patch and paint")
+        rule.onNodeWithTag("room_box_goes_in", useUnmergedTree = true).assertTextContains("Goes under Hall.")
+        rule.onNodeWithTag("room_box_put_on").performClick()
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.activeEstimate!!.scopeNotes.contains("4 by 12. Patch and paint") }
+        assertTrue(vm.uiState.value.activeEstimate!!.scopeNotes.startsWith("Stack sticks out"))
+        assertEquals(listOf("Hall"), vm.walkSheet(1).rooms.map { it.name })
+        rule.waitUntil(15_000) { idle(); rule.onAllNodesWithTag("room_box_try_again").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("room_box_rooms").assertIsDisplayed()
+        picture("quote-no-ai")
+    }
+
+    /** Menus and pages open in their own window, so they get their own picture. */
+    private fun popupPicture(name: String) {
+        val dir = System.getenv("SCREEN_DIR") ?: return
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            val v = android.view.inspector.WindowInspector.getGlobalWindowViews().last()
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(b))
+            File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-notnight-xhdpi")
+    fun fitsASmallPhoneInDaylight() {
+        start()
+        rule.runOnIdle { vm.setCrewCostPerHour(35.0) }
+        rule.waitForIdle()
+        picture("quote-small-light")
+        listOf("room_box_text", "quote_total", "quote_deck_check_button", "view_proposal_quick_button", "header_clock_button", "estimate_more_button", "estimate_section_invoice")
+            .forEach { rule.onNodeWithTag(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun everythingElseIsUnderAddOrTheDots() {
+        start()
+        rule.onNodeWithTag("quote_add_button").performClick()
+        listOf("estimate_add_item_button", "quote_walk_through_button", "quote_ai_estimate_button", "quote_inline_scan_barcode_button", "quote_inline_scan_receipt_button", "quote_import_material_pdf_button", "quote_use_template_button")
+            .forEach { rule.onNodeWithTag(it).assertExists() }
+        popupPicture("add-menu")
+        rule.onNodeWithTag("estimate_add_item_button").performClick()
+        rule.waitForIdle()
+        assertTrue(rule.onAllNodesWithTag("quote_use_template_button").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun theDotsOpenEachPage() {
+        start()
+        for ((row, shows) in listOf(
+            "more_rates" to "estimate_rates_markups_tax_card", "more_ai" to "quote_refine_ai_button", "more_status" to "estimate_header_scope_status_chip",
+            "more_start_job" to "estimate_mark_quote_won_button", "more_close_out" to "close_out_estimate_button", "line_item_field_guide_toggle" to "line_item_field_guide"
+        )) {
+            rule.onNodeWithTag("estimate_more_button").performClick()
+            rule.onNodeWithTag(row).performClick()
+            rule.onNodeWithTag(shows).assertExists()
+            rule.onNodeWithTag("quote_tool_close").performClick()
+            rule.waitForIdle()
+        }
+        rule.onNodeWithTag("estimate_more_button").performClick()
+        popupPicture("dots-menu")
+        rule.onNodeWithTag("more_photos").performClick()
+        assertTrue(rule.onAllNodesWithText("receipt", substring = true, ignoreCase = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun scopeOpensOnTheScope() {
+        start()
+        rule.onNodeWithTag("estimate_section_scope").performClick()
+        rule.waitForIdle()
+        picture("scope")
+        rule.onNodeWithTag("scope_words").assertIsDisplayed()
+        rule.onNodeWithTag("scope_site_notes").assertIsDisplayed()
+        rule.onNodeWithTag("edit_scope_narrative_button").assertIsDisplayed()
+        rule.onNodeWithText("1 thing to check").assertExists()
+        assertTrue(rule.onAllNodesWithTag("shopping_list_check_1").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithTag("scope_row_materials").performScrollTo().performClick()
+        rule.onNodeWithTag("shopping_list_check_1").assertExists()
+        rule.onNodeWithTag("copy_field_pull_list_button").assertExists()
+        rule.onNodeWithTag("shopping_list_check_1").performScrollTo()
+        picture("scope-materials")
+    }
+
+    @Test
+    fun crewSeeTheScopeAndNoPrices() {
+        start(role = CompanyRoles.MEMBER)
+        rule.onNodeWithTag("scope_words").assertIsDisplayed()
+        listOf("estimate_section_quote", "edit_scope_narrative_button", "quote_total").forEach { assertTrue(it, rule.onAllNodesWithTag(it).fetchSemanticsNodes().isEmpty()) }
+        assertTrue(rule.onAllNodesWithText("$", substring = true).fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithTag("estimate_more_button").performClick()
+        listOf("more_rates", "more_ai", "more_close_out", "more_start_job", "more_photos").forEach { assertTrue(it, rule.onAllNodesWithTag(it).fetchSemanticsNodes().isEmpty()) }
+        rule.onNodeWithTag("more_add_photo").assertExists()
+        rule.onNodeWithTag("more_status").assertExists()
+    }
+
+    @Test
+    fun anEmptyQuoteSaysWhatToDo() {
+        start(lines = false)
+        rule.onNodeWithText("Nothing yet. Say a room above, or tap Add.").assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithTag("quote_deck_check_button").fetchSemanticsNodes().isEmpty())
+        picture("quote-empty")
+    }
+}

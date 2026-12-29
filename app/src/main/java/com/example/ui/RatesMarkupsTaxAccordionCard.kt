@@ -97,9 +97,10 @@ fun RatesMarkupsTaxAccordionCard(
     justThisQuote: Boolean? = null,
     /** False on sent and won quotes: they keep the rates they went out with. */
     canSwitchBack: Boolean = true,
-    onJustThisQuoteChange: (Boolean) -> Unit = {}
+    onJustThisQuoteChange: (Boolean) -> Unit = {},
+    startOpen: Boolean = false
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(startOpen) }
 
     var laborRateText by remember { mutableStateOf(EstimateCalculator.formatDecimal(settings.hourlyLaborRate)) }
     var laborRateFocused by remember { mutableStateOf(false) }

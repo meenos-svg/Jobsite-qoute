@@ -1,13 +1,29 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,29 +32,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,13 +47,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.EstimateStatus
-import com.example.data.ScopeStatus
+import com.example.data.LaborEntryEntity
 import com.example.domain.WeatherDelaySeverity
 
 enum class EstimateWorkspaceSection(val label: String) {
@@ -64,8 +62,8 @@ enum class EstimateWorkspaceSection(val label: String) {
 }
 
 /**
- * Compact sticky top header + 4-section workspace switcher for the Estimate tab,
- * keeping Job context, Scope Status, Deal Status, last-updated attribution, and Field Scope 1 tap away.
+ * The top of the Estimate tab: the job's name (tap to switch jobs), its status, the time clock, and the three dots with
+ * everything that isn't used on every quote. The four sections are right under it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,207 +72,77 @@ fun EstimateWorkspaceHeaderBar(
     clientName: String,
     jobAddress: String,
     status: EstimateStatus,
-    scopeStatus: ScopeStatus,
-    lastUpdatedByName: String,
-    updatedAtMs: Long,
     activeSection: EstimateWorkspaceSection,
-    lineItemCount: Int,
-    fieldCaptureCount: Int,
     onSelectSection: (EstimateWorkspaceSection) -> Unit,
     onUpdateStatus: (EstimateStatus) -> Unit,
-    onUpdateScopeStatus: (ScopeStatus) -> Unit,
-    onTapEditDetails: () -> Unit,
+    onOpenJobs: () -> Unit,
+    onOpenClock: () -> Unit,
+    menu: List<QuoteMenuItem>,
+    modifier: Modifier = Modifier,
     isAdmin: Boolean = true,
-    photoCount: Int = 0,
-    onAddJobPhoto: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    /** Change orders the crew sent in that nobody has answered, on any job. */
+    waitingRequests: Int = 0,
+    runningClock: LaborEntryEntity? = null
 ) {
-    val attributionText = formatLastUpdatedAttribution(lastUpdatedByName, updatedAtMs)
-    val visibleSections = if (isAdmin) {
-        EstimateWorkspaceSection.entries
-    } else {
-        listOf(
-            EstimateWorkspaceSection.SCOPE,
-            EstimateWorkspaceSection.FIELD
-        )
-    }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        shadowElevation = 1.dp,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Compact Job Summary Row + Attribution + Quick "+ Add Photo" CTA
+    val visibleSections = if (isAdmin) EstimateWorkspaceSection.entries else listOf(EstimateWorkspaceSection.SCOPE, EstimateWorkspaceSection.FIELD)
+    var menuOpen by remember { mutableStateOf(false) }
+    val now = rememberNow(runningClock != null)
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onTapEditDetails)
-                        .padding(vertical = 2.dp)
-                        .testTag("estimate_compact_header"),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Switch jobs", onClick = onOpenJobs)
+                        .heightIn(min = 48.dp).testTag("estimate_switcher_button"),
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = projectTitle.trim().ifBlank { "Untitled Estimate" },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            projectTitle.trim().ifBlank { "Untitled Estimate" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (isAdmin) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit project details",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
-                    val metaText = listOfNotNull(
-                        clientName.trim().ifBlank { null },
-                        jobAddress.trim().ifBlank { null }
-                    ).joinToString(" • ").ifBlank { "Tap to add client & job address" }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = metaText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = attributionText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("estimate_last_updated_badge")
+                    if (waitingRequests > 0) Text(
+                        if (waitingRequests == 1) "1 change request waiting" else "$waitingRequests change requests waiting",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("jobs_pending_co_badge")
+                    ) else Text(
+                        listOf(clientName.trim(), jobAddress.trim()).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "No client yet" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                if (onAddJobPhoto != null) {
-                    Surface(
-                        onClick = onAddJobPhoto,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("job_overview_add_photo_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AddAPhoto,
-                                contentDescription = stringResource(R.string.job_photos_add_cta),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (photoCount > 0) {
-                                    "${stringResource(R.string.job_photos_add_cta)} ($photoCount)"
-                                } else {
-                                    stringResource(R.string.job_photos_add_cta)
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                if (isAdmin) EstimateStatusDropdownChip(status = status, onSelectStatus = onUpdateStatus, testTag = "estimate_header_status_chip", short = true)
+                else StatusChip(status.shortLabel, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
+                if (runningClock != null) TextButton(onClick = onOpenClock, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.heightIn(min = 48.dp).testTag("header_clock_button")) {
+                    Icon(Icons.Default.Timer, contentDescription = "On the clock", modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(formatClock(now - runningClock.startedAt), maxLines = 1, softWrap = false)
+                } else IconButton(onClick = onOpenClock, modifier = Modifier.testTag("header_clock_button")) {
+                    Icon(Icons.Default.Schedule, contentDescription = "Time clock", tint = MaterialTheme.colorScheme.primary)
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("estimate_more_button")) { Icon(Icons.Default.MoreVert, contentDescription = "More for this job") }
+                    QuoteMenu(menuOpen, menu) { menuOpen = false }
                 }
             }
-
-            // Scope Status + Deal Status Chips Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ScopeStatusDropdownChip(
-                    scopeStatus = scopeStatus,
-                    onSelectScopeStatus = onUpdateScopeStatus,
-                    testTag = "estimate_header_scope_status_chip"
-                )
-                if (isAdmin) {
-                    EstimateStatusDropdownChip(
-                        status = status,
-                        onSelectStatus = onUpdateStatus,
-                        testTag = "estimate_header_status_chip"
-                    )
-                } else {
-                    StatusChip(
-                        text = status.label,
-                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Role-Aware Workspace Switcher (Admins: Quote | Scope | Field | Details; Crew: Scope | Field | Details)
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                visibleSections.forEachIndexed { idx, section ->
-                    val label = when (section) {
-                        EstimateWorkspaceSection.QUOTE -> if (lineItemCount > 0) "Quote ($lineItemCount)" else "Quote"
-                        EstimateWorkspaceSection.SCOPE -> "Scope"
-                        EstimateWorkspaceSection.FIELD -> if (fieldCaptureCount > 0) "Field ($fieldCaptureCount)" else "Field"
-                        EstimateWorkspaceSection.INVOICE -> "Invoice"
-                    }
-                    SegmentedButton(
-                        selected = activeSection == section,
-                        onClick = { onSelectSection(section) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = idx,
-                            count = visibleSections.size
-                        ),
+            PrimaryTabRow(selectedTabIndex = visibleSections.indexOf(activeSection).coerceAtLeast(0), containerColor = MaterialTheme.colorScheme.surface) {
+                visibleSections.forEach { section ->
+                    Tab(
+                        selected = activeSection == section, onClick = { onSelectSection(section) },
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = { Text(section.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("estimate_section_${section.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 }
             }
         }
     }
 }
+
+internal fun rowArrow(open: Boolean): ImageVector = if (open) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight
 
 /**
  * Compact 1-line contextual weather delay alert strip shown on the Quote view
@@ -323,225 +191,6 @@ fun WeatherRiskCompactStrip(
                 tint = fg,
                 modifier = Modifier.size(16.dp)
             )
-        }
-    }
-}
-
-/**
- * Guided 2x2 quick-start card shown on the Quote screen when an estimate has no line items yet,
- * giving contractors 4 obvious 1-tap starting paths.
- */
-@Composable
-fun EstimateQuickStartGrid(
-    templateCount: Int,
-    onOpenTemplates: () -> Unit,
-    onOpenAiTakeoff: () -> Unit,
-    onOpenBarcodeScanner: () -> Unit,
-    onAddManualItem: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = MaterialTheme.shapes.large,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("estimate_quick_start_grid")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.ux_quickstart_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    InfoTip(HelpTopics.QuickStart)
-                }
-                Text(
-                    text = stringResource(R.string.ux_quickstart_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickStartTile(
-                    icon = Icons.Default.Layers,
-                    title = "Use Template",
-                    subtitle = "$templateCount saved scopes",
-                    onClick = onOpenTemplates,
-                    testTag = "quickstart_templates_tile",
-                    modifier = Modifier.weight(1f)
-                )
-                QuickStartTile(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "AI Photo Takeoff",
-                    subtitle = "Extract from photos",
-                    onClick = onOpenAiTakeoff,
-                    testTag = "quickstart_ai_tile",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickStartTile(
-                    icon = Icons.Default.QrCodeScanner,
-                    title = "Scan Label / QR",
-                    subtitle = "Match product SKU",
-                    onClick = onOpenBarcodeScanner,
-                    testTag = "quickstart_scan_tile",
-                    modifier = Modifier.weight(1f)
-                )
-                QuickStartTile(
-                    icon = Icons.Default.Add,
-                    title = "Add Line Item",
-                    subtitle = "Manual material/labor",
-                    onClick = onAddManualItem,
-                    testTag = "quickstart_manual_tile",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickStartTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = MaterialTheme.shapes.medium,
-        modifier = modifier.testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-/**
- * Compact 1-tap action strip displayed above line items on the Quote view so common actions
- * remain effortlessly reachable without scrolling to other sections.
- */
-@Composable
-fun QuoteQuickActionStrip(
-    canSaveTemplate: Boolean,
-    onAddManualItem: () -> Unit,
-    onOpenTemplates: () -> Unit,
-    onScanLabel: () -> Unit,
-    onSaveAsTemplate: () -> Unit,
-    onOpenFieldCapture: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        item {
-            FilledTonalButton(
-                onClick = onAddManualItem,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("add_line_item_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(stringResource(R.string.estimate_add_row))
-            }
-        }
-        item {
-            OutlinedButton(
-                onClick = onOpenTemplates,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("quick_bar_templates_button")
-            ) {
-                Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("Templates")
-            }
-        }
-        item {
-            OutlinedButton(
-                onClick = onScanLabel,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("estimate_scan_barcode_button")
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("Scan Label")
-            }
-        }
-        if (canSaveTemplate) {
-            item {
-                OutlinedButton(
-                    onClick = onSaveAsTemplate,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("quick_bar_save_template_button")
-                ) {
-                    Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Save Template")
-                }
-            }
-        }
-        item {
-            OutlinedButton(
-                onClick = onOpenFieldCapture,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("quick_bar_ai_takeoff_button")
-            ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("AI Takeoff")
-            }
         }
     }
 }
