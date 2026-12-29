@@ -18,7 +18,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.CompanyRoles
@@ -155,6 +158,23 @@ class EstimateScreenTest {
         rule.waitUntil(15_000) { idle(); rule.onAllNodesWithTag("room_box_try_again").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("room_box_rooms").assertIsDisplayed()
         picture("quote-no-ai")
+    }
+
+    @Test
+    fun aWholeSheetsPriceIsStoppedOnALinePricedByTheFoot() {
+        start()
+        runBlocking { repo.updateLineItem(repo.getLineItemsSnapshot(1).first { it.id == 2L }.copy(unit = "sq ft", qty = 976.0, unitMaterialCost = 0.45)) }
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.lineItems.any { it.unitMaterialCost == 0.45 } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Tear out drywall").performScrollTo().performClick()
+        val price = rule.onNode(hasSetTextAction() and hasText("Unit $"))
+        price.performScrollTo().performTextReplacement("38.98")
+        rule.onNodeWithTag("whole_price_2").assertTextContains("Not saved", substring = true)
+        rule.waitForIdle()
+        assertEquals(0.45, runBlocking { repo.getLineItemsSnapshot(1).first { it.id == 2L }.unitMaterialCost }, 0.0)
+        price.performTextReplacement("0.5")
+        rule.waitUntil(10_000) { idle(); runBlocking { repo.getLineItemsSnapshot(1).first { it.id == 2L }.unitMaterialCost } == 0.5 }
+        rule.onNodeWithTag("whole_price_2").assertDoesNotExist()
     }
 
     /** Menus and pages open in their own window, so they get their own picture. */

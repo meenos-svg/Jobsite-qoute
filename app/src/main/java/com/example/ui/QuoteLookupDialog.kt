@@ -160,7 +160,10 @@ private fun QuoteLookupCard(row: QuoteLookup.Row, onChange: (QuoteLookup.Row) ->
                 CopyItemNumber(row.choice.itemNumber)
                 TextButton(onClick = { onOpen(QuoteLookup.googleUrl("Lowe's ${row.choice.itemNumber} ${row.choice.title.ifBlank { row.name }}")) }) { Text("See on Google") }
             }
-            OutlinedTextField(
+            if (row.byFoot && row.priceText.isBlank()) Text(
+                "Priced by the ${row.unit}, so only the item number goes on. The price stays at ${EstimateCalculator.formatCurrency(row.before)}.",
+                style = MaterialTheme.typography.bodySmall
+            ) else OutlinedTextField(
                 value = row.priceText,
                 onValueChange = { onChange(row.type(it)) },
                 label = { Text("Price for one (${row.unit})") },

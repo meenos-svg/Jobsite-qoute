@@ -19,7 +19,8 @@ object QuoteLookup {
         val badPrice = OldPrices.find(lines, priceBook, nowMs, marks).filter { it.canLookUp }.map { it.line.id }.toSet()
         return lines.filter { line ->
             !StoreNumbers.isMadeToOrder(line.itemName) && !NOT_A_PRODUCT.containsMatchIn(line.itemName) &&
-                (line.id in badPrice || StoreNumbers.noNumberLabel(line) == StoreNumbers.NO_NUMBER)
+                // By the foot, only a missing number is worth a search: the store's price can't go on it
+                ((line.id in badPrice && !(UnitPrice.measured(line.unit) && line.clientItemNumber != null)) || StoreNumbers.noNumberLabel(line) == StoreNumbers.NO_NUMBER)
         }
     }
 
@@ -59,7 +60,9 @@ object QuoteLookup {
         val unit: String get() = lines.first().unit
         val before: Double get() = lines.first().unitMaterialCost
         val choice: LowesCandidate get() = choices[picked]
-        private val offered: Double get() = bookPrices[choice.itemNumber] ?: choice.price
+        /** Priced by the foot, so the store's price for a can or a box can't go on. */
+        val byFoot: Boolean get() = UnitPrice.measured(unit)
+        private val offered: Double get() = bookPrices[choice.itemNumber] ?: if (byFoot) 0.0 else choice.price
         val price: Double? get() = priceText.trim().removePrefix("$").replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 && it <= 100_000.0 }
         val badPrice: Boolean get() = priceText.isNotBlank() && price == null
         val priceFrom: PriceFrom
@@ -108,7 +111,7 @@ object QuoteLookup {
                 ProductKind.offered(lines.firstOrNull()?.itemName.orEmpty(), listOfNotNull(main) + found.choices.filterNot { it.itemNumber == main?.itemNumber }, numberMarks)
             }
             if (choices.isEmpty() || lines.isEmpty()) return@mapNotNull null
-            val bookPrices = choices.mapNotNull { c -> StoreNumbers.currentPrice(c.itemNumber, priceBook, nowMs)?.let { c.itemNumber to it } }.toMap()
+            val bookPrices = choices.mapNotNull { c -> StoreNumbers.currentPrice(c.itemNumber, lines.first().unit, priceBook, nowMs)?.let { c.itemNumber to it } }.toMap()
             val row = Row(req.lowesItemNumber, lines, choices, if (custom) bookPrices else emptyMap()).pick(0)
             // With its number already on and no new price there's nothing to put on until one is typed
             row.copy(use = !row.farOff && !(custom && ProductKind.either(row.name)) && !ProductKind.sizesDiffer(row.name, row.choice.title) && (if (!custom) row.price != null else PriceBookIdNormalizer.sameNumber(choices[0].itemNumber, found.discoveredLowesItemNumber)))

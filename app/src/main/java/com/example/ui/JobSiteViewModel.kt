@@ -2968,6 +2968,7 @@ class JobSiteViewModel(
             skuHint = ext.matchedLowesItemNumber?.takeIf { hint -> PriceBookMatcher.findByNumber(hint, priceBook)?.let { DoorHand.mayMatch(ext.itemName, it) } ?: true },
             priceBook = priceBook
         )
+        val bookPrice = match?.unitCost?.takeIf { it > 0.0 && !com.example.domain.UnitPrice.clash(ext.unit.ifBlank { match.unit }, match.unit) }
         val checkHand = match != null && !match.isCustomItemId && !ext.isLaborOnly && DoorHand.isPrehung(ext.itemName) && DoorHand.of(ext.itemName) == null
         StagedScopeReviewItem(
             draftId = UUID.randomUUID().toString(),
@@ -2979,7 +2980,7 @@ class JobSiteViewModel(
             wastePct = ext.wastePct.coerceIn(0.0, 50.0),
             unitMaterialCost = when {
                 ext.isLaborOnly -> 0.0
-                match != null && match.unitCost > 0.0 -> match.unitCost
+                bookPrice != null -> bookPrice
                 else -> ext.estimatedUnitCost
             }.coerceAtLeast(0.0),
             laborHours = if (ext.laborHours > 0.0) {
@@ -2994,7 +2995,7 @@ class JobSiteViewModel(
             matchedPriceBookName = match?.itemName,
             priceSource = when {
                 ext.isLaborOnly -> ScopePriceSource.NONE
-                match != null && match.unitCost > 0.0 -> ScopePriceSource.PRICE_BOOK
+                bookPrice != null -> ScopePriceSource.PRICE_BOOK
                 ext.estimatedUnitCost > 0.0 -> ScopePriceSource.AI_ESTIMATE
                 else -> ScopePriceSource.NONE
             },
@@ -3108,7 +3109,7 @@ class JobSiteViewModel(
             skuHint = null,
             priceBook = uiState.value.priceBook
         )
-        val pbMatch = match?.takeIf { it.unitCost > 0.0 }
+        val pbMatch = match?.takeIf { it.unitCost > 0.0 && !com.example.domain.UnitPrice.clash(suggestion.unit, it.unit) }
         val staged = StagedScopeReviewItem(
             draftId = UUID.randomUUID().toString(),
             isIncluded = true,
@@ -3343,7 +3344,7 @@ class JobSiteViewModel(
                         // Supplier lists already have the quantities you plan to buy
                         wastePct = 0.0,
                         // Price from the PDF wins; fall back to the Price Book
-                        unitMaterialCost = scanned.unitCost.takeIf { it > 0.0 } ?: (match?.unitCost ?: 0.0),
+                        unitMaterialCost = scanned.unitCost.takeIf { it > 0.0 } ?: (match?.takeUnless { com.example.domain.UnitPrice.clash(scanned.unit.ifBlank { "each" }, it.unit) }?.unitCost ?: 0.0),
                         laborHours = ((match?.defaultLaborHrs?.takeIf { it > 0.0 } ?: scanned.laborHoursPerUnit) * scanned.qty)
                             .coerceAtLeast(0.0),
                         confidence = ConfidenceLevel.HIGH,
@@ -3515,7 +3516,7 @@ class JobSiteViewModel(
                     qty = qty.coerceAtLeast(0.0),
                     unit = unit.ifBlank { "each" },
                     wastePct = wastePct.coerceIn(0.0, 100.0),
-                    unitMaterialCost = if (unitCost > 0.0) unitCost else (match?.unitCost ?: 0.0),
+                    unitMaterialCost = if (unitCost > 0.0) unitCost else (match?.takeUnless { com.example.domain.UnitPrice.clash(unit.ifBlank { "each" }, it.unit) }?.unitCost ?: 0.0),
                     laborHours = laborHours.coerceAtLeast(0.0),
                     confidence = ConfidenceLevel.HIGH.wireValue,
                     needsVerification = needsVerification,
@@ -5730,7 +5731,7 @@ class JobSiteViewModel(
             val sure = found.sureFor(name)
             val priceBook = repository.getPriceBookSnapshot()
             // Without a price there's still something to fill in, so the box stays up
-            if (sure != null && (sure.price > 0.0 || StoreNumbers.currentPrice(sure.itemNumber, priceBook, System.currentTimeMillis()) != null)) {
+            if (sure != null && (sure.price > 0.0 || StoreNumbers.currentPrice(sure.itemNumber, line.unit, priceBook, System.currentTimeMillis()) != null)) {
                 useLowesItem(line, sure)
             } else {
                 val rows = found.candidates.mapNotNull { c -> PriceBookMatcher.findByNumber(c.itemNumber, priceBook)?.let { c.itemNumber to it } }.toMap()
@@ -5768,7 +5769,8 @@ class JobSiteViewModel(
                     StoreNumbers.PriceFrom.TYPED -> "Lowe's #$number is on at $price."
                     StoreNumbers.PriceFrom.PRICE_BOOK -> "Lowe's #$number is on, with your Price Book's price."
                     StoreNumbers.PriceFrom.SEARCH -> "Lowe's #$number is on. Check the price against your store."
-                    StoreNumbers.PriceFrom.BEFORE -> "Lowe's #$number is on. Lowe's didn't show a price, so " +
+                    StoreNumbers.PriceFrom.BEFORE -> if (com.example.domain.UnitPrice.measured(put.line.unit)) "Lowe's #$number is on. This line is priced by the ${put.line.unit}, so its price stayed at $price."
+                    else "Lowe's #$number is on. Lowe's didn't show a price, so " +
                         if (put.line.unitMaterialCost > 0.0) "$price is not theirs. Check it." else "it still needs one."
                 }
             )

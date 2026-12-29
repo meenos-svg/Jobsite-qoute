@@ -2210,12 +2210,17 @@ internal fun EditableLineItemCard(
 ) {
     val item = calcLine.item
     val noNumber = StoreNumbers.noNumberLabel(item)
+    val byFoot = com.example.domain.UnitPrice.measured(item.unit)
     var expanded by remember(item.id) { mutableStateOf(false) }
     var unitMenuExpanded by remember(item.id) { mutableStateOf(false) }
     var qtyText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.qty)) }
     var wasteText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.wastePct)) }
     var costText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.unitMaterialCost)) }
     var laborText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.laborHours)) }
+
+    // The price it had when it was opened, to catch a gallon's price typed on a line priced by the sq ft
+    val openedAt = remember(item.id, item.unit) { item.unitMaterialCost }
+    fun wholePrice(price: Double) = com.example.domain.UnitPrice.looksWhole(price, item.unit, openedAt)
 
     // Keep text fields synchronized when external updates happen (e.g., Price Book refresh or detail dialog)
     LaunchedEffect(item.unitMaterialCost) {
@@ -2308,7 +2313,8 @@ internal fun EditableLineItemCard(
                         )
                     } else if (priceNotFromLowes != null) {
                         Text(
-                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. Put your store's price in Unit $ below.",
+                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. " +
+                                if (byFoot) "This line is priced by the ${item.unit}, so don't put a whole can, sheet or box price in Unit $." else "Put your store's price in Unit $ below.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("not_lowes_price_${item.id}")
@@ -2462,7 +2468,7 @@ internal fun EditableLineItemCard(
                             value = costText,
                             onValueChange = { next ->
                                 costText = next
-                                next.toDoubleOrNull()?.let { c ->
+                                next.toDoubleOrNull()?.takeUnless(::wholePrice)?.let { c ->
                                     onUpdateNumbers(item.qty, item.wastePct, c, item.laborHours)
                                 }
                             },
@@ -2478,6 +2484,15 @@ internal fun EditableLineItemCard(
                                 }
                             },
                             modifier = Modifier.weight(0.95f)
+                        )
+                    }
+
+                    costText.toDoubleOrNull()?.takeIf { wholePrice(it) && it != item.unitMaterialCost }?.let { typed ->
+                        Text(
+                            text = "Not saved. ${EstimateCalculator.formatCurrency(typed)} for every ${item.unit} would be ${EstimateCalculator.formatCurrency(typed * item.qty)}. Type the price for one ${item.unit}. If that is the price, put it in Details.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("whole_price_${item.id}")
                         )
                     }
 

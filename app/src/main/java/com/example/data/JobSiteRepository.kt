@@ -774,7 +774,7 @@ class JobSiteRepository(
             )
             // Google's price is newer than what the Price Book had, so an older Price Book price doesn't undo it
             if (googleDate != null && match != null && match.lastUpdated <= googleDate) continue
-            if (match != null && match.unitCost > 0.0 && (line.unitMaterialCost <= 0.0 || hasStoreNumber || line.matchedSkuCode == match.lowes_item_number)) {
+            if (match != null && match.unitCost > 0.0 && com.example.domain.UnitPrice.canTake(line, match) && (line.unitMaterialCost <= 0.0 || hasStoreNumber || line.matchedSkuCode == match.lowes_item_number)) {
                 // Saving a line that didn't change would still redraw every screen
                 val updated = line.copy(unitMaterialCost = match.unitCost, matchedSkuCode = match.lowes_item_number)
                 if (updated != line) updateLineItem(updated)
