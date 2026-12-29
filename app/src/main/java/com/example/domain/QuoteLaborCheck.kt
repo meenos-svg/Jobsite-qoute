@@ -1,0 +1,117 @@
+package com.example.domain
+
+import com.example.data.EstimateLineItemEntity
+import com.example.data.GlobalSettings
+import com.example.data.PriceBookItemEntity
+import com.example.data.StarterPriceBook
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.Locale
+
+/**
+ * The man-hours a quote pays for, looked over before it goes to the client. It never makes up how long work should take:
+ * it lays out the hours each line is priced at, and flags what doesn't agree with the contractor's own numbers.
+ */
+object QuoteLaborCheck {
+
+    /** One line's man-hours. [price] is what the client pays for its labor, markup included. */
+    data class Line(val item: EstimateLineItemEntity, val price: BigDecimal, val flags: List<String>) {
+        val hours: Double get() = item.laborHours
+
+        /** How fast the work has to go to fit the hours: "72 sq ft per man-hour" or "15 min per board". */
+        val pace: String? get() {
+            val unit = item.unit.trim().lowercase(Locale.US)
+            if (hours <= 0.0 || !item.qty.isFinite() || item.qty <= 0.0 || unit in TIME_UNITS) return null
+            if (unit in AREA_AND_LENGTH) return "${amount(item.qty / hours)} $unit per man-hour"
+            if (item.qty <= 1.0) return null
+            val each = hours / item.qty
+            val time = if (each >= 2.0) "${n(each)} hrs" else "${amount(each * 60)} min"
+            return if (unit.isEmpty() || unit == "each" || unit == "ea") "$time each" else "$time per $unit"
+        }
+    }
+
+    /**
+     * [lines] = every line with man-hours or something to flag. [crewCostPerHour] is what one worker costs for an hour,
+     * 0 until it's set. [rate] and [markupPct] are what the quote charges for an hour. [dump] = why the dump may not be paid for, null when nothing's torn out or a line covers it.
+     */
+    data class Result(val lines: List<Line>, val laborPrice: BigDecimal, val crewCostPerHour: Double, val dump: String? = null, val rate: Double = 0.0, val markupPct: Double = 0.0) {
+        val hours: Double get() = lines.sumOf { it.hours }
+        val flagged: List<Line> get() = lines.filter { it.flags.isNotEmpty() }
+        val knowsCost: Boolean get() = crewCostPerHour.isFinite() && crewCostPerHour > 0.0
+        val cost: BigDecimal get() = JobActuals.crewCost(hours, crewCostPerHour)
+        /** What the client pays for one man-hour, markup included. */
+        val chargedPerHour: Double get() = rate * (1.0 + markupPct / 100.0)
+        /** What's left of the labor price once the crew is paid. Overhead and profit come out of this. */
+        val left: BigDecimal get() = laborPrice.subtract(cost)
+        val losesMoney: Boolean get() = knowsCost && left.signum() < 0
+        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || losesMoney
+
+        /** The man-hours a labor price pays for at the crew cost. Past this the work costs more than it brings in. */
+        fun paysFor(price: BigDecimal): Double? =
+            if (knowsCost) price.divide(BigDecimal.valueOf(crewCostPerHour), 2, RoundingMode.DOWN).toDouble() else null
+    }
+
+    private val TIME_UNITS = setOf("hr", "hrs", "hour", "hours", "day", "days")
+    private val AREA_AND_LENGTH = setOf("sq ft", "sqft", "sf", "sq yd", "ln ft", "lf", "ft", "cu yd", "cu ft")
+
+    private val TEAR_OUT = Regex("""\b(demo|demolition|demolish|tear[- ]?(out|off)|dispos\w*|haul\w*|debris)\b""", RegexOption.IGNORE_CASE)
+    private val DUMP_COST = Regex("""\b(dispos\w*|dumpsters?|dump|roll[- ]?offs?|landfill|tipping|haul\w*|debris)\b""", RegexOption.IGNORE_CASE)
+    /** A kitchen disposal is an appliance, not a trip to the dump. */
+    private val KITCHEN_DISPOSAL = Regex("""\b((garbage|food waste|waste) dispos(al|er)s?|disposers?|insinkerator)\b""", RegexOption.IGNORE_CASE)
+
+    /** Hours this far under the Price Book's are flagged; closer than that is rounding. */
+    private const val SHORT = 0.9
+
+    /** Null when the quote has no lines. [reasons] = how each line's hours were figured, by line id. */
+    fun check(
+        items: List<EstimateLineItemEntity>,
+        rates: GlobalSettings,
+        priceBook: List<PriceBookItemEntity>,
+        reasons: Map<Long, LaborReason>,
+        crewCostPerHour: Double
+    ): Result? {
+        if (items.isEmpty()) return null
+        val calc = EstimateCalculator.calculate(items, rates)
+        val book = priceBook.associateBy { it.lowes_item_number }
+        // "Labor: framing, 12 hrs" pays for hanging the studs next to it, so those aren't missing labor
+        val laborLineFor = items.filter { it.laborHours > 0.0 && OldPrices.readsLikeLabor(it.itemName, it.unit) }.map { it.category.trim().lowercase(Locale.US) }.toSet()
+
+        val lines = calc.lines.map { line ->
+            val item = line.item.let { if (it.laborHours.isFinite() && it.laborHours > 0.0) it else it.copy(laborHours = 0.0) }
+            val flags = listOfNotNull(
+                noLabor(item, priceBook, laborLineFor),
+                underPriceBook(item, book[item.matchedSkuCode]),
+                reasons[item.id]?.takeIf { item.laborHours > 0.0 }?.explain(item.laborHours, item.qty)?.takeIf { it.check }?.text
+            )
+            Line(item, line.clientLaborTotal, flags)
+        }
+        return Result(lines.filter { it.hours > 0.0 || it.flags.isNotEmpty() }, calc.clientLaborTotal, crewCostPerHour, dump(items),
+            rates.effectiveHourlyLaborRate, rates.laborMarkupPct.coerceAtLeast(0.0))
+    }
+
+    private fun noLabor(item: EstimateLineItemEntity, priceBook: List<PriceBookItemEntity>, laborLineFor: Set<String>): String? {
+        if (item.laborHours > 0.0 || TaxRules.isNonTaxable(item)) return null
+        if (OldPrices.readsLikeLabor(item.itemName, item.unit)) return if (item.unitMaterialCost > 0.0) null else "No man-hours on it"
+        if (item.category.trim().lowercase(Locale.US) in laborLineFor) return null
+        return if (LaborDefaults.suggest(item.category, item.unit, item.itemName, priceBook).hours > 0.0) "No man-hours to install it" else null
+    }
+
+    /** Only against hours the contractor set: the app's own general numbers prove nothing about this crew. */
+    private fun underPriceBook(item: EstimateLineItemEntity, book: PriceBookItemEntity?): String? {
+        if (book == null || item.laborHours <= 0.0 || book.defaultLaborHrs <= 0.0) return null
+        if (LaborDefaults.isEstimate(book) || StarterPriceBook.NEVER_CHECKED in book.sourceNote) return null
+        if (!book.unit.trim().equals(item.unit.trim(), ignoreCase = true)) return null
+        val usual = book.defaultLaborHrs * item.qty
+        return if (item.laborHours < usual * SHORT) "Your Price Book has ${n(usual)} man-hours for ${n(item.qty)}" else null
+    }
+
+    private fun dump(items: List<EstimateLineItemEntity>): String? {
+        val names = items.filter { it.qty > 0.0 }.map { it to KITCHEN_DISPOSAL.replace(it.itemName, "") }
+        val tearOut = names.filter { (item, name) -> TEAR_OUT.containsMatchIn(name) || item.category.trim().equals("Demo", ignoreCase = true) }
+        if (tearOut.isEmpty() || names.any { (item, name) -> item.unitMaterialCost > 0.0 && DUMP_COST.containsMatchIn(name) }) return null
+        return "There's tear-out on this quote, but no line pays for a dumpster or dump fee."
+    }
+
+    private fun n(v: Double) = EstimateCalculator.formatDecimal(v)
+    private fun amount(v: Double) = if (v >= 10.0) Math.round(v).toString() else n(Math.round(v * 10) / 10.0)
+}

@@ -393,6 +393,9 @@ data class OldPriceWarning(
     val send: () -> Unit
 )
 
+/** A draft that's about to go out, with its man-hours to look over first; [send] carries on. */
+data class LaborWarning(val estimateId: Long, val quoteTitle: String, val check: com.example.domain.QuoteLaborCheck.Result, val key: Int, val send: () -> Unit)
+
 class JobSiteViewModel(
     private val repository: JobSiteRepository,
     private val aiService: GeminiAiService,
@@ -4117,10 +4120,11 @@ class JobSiteViewModel(
             }
             // Rooms from the walk-through it had to leave out, unless he typed the list himself
             val savedList = checked.roomPlan?.fromQuote == false || checked.floorPlan?.fromQuote == false
-            val result = if (savedList) checked else checked.copy(warnings = checked.warnings + com.example.domain.WalkSizes.missing(estimate.scopeNotes, kind))
+            val result = (if (savedList) checked else checked.copy(warnings = checked.warnings + com.example.domain.WalkSizes.missing(estimate.scopeNotes, kind)))
+                .copy(labor = laborCheck(estimate, lines))
             when {
                 auto && !result.hasFixes -> Unit
-                asKind == null && !auto && result.isClean -> _snackbarEvents.tryEmit("${result.kind.title}: nothing to fix.")
+                asKind == null && !auto && result.isClean && result.labor == null -> _snackbarEvents.tryEmit("${result.kind.title}: nothing to fix.")
                 else -> _deckCheck.value = result
             }
         }
@@ -5278,6 +5282,7 @@ class JobSiteViewModel(
     /**
      * Runs [send], unless this quote has missing prices, or is a draft with old ones: then the person fixes them,
      * refreshes, or sends anyway. A sent quote keeps the prices it went out with, so only missing ones count there.
+     * A quote that can still change then shows its man-hours to say yes to, once until something on it changes.
      */
     fun checkPricesThenSend(estimateId: Long, send: () -> Unit) {
         viewModelScope.launch {
@@ -5288,17 +5293,50 @@ class JobSiteViewModel(
                 EstimateStatus.PROPOSAL_SENT -> repository.getLineItemsSnapshot(estimateId).mapNotNull(OldPrices::missing)
                 else -> emptyList()
             }
+            val title = estimate?.projectTitle.orEmpty().ifBlank { "this quote" }
+            val labor = estimate?.takeIf { it.estimateStatus() == EstimateStatus.DRAFT || (it.estimateStatus() == EstimateStatus.PROPOSAL_SENT && _unlockedQuoteId.value == it.id) }
+                ?.let { laborCheck(it, repository.getLineItemsSnapshot(estimateId)) }
+            // The crew cost isn't part of it: saving that while the window is up must not make it ask again
+            val key = labor?.let { listOf(it.laborPrice, it.dump, it.lines.map { l -> listOf(l.item, l.flags) }).hashCode() } ?: 0
+            val sendAfterLabor: () -> Unit =
+                if (labor == null || laborOkayed[estimateId] == key) send else ({ _laborWarning.value = LaborWarning(estimateId, title, labor, key, send) })
             val (missing, old) = flags.partition { it.missing }
             fun words(list: List<OldPrices.Flag>) = list.map { "${it.line.itemName}: ${it.why}" }
-            if (flags.isEmpty()) send() else _oldPriceWarning.value = OldPriceWarning(
+            if (flags.isEmpty()) sendAfterLabor() else _oldPriceWarning.value = OldPriceWarning(
                 estimateId = estimateId,
-                quoteTitle = estimate?.projectTitle.orEmpty().ifBlank { "this quote" },
+                quoteTitle = title,
                 missing = words(missing),
                 old = words(old),
                 canRefresh = estimate?.takesPriceBookUpdates == true && flags.any { it.canLookUp },
-                send = send
+                send = sendAfterLabor
             )
         }
+    }
+
+    private val _laborWarning = MutableStateFlow<LaborWarning?>(null)
+    /** Set when a quote is about to go out and its man-hours haven't been looked over. */
+    val laborWarning: StateFlow<LaborWarning?> = _laborWarning.asStateFlow()
+
+    /** Quotes whose labor got a yes, with what was on them then, so printing and then sending doesn't ask twice. */
+    private val laborOkayed = mutableMapOf<Long, Int>()
+
+    private suspend fun laborCheck(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>) = com.example.domain.QuoteLaborCheck.check(
+        items = lines,
+        rates = estimate.ratesFor(repository.settingsFlow.first()),
+        priceBook = repository.getPriceBookSnapshot(),
+        reasons = repository.laborReasons.first(),
+        crewCostPerHour = repository.crewCostPerHourFlow.first()
+    )
+
+    fun dismissLaborWarning() {
+        _laborWarning.value = null
+    }
+
+    fun sendWithLabor() {
+        val warning = _laborWarning.value ?: return
+        _laborWarning.value = null
+        laborOkayed[warning.estimateId] = warning.key
+        warning.send()
     }
 
     fun dismissOldPriceWarning() {

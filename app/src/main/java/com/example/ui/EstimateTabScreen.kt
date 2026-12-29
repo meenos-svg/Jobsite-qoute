@@ -1596,7 +1596,9 @@ fun EstimateTabScreen(
         if (!showRefineQuote && blueprintAsk == null && !deckRulesEditing && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
             roofPlanEditing == null && floorPlanEditing == null && framePlanEditing == null && concretePlanEditing == null) {
             DeckCheckDialog(
-                result = result,
+                result = result.copy(labor = result.labor?.copy(crewCostPerHour = crewCostPerHour)),
+                showMoney = state.cloudSyncState.isAdmin,
+                onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
                 onEditPlan = { deckPlanEditing = result },

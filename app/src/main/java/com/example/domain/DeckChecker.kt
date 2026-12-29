@@ -29,6 +29,8 @@ data class DeckCheckResult(
     val floorPlan: FloorPlan? = null,
     val framePlan: FramePlan? = null,
     val concretePlan: ConcretePlan? = null,
+    /** The quote's man-hours, shown with every kind of check. */
+    val labor: QuoteLaborCheck.Result? = null,
     /** Which check made this: the window shows that check's plan. */
     val kind: CheckKind = CheckKind.DECK
 ) {

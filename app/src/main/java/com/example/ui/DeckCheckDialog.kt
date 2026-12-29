@@ -34,7 +34,9 @@ fun DeckCheckDialog(
     onEditConcrete: () -> Unit = {},
     onBlueprint: (() -> Unit)? = null,
     onEditRules: (() -> Unit)? = null,
-    onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null
+    onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null,
+    showMoney: Boolean = false,
+    onSetCrewCost: (Double) -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onClose,
@@ -44,6 +46,10 @@ fun DeckCheckDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                result.labor?.let {
+                    LaborCheckSection(it, showMoney, onSetCrewCost)
+                    androidx.compose.material3.HorizontalDivider()
+                }
                 if (onCheckAs != null) {
                     Text("Check as", style = MaterialTheme.typography.labelMedium)
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
