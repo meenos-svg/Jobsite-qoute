@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>JobSite Clock</title>
+  <meta name="description" content="Clock in and out of your job">
+  <meta name="theme-color" content="#1e293b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Clock">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="clock.css">
+</head>
+<body>
+  <header><span class="logo" aria-hidden="true">▲</span><span id="companyName">JobSite Clock</span><button id="signOutBtn" class="link" hidden>Sign out</button></header>
+  <p id="offline" role="status" hidden>No signal. You can still clock in and out. It sends when you're back.</p>
+  <main id="app"><p class="center">Loading…</p></main>
+  <dialog id="ask"></dialog>
+  <div id="toast" role="status"></div>
+  <script type="module" src="clock.js"></script>
+</body>
+</html>

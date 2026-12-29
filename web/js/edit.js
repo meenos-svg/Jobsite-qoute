@@ -205,6 +205,29 @@ export function makeWriter(db, ctx) {
       return { client: saved, estPatches };
     },
 
+    /** Hours typed in for a worker (admins). */
+    async addLabor(fields) {
+      const localId = newLocalId();
+      const docId = `lab_${localId}`;
+      const entry = {
+        companyId: ctx.companyId, localId, ...fields, workerName: fields.workerName.trim().slice(0, 120), note: fields.note.slice(0, 500), clientUpdatedAtMs: Date.now(),
+      };
+      await setDoc(doc(db, ...companyPath(), 'laborEntries', docId), { ...entry, createdAt: serverTimestamp(), ...actor() });
+      return { _id: docId, ...entry };
+    },
+
+    async saveLabor(entry, fields) {
+      const patch = { ...fields, note: fields.note.slice(0, 500), clientUpdatedAtMs: Date.now() };
+      await updateDoc(doc(db, ...companyPath(), 'laborEntries', entry._id), {
+        ...patch, breakMinutes: patch.breakMinutes > 0 ? patch.breakMinutes : deleteField(), ...actor(),
+      });
+      return patch;
+    },
+
+    async deleteLabor(entry) {
+      await deleteDoc(doc(db, ...companyPath(), 'laborEntries', entry._id));
+    },
+
     async deleteClient(client) {
       await deleteDoc(doc(db, ...companyPath(), 'clients', client._id));
     },

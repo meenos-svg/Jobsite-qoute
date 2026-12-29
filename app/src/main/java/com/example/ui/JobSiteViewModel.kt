@@ -105,6 +105,7 @@ import com.example.domain.StagedScopeReviewItem
 import com.example.domain.TemplateApplyMode
 import com.example.domain.TrainingNotesExporter
 import com.example.domain.WeatherDelayAssessment
+import com.example.domain.WorkerHours
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 import kotlinx.coroutines.Job
@@ -5710,6 +5711,33 @@ class JobSiteViewModel(
             cloudSyncCoordinator?.pushLaborEntryNow(entry)
             _snackbarEvents.tryEmit("Added ${String.format(Locale.US, "%.2f", entry.hours(now))} hrs.")
         }
+    }
+
+    /** Admins type in a day's hours for someone, account or not. [dayStartMs] is that day's midnight. Returns what's wrong, or null. */
+    fun addWorkerHours(estimateId: Long, workerUid: String, workerName: String, dayStartMs: Long, hours: Double, note: String): String? {
+        val isMine = workerUid == currentLaborWorkerUid()
+        if (!isMine && !requireAdminPermission("add other people's time")) return "Only admins can add other people's time."
+        val name = workerName.trim().take(120)
+        if (name.isBlank()) return "Enter the worker's name."
+        val now = System.currentTimeMillis()
+        val (start, end) = WorkerHours.typedSpan(dayStartMs, hours, now)
+            ?: return "That's more hours than the day has had so far."
+        val entry = LaborEntryEntity(
+            estimateId = estimateId,
+            workerUid = workerUid,
+            workerName = name,
+            startedAt = start,
+            endedAt = end,
+            note = note.trim().ifBlank { WorkerHours.ADDED_NOTE }.take(500),
+            updatedAt = now
+        )
+        viewModelScope.launch {
+            repository.upsertLaborEntry(entry)
+            if (!isMine) repository.unsentHours.add(entry.id)
+            cloudSyncCoordinator?.pushLaborEntryNow(entry)
+            _snackbarEvents.tryEmit("Added ${String.format(Locale.US, "%.2f", hours)} hrs for $name.")
+        }
+        return null
     }
 
     private fun punchProblem(startMs: Long, endMs: Long?, breakMinutes: Int, now: Long): String? = when {

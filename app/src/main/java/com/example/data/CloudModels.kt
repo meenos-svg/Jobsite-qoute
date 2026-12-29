@@ -1361,6 +1361,32 @@ data class CloudLaborEntry(
     }
 }
 
+/**
+ * When and where a punch on the crew's clock-in page was made: `/companies/{companyId}/clockPunches/{lab_<id>_in|out}`.
+ * Workers write their own and nobody can change one. Only admins can read them; the phone app never writes them.
+ */
+data class CloudClockPunch(
+    @DocumentId val id: String = "",
+    val workerUid: String = "",
+    val laborLocalId: Long = 0L,
+    val estimateLocalId: Long = 0L,
+    val kind: String = "",
+    val atMs: Long = 0L,
+    val gps: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val address: String = "",
+    val jobMiles: Double? = null,
+    val reason: String = "",
+    /** The server's time, so a phone with its clock turned back shows up. */
+    val createdAt: Timestamp? = null
+) {
+    companion object {
+        /** Two or three months for a crew of five. */
+        const val LIMIT = 1000
+    }
+}
+
 private fun Double.safeMoney(): Double = if (isFinite()) coerceIn(0.0, 100_000_000.0) else 0.0
 
 /** Meeting / appointment, stored under `/companies/{companyId}/calendarEvents/{evt_<id>}` (all members). */

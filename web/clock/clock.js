@@ -1,0 +1,334 @@
+// JobSite Clock: the crew's clock-in page. Writes the same laborEntries the phone app and office page read, plus a
+// clockPunches record of when and where each punch was made, which the Firestore rules don't let a worker change.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {
+  getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where, onSnapshot,
+  setDoc, updateDoc, serverTimestamp, deleteField,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { firebaseConfig, FIRESTORE_DB_ID } from '../js/config.js';
+import { joinCompanyWithInvite, newLocalId } from '../js/edit.js';
+import { laborHours } from '../js/calc.js';
+import { weekStart, siteCheck, formatMiles } from '../js/hours.js';
+import { whereAmI, addressAt, placeOf } from './places.js';
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+// Kept on the phone: with no signal the page still opens, and punches wait here until they can be sent
+const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }, FIRESTORE_DB_ID);
+
+const $app = document.getElementById('app');
+const $ask = document.getElementById('ask');
+const TASKS = ['Demo', 'Framing', 'Drywall', 'Plumbing', 'Electrical', 'Paint', 'Flooring', 'Tile', 'Roofing', 'Siding', 'Cleanup', 'Material pickup', 'Travel', 'Other'];
+const DRAFT = 'jobsiteClockDraft';
+const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, entries: null, unsent: false, busy: '', error: '', pickedJob: null };
+let stops = [];
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const jobTitle = (j) => j?.projectTitle || j?.jobAddress || 'Job';
+const time = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const day = (ms) => new Date(ms).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const running = () => (S.entries || []).find((e) => !(e.endedAtMs > 0)) || null;
+const draft = () => { try { return JSON.parse(localStorage.getItem(DRAFT)) || {}; } catch { return {}; } };
+const saveDraft = (patch) => { try { localStorage.setItem(DRAFT, JSON.stringify({ ...draft(), ...patch })); } catch { /* only a convenience */ } };
+
+let toastTimer;
+function toast(text) {
+  const t = document.getElementById('toast');
+  t.textContent = text; t.className = 'on';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = ''; }, 5000);
+}
+
+function problemText(err) {
+  const code = String(err?.code || '');
+  if (code.includes('permission-denied')) return 'The office hasn\'t let this account in. Ask them to check the Team list.';
+  if (code.includes('popup-closed') || code.includes('cancelled-popup')) return 'Sign-in was closed before it finished. Try again.';
+  if (code.includes('popup-blocked')) return 'The phone blocked the sign-in window. Allow pop-ups for this page, then try again.';
+  if (code.includes('network') || code.includes('unavailable')) return 'No signal. Try again when you\'re back online.';
+  return err?.message || 'Something went wrong. Try again.';
+}
+
+// ---------------- data ----------------
+function listen(user) {
+  stops.forEach((stop) => stop());
+  stops = [];
+  Object.assign(S, { user, ready: true, profile: undefined, company: null, jobs: null, entries: null, unsent: false, error: '', pickedJob: null });
+  render();
+  if (!user) return;
+  let companyId = null;
+  const fail = (err) => { S.error = problemText(err); render(); };
+  stops.push(onSnapshot(doc(db, 'users', user.uid), (snap) => {
+    // Offline and never opened before: wait for the real answer before saying they're not in a company
+    if (!snap.exists() && snap.metadata.fromCache) return;
+    S.profile = snap.data() || null;
+    const cid = S.profile?.companyId || '';
+    if (cid && cid !== companyId) { companyId = cid; listenCompany(cid, user.uid, fail); }
+    render();
+  }, fail));
+}
+
+function listenCompany(cid, uid, fail) {
+  const col = (name) => collection(db, 'companies', cid, name);
+  stops.push(
+    onSnapshot(doc(db, 'companies', cid), (s) => { S.company = s.data() || null; render(); }, () => {}),
+    onSnapshot(query(col('estimates'), where('status', 'in', ['won_in_progress', 'accepted'])), (snap) => {
+      S.jobs = snap.docs.map((d) => d.data()).filter((j) => !j.archived && j.localId >= 1)
+        .sort((a, b) => jobTitle(a).localeCompare(jobTitle(b)));
+      render();
+    }, fail),
+    onSnapshot(query(col('laborEntries'), where('workerUid', '==', uid)), { includeMetadataChanges: true }, (snap) => {
+      S.entries = snap.docs.map((d) => ({ _id: d.id, ...d.data() })).sort((a, b) => b.startedAtMs - a.startedAtMs);
+      S.unsent = snap.metadata.hasPendingWrites;
+      render();
+    }, fail),
+  );
+}
+
+/**
+ * Saves without waiting for the office: with no signal Firestore keeps it on the phone and sends it later, and the
+ * returned promise only settles then.
+ */
+function send(write, onRefused) {
+  write.catch((err) => { console.error(err); onRefused?.(err); });
+}
+
+function savePunch(kind, entry, atMs, place, reason) {
+  const id = `lab_${entry.localId}_${kind}`;
+  const at = place.gps === 'ok'
+    ? { lat: place.lat, lng: place.lng, accuracyM: place.accuracyM, address: place.address || '', ...(place.miles != null ? { jobMiles: Math.round(place.miles * 100) / 100 } : {}) }
+    : {};
+  send(setDoc(doc(db, 'companies', S.profile.companyId, 'clockPunches', id), {
+    companyId: S.profile.companyId, workerUid: S.user.uid, laborLocalId: entry.localId, estimateLocalId: entry.estimateLocalId,
+    kind, atMs, gps: place.gps, reason: reason.slice(0, 300), createdAt: serverTimestamp(), ...at,
+  }));
+}
+
+// ---------------- the questions ----------------
+/** Shows a question and waits for a choice. A choice with ask: true needs a few words typed first. Resolves null on Cancel. */
+function question(title, text, choices) {
+  return new Promise((done) => {
+    $ask.innerHTML = `<h1>${esc(title)}</h1><p>${esc(text)}</p><div class="choices">
+      ${choices.map((c, i) => `<button class="plain" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
+      <form hidden><label class="field">Tell the office what's going on<textarea rows="3" maxlength="280" required></textarea></label>
+      <button class="big">Send and continue</button></form>
+      <button class="link" data-cancel>Cancel</button>`;
+    const finish = (v) => { $ask.oncancel = null; $ask.close(); done(v); };
+    const form = $ask.querySelector('form');
+    $ask.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
+      const c = choices[b.dataset.i];
+      if (!c.ask) { finish(c); return; }
+      $ask.querySelector('.choices').hidden = true;
+      form.hidden = false;
+      form.querySelector('textarea').focus();
+    }));
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const typed = form.querySelector('textarea').value.trim();
+      if (typed) finish({ reason: typed });
+    });
+    $ask.querySelector('[data-cancel]').addEventListener('click', () => finish(null));
+    $ask.oncancel = (ev) => { ev.preventDefault(); finish(null); };
+    $ask.showModal();
+  });
+}
+
+const OTHER = { label: 'Something else', ask: true };
+const said = (reason) => ({ label: reason, reason });
+
+/** Finds the phone and compares it with the job. Returns { place, reason }, or null when they backed out. */
+async function checkPlace(kind, job) {
+  for (;;) {
+    S.busy = 'Checking where you are…'; render();
+    // eslint-disable-next-line no-await-in-loop
+    const here = await whereAmI();
+    if (here.gps !== 'ok') {
+      S.busy = 'Waiting on your answer…'; render();
+      const blocked = here.gps === 'denied';
+      // eslint-disable-next-line no-await-in-loop
+      const answer = await question(
+        blocked ? 'Location is blocked' : 'Can\'t find your location',
+        blocked ? 'Turn on location for this page in your phone\'s settings, then try again. You can go on without it, but the office will see that.'
+          : 'This can happen in a basement or with no signal. Step outside and try again, or go on without it. The office will see that.',
+        [{ label: 'Try again', retry: true }, said(blocked ? 'I can\'t turn location on' : 'No GPS where I\'m working'), OTHER],
+      );
+      if (!answer) return null;
+      if (answer.retry) continue;
+      return { place: here, reason: answer.reason };
+    }
+    // eslint-disable-next-line no-await-in-loop
+    const [address, site] = await Promise.all([addressAt(here), placeOf(job?.jobAddress)]);
+    const { miles, away } = siteCheck(here, site);
+    const place = { ...here, address, miles };
+    if (!away) return { place, reason: '' };
+    S.busy = 'Waiting on your answer…'; render();
+    // eslint-disable-next-line no-await-in-loop
+    const answer = await question(
+      'You\'re not at the job',
+      `${address ? `Your phone is at ${address}. That's` : 'Your phone is'} ${formatMiles(miles)} from ${jobTitle(job)}${job.jobAddress ? ` (${job.jobAddress})` : ''}. What's going on?`,
+      [
+        ...(kind === 'in' ? [{ label: 'Wrong job. Let me pick again', wrong: true }] : [said('I left the job before clocking out')]),
+        said('Picking up materials'), said('Working somewhere else for this job'), said('The job\'s address is wrong'), OTHER,
+      ],
+    );
+    if (!answer || answer.wrong) return null;
+    return { place, reason: answer.reason };
+  }
+}
+
+// ---------------- clocking ----------------
+async function clockIn(job, task) {
+  if (S.busy || running()) return;
+  const atMs = Date.now();
+  try {
+    const checked = await checkPlace('in', job);
+    if (!checked || running()) return;
+    const localId = newLocalId();
+    const entry = {
+      companyId: S.profile.companyId, updatedByUid: S.user.uid, localId, estimateLocalId: job.localId, workerUid: S.user.uid,
+      workerName: (S.profile.displayName || S.user.displayName || S.user.email || 'Crew').trim().slice(0, 120),
+      startedAtMs: atMs, endedAtMs: 0, note: task, clientUpdatedAtMs: Date.now(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    };
+    send(setDoc(doc(db, 'companies', S.profile.companyId, 'laborEntries', `lab_${localId}`), entry),
+      (err) => toast(`Clock in didn't save. ${problemText(err)}`));
+    savePunch('in', entry, atMs, checked.place, checked.reason);
+    saveDraft({ details: '', lunch: 0, id: localId });
+    toast(`Clocked in at ${time(atMs)}.`);
+  } finally { S.busy = ''; render(); }
+}
+
+async function clockOut(entry) {
+  if (S.busy) return;
+  const atMs = Date.now();
+  const { details = '', lunch = 0 } = draft().id === entry.localId ? draft() : {};
+  if (lunch * 60000 >= atMs - entry.startedAtMs && lunch > 0) { toast('Lunch is longer than the time you\'ve been on the clock.'); return; }
+  try {
+    const job = (S.jobs || []).find((j) => j.localId === entry.estimateLocalId);
+    const checked = await checkPlace('out', job);
+    if (!checked) return;
+    // Same shape the phone app reads: the task, then what was done
+    const task = String(entry.note || '').split(' — ')[0].trim();
+    const note = [task, details.trim()].filter(Boolean).join(' — ').slice(0, 500);
+    send(updateDoc(doc(db, 'companies', S.profile.companyId, 'laborEntries', entry._id), {
+      endedAtMs: Math.max(atMs, entry.startedAtMs), note, breakMinutes: lunch > 0 ? lunch : deleteField(),
+      updatedByUid: S.user.uid, clientUpdatedAtMs: Date.now(), updatedAt: serverTimestamp(),
+    }), (err) => toast(`Clock out didn't save. ${problemText(err)}`));
+    savePunch('out', entry, atMs, checked.place, checked.reason);
+    saveDraft({ details: '', lunch: 0, id: 0 });
+    toast(`Clocked out at ${time(atMs)}.`);
+  } finally { S.busy = ''; render(); }
+}
+
+// ---------------- screens ----------------
+const signInHtml = () => `<div class="center"><h1>Clock in to your job</h1>
+  <p>Sign in with your Google account. The first time, you'll need the code from the office.</p>
+  <button class="big" id="signIn">Sign in with Google</button><p class="err" id="err" role="alert"></p></div>`;
+
+const joinHtml = () => `<h1>Join your crew</h1><p>Signed in as ${esc(S.user.email || S.user.displayName)}.</p>
+  <form id="join"><label class="field">6-character code from the office
+  <input type="text" id="inviteCode" maxlength="8" autocomplete="off" autocapitalize="characters" required></label>
+  <button class="big">Join</button><p class="err" id="err" role="alert"></p></form>`;
+
+function weekHtml() {
+  const start = weekStart(Date.now());
+  const mine = S.entries.filter((e) => e.startedAtMs >= start && e.endedAtMs > 0);
+  if (!mine.length) return '<h2>My week</h2><p class="muted">No finished hours yet this week.</p>';
+  const title = (id) => jobTitle((S.jobs || []).find((j) => j.localId === id));
+  return `<h2>My week</h2><table>${mine.map((e) => `<tr><td>${day(e.startedAtMs)}, ${time(e.startedAtMs)} to ${time(e.endedAtMs)}
+      <div class="muted">${esc(title(e.estimateLocalId))}${e.breakMinutes ? `, ${e.breakMinutes} min lunch` : ''}</div></td><td>${laborHours(e).toFixed(2)} h</td></tr>`).join('')}
+    <tr class="total"><td>Total since Sunday</td><td>${mine.reduce((a, e) => a + laborHours(e), 0).toFixed(2)} h</td></tr></table>`;
+}
+
+function onClockHtml(entry) {
+  const job = (S.jobs || []).find((j) => j.localId === entry.estimateLocalId);
+  const d = draft().id === entry.localId ? draft() : {};
+  return `<p class="muted">On the clock since ${day(entry.startedAtMs)}, ${time(entry.startedAtMs)}</p>
+    <h1>${esc(jobTitle(job))}</h1>${job?.jobAddress ? `<p class="muted">${esc(job.jobAddress)}</p>` : ''}
+    <div class="timer" id="timer" role="timer"></div>
+    <label class="field">Details: what did you get done?<textarea id="details" rows="4" maxlength="400">${esc(d.details || '')}</textarea></label>
+    <label class="field">Unpaid lunch<select id="lunch">${[[0, 'No lunch'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour']]
+      .map(([v, l]) => `<option value="${v}" ${v === (d.lunch || 0) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <button class="big stop" id="out" ${S.busy ? 'disabled' : ''}>${esc(S.busy || 'Clock out')}</button>`;
+}
+
+function offClockHtml() {
+  if (!S.jobs.length) return '<h1>No jobs to clock into</h1><p>Jobs show up here once the office marks them Won. Ask them to check.</p>';
+  return `<h1>Which job are you at?</h1><fieldset class="jobs" ${S.busy ? 'disabled' : ''}>${S.jobs.map((j) => `<label class="job">
+      <input type="radio" name="job" value="${j.localId}" ${S.pickedJob === j.localId ? 'checked' : ''}>
+      <span><strong>${esc(jobTitle(j))}</strong><small>${esc(j.jobAddress || 'No address on this job')}</small></span></label>`).join('')}</fieldset>
+    <label class="field">What kind of work? (optional)<select id="task"><option value="">Pick one</option>${TASKS.map((t) => `<option ${draft().task === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <button class="big" id="in" ${S.busy || !S.pickedJob ? 'disabled' : ''}>${esc(S.busy || 'Clock in')}</button>
+    <p class="muted" style="margin-top:12px">Your location is saved when you clock in and when you clock out, and at no other time.</p>`;
+}
+
+function render() {
+  document.getElementById('offline').hidden = navigator.onLine;
+  document.getElementById('signOutBtn').hidden = !S.user;
+  document.getElementById('companyName').textContent = S.company?.name || 'JobSite Clock';
+  if (!S.ready) return;
+  // Typing in a box shouldn't lose its place when the office's data moves underneath
+  const active = document.activeElement?.id === 'details' ? document.activeElement : null;
+  const caret = active ? [active.selectionStart, active.selectionEnd] : null;
+  if (document.activeElement?.id === 'inviteCode' && S.profile === null) return;
+  if (!S.user) $app.innerHTML = signInHtml();
+  else if (S.error) $app.innerHTML = `<p class="err">${esc(S.error)}</p><button class="big" id="reload">Try again</button>`;
+  else if (S.profile !== undefined && !S.profile?.companyId) $app.innerHTML = joinHtml();
+  else if (!S.profile || !S.entries || !S.jobs) $app.innerHTML = `<p class="center">${navigator.onLine ? 'Loading…' : 'Open this once with signal so it can load your jobs.'}</p>`;
+  else {
+    const entry = running();
+    $app.innerHTML = `${entry ? onClockHtml(entry) : offClockHtml()}
+      ${S.unsent ? '<p class="muted" role="status">Saved on this phone. Not sent to the office yet.</p>' : ''}${weekHtml()}
+      <p class="muted" style="margin-top:20px">Forgot to clock in or out? Tell the office and they'll fix it.<br>Addresses © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>`;
+  }
+  if (caret) { const box = document.getElementById('details'); box?.focus({ preventScroll: true }); box?.setSelectionRange(...caret); }
+  tick();
+}
+
+function tick() {
+  const el = document.getElementById('timer');
+  const entry = running();
+  if (!el || !entry) return;
+  const s = Math.max(0, Math.floor((Date.now() - entry.startedAtMs) / 1000));
+  el.textContent = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+}
+setInterval(tick, 1000);
+
+$app.addEventListener('click', async (ev) => {
+  const id = ev.target.closest('button')?.id;
+  if (id === 'signIn') {
+    try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (err) { const e = document.getElementById('err'); if (e) e.textContent = problemText(err); }
+  } else if (id === 'reload') location.reload();
+  else if (id === 'in') {
+    const job = S.jobs.find((j) => j.localId === S.pickedJob);
+    if (job) clockIn(job, document.getElementById('task').value);
+  } else if (id === 'out') { const entry = running(); if (entry) clockOut(entry); }
+});
+$app.addEventListener('change', (ev) => {
+  if (ev.target.name === 'job') {
+    S.pickedJob = Number(ev.target.value);
+    document.getElementById('in').disabled = false;
+    // Looked up now so it's on the phone if the signal drops before they clock in
+    placeOf(S.jobs.find((j) => j.localId === S.pickedJob)?.jobAddress);
+  } else if (ev.target.id === 'lunch') saveDraft({ lunch: Number(ev.target.value), id: running()?.localId });
+  else if (ev.target.id === 'task') saveDraft({ task: ev.target.value });
+});
+$app.addEventListener('input', (ev) => { if (ev.target.id === 'details') saveDraft({ details: ev.target.value, id: running()?.localId }); });
+$app.addEventListener('submit', async (ev) => {
+  if (ev.target.id !== 'join') return;
+  ev.preventDefault();
+  const btn = ev.target.querySelector('button');
+  btn.disabled = true;
+  try { await joinCompanyWithInvite(db, S.user, document.getElementById('inviteCode').value); listen(S.user); } catch (err) {
+    document.getElementById('err').textContent = problemText(err); btn.disabled = false;
+  }
+});
+document.getElementById('signOutBtn').addEventListener('click', () => {
+  if (S.unsent && !confirm('Some hours haven\'t been sent to the office yet. Sign out anyway?')) return;
+  signOut(auth);
+});
+window.addEventListener('online', render);
+window.addEventListener('offline', render);
+onAuthStateChanged(auth, listen);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((err) => console.warn(err));

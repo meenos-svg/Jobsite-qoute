@@ -12,6 +12,7 @@ import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
   D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice, itemNumberToSave,
 } from './calc.js';
+import { weekStart, dayStarts, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, ADDED_NOTE } from './hours.js';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -27,7 +28,7 @@ const unlockedSent = new Set();
 
 const S = {
   user: null, profile: null, companyId: '', company: null, settings: settingsFromCompany({}), isAdmin: false,
-  members: [], clients: [], estimates: [], lineItems: {}, receipts: [], changeOrders: [], labor: [], invoices: [], events: [],
+  members: [], clients: [], estimates: [], lineItems: {}, receipts: [], changeOrders: [], labor: [], punches: [], invoices: [], events: [],
   billing: {}, crewCostPerHour: 0, loaded: false, loadError: '', warnings: [],
 };
 
@@ -91,7 +92,7 @@ async function loadAll() {
     S.company = compSnap.exists() ? compSnap.data() : {};
     S.settings = settingsFromCompany(S.company);
 
-    const [members, clients, estimates, receipts, changeOrders, labor, invoices, billing, events] = await Promise.all([
+    const [members, clients, estimates, receipts, changeOrders, labor, invoices, billing, events, punches] = await Promise.all([
       safeList(['companies', cid, 'members'], 'Team'),
       safeList(['companies', cid, 'clients'], 'Clients'),
       safeList(['companies', cid, 'estimates'], 'Estimates'),
@@ -101,11 +102,12 @@ async function loadAll() {
       S.isAdmin ? safeList(['companies', cid, 'invoices'], 'Invoices', true) : [],
       S.isAdmin ? safeList(['companies', cid, 'billing'], 'Billing', true) : [],
       safeList(['companies', cid, 'calendarEvents'], 'Calendar'),
+      S.isAdmin ? safeList(['companies', cid, 'clockPunches'], 'Clock-in locations') : [],
     ]);
     S.members = members;
     S.clients = clients.filter((c) => c.localId >= 1);
     S.estimates = estimates.filter((e) => e.localId >= 1);
-    S.receipts = receipts; S.changeOrders = changeOrders; S.labor = labor; S.invoices = invoices; S.events = events;
+    S.receipts = receipts; S.changeOrders = changeOrders; S.labor = labor; S.invoices = invoices; S.events = events; S.punches = punches;
     S.billing = {}; S.crewCostPerHour = 0;
     billing.forEach((b) => {
       if (b._id === 'settings') S.crewCostPerHour = Number(b.crewCostPerHour) || 0;
@@ -571,6 +573,173 @@ function renderCalendar(params) {
       <span class="cal-key cal-stale"></span> Sent quote goes stale. Add or move things in the phone app.</div>`;
 }
 
+// ---------------- worker hours ----------------
+const jobName = (id) => { const e = S.estimates.find((x) => x.localId === id); return e ? title(e) : 'Deleted job'; };
+const hoursWeek = (params) => {
+  const picked = Date.parse(`${params.get('week') || ''}T12:00`);
+  return weekStart(Number.isFinite(picked) ? picked : Date.now());
+};
+/** Crew see their own hours; admins see everyone's. */
+const visibleLabor = () => (S.isAdmin ? S.labor : S.labor.filter((l) => l.workerUid === S.user.uid));
+const shortDay = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const clockTime = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+function punchNotesHtml(l) {
+  if (!S.punches.length) return '';
+  return punchNotes(l, S.punches).map((n) => `<div class="small ${n.warn ? 'neg' : 'muted'}">${n.warn ? '⚠ ' : ''}${esc(n.text)}${
+    n.point ? ` <a href="https://www.google.com/maps/search/?api=1&query=${n.point.lat},${n.point.lng}" target="_blank" rel="noopener">Map</a>` : ''}</div>`).join('');
+}
+
+/** Every finished hour on the job next to the hours in its quote (approved change orders included). */
+function jobHoursRow(id, thisWeek) {
+  const e = S.estimates.find((x) => x.localId === id);
+  const soFar = S.labor.filter((l) => l.estimateLocalId === id && l.endedAtMs > 0).reduce((a, l) => a + laborHours(l), 0);
+  const { calc, co } = e ? estimateTotals(e) : {};
+  const quoted = e ? calc.totalLaborHours + co.approvedLaborHoursDelta : 0;
+  const left = quoted - soFar;
+  return `<tr class="click" data-href="#/job/${id}"><td>${esc(jobName(id))}</td><td class="num">${thisWeek.toFixed(2)}</td><td class="num">${soFar.toFixed(2)}</td>
+    <td class="num">${quoted > 0 ? quoted.toFixed(2) : '<span class="muted">none</span>'}</td>
+    <td class="num ${quoted > 0 && left < 0 ? 'neg' : ''}">${quoted > 0 ? (left < 0 ? `${(-left).toFixed(2)} over` : left.toFixed(2)) : ''}</td></tr>`;
+}
+
+function renderHours(params) {
+  const start = hoursWeek(params);
+  const days = dayStarts(start);
+  const week = weekHours(visibleLabor(), start, jobName);
+  const h = (v) => (v > 0 ? v.toFixed(2) : '<span class="muted">0</span>');
+  const thisWeek = weekStart(Date.now());
+  const rows = week.map((w) => `<tr class="section"><td>${esc(w.name)}${w.running ? `<div class="small muted">On the clock since ${shortDay(w.running.startedAtMs)}, ${clockTime(w.running.startedAtMs)} at ${esc(jobName(w.running.estimateLocalId))}</div>` : ''}</td>
+      ${days.slice(0, 7).map((_, i) => `<td class="num">${h(w.jobs.reduce((a, j) => a + j.days[i], 0))}</td>`).join('')}<td class="num">${w.total.toFixed(2)}</td></tr>
+    ${w.jobs.map((j) => `<tr class="click" data-href="#/job/${j.jobId}"><td>${esc(j.title)}</td>${j.days.map((d) => `<td class="num">${h(d)}</td>`).join('')}<td class="num"><strong>${j.total.toFixed(2)}</strong></td></tr>`).join('')}`).join('');
+  const jobs = {};
+  week.forEach((w) => w.jobs.forEach((j) => { jobs[j.jobId] = (jobs[j.jobId] || 0) + j.total; }));
+  const total = week.reduce((a, w) => a + w.total, 0);
+  const punches = visibleLabor().filter((l) => l.startedAtMs >= days[0] && l.startedAtMs < days[7]).sort((a, b) => b.startedAtMs - a.startedAtMs);
+  return `
+    ${warningsHtml()}
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="grow" style="margin:0;font-size:22px">${S.isAdmin ? 'Worker hours' : 'My hours'}: ${shortDay(days[0])} to ${shortDay(days[6])}</h1>
+      <a class="btn no-print" href="#/hours?week=${dayKey(weekStart(start, -1))}" aria-label="Week before">‹</a>
+      <a class="btn no-print" href="#/hours">This week</a>
+      ${start < thisWeek ? `<a class="btn no-print" href="#/hours?week=${dayKey(weekStart(start, 1))}" aria-label="Week after">›</a>` : ''}
+    </div>
+    <div class="row no-print" style="margin-bottom:12px">
+      ${S.isAdmin ? '<button data-hours-action="add">+ Add hours for a worker</button>' : ''}
+      ${total ? '<button class="ghost" data-hours-action="csv">Download spreadsheet</button><button class="ghost" data-hours-action="print">Print</button>' : ''}
+      ${S.isAdmin ? '<button class="ghost" data-hours-action="link">Copy the crew\'s clock-in link</button>' : ''}
+    </div>
+    <div class="card" style="padding:4px 8px;overflow-x:auto">
+      ${week.length ? `<table><thead><tr><th>Worker and job</th>${days.slice(0, 7).map((d) => `<th class="num">${new Date(d).toLocaleDateString('en-US', { weekday: 'short' })} ${new Date(d).getDate()}</th>`).join('')}<th class="num">Total</th></tr></thead>
+        <tbody>${rows}<tr><td><strong>All hours</strong></td><td colspan="7"></td><td class="num"><strong>${total.toFixed(2)}</strong></td></tr></tbody></table>`
+        : '<div class="center muted">No hours this week.</div>'}
+    </div>
+    ${S.isAdmin && total ? `<div class="card" style="overflow-x:auto"><h2>Hours against the quote</h2><table><thead><tr><th>Job</th><th class="num">This week</th><th class="num">So far</th><th class="num">Quoted</th><th class="num">Left</th></tr></thead>
+      <tbody>${Object.entries(jobs).sort((a, b) => b[1] - a[1]).map(([id, v]) => jobHoursRow(Number(id), v)).join('')}</tbody></table></div>` : ''}
+    ${punches.length ? `<div class="card no-print"><h2>Every punch</h2>${S.isAdmin ? '<div class="muted small" style="margin-bottom:6px">Click one to fix it.</div>' : ''}
+      <table>${punches.map((l) => `<tr ${S.isAdmin ? `class="click" data-hours-action="edit" data-id="${esc(l._id)}"` : ''}>
+        <td><strong>${esc(l.workerName || 'Crew')}</strong><div class="small">${shortDay(l.startedAtMs)}, ${clockTime(l.startedAtMs)} to ${l.endedAtMs > 0 ? clockTime(l.endedAtMs) : 'now'}${l.breakMinutes ? `, ${l.breakMinutes} min lunch` : ''}</div></td>
+        <td>${esc(jobName(l.estimateLocalId))}${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}</td>
+        <td>${S.isAdmin ? punchNotesHtml(l) : ''}</td>
+        <td class="num">${l.endedAtMs > 0 ? `${laborHours(l).toFixed(2)} h` : 'On the clock'}</td></tr>`).join('')}</table></div>` : ''}`;
+}
+
+const jobOptions = (keepId) => S.estimates
+  .filter((e) => e.localId === keepId || estimateStatus(e.status) !== 'DENIED')
+  .sort((a, b) => (estimateStatus(b.status) === 'WON_IN_PROGRESS') - (estimateStatus(a.status) === 'WON_IN_PROGRESS') || updatedMs(b) - updatedMs(a))
+  .map((e) => [e.localId, `${title(e)} (${STATUS_LABELS[estimateStatus(e.status)]})`]);
+
+/** Name to worker id: teammates first, then names typed in before. */
+function knownWorkers() {
+  const known = new Map();
+  S.labor.filter((l) => l.workerUid.startsWith('name:')).forEach((l) => known.set(l.workerName.trim().toLowerCase(), { uid: l.workerUid, name: l.workerName }));
+  S.members.forEach((m) => { const n = m.displayName || m.email; if (n) known.set(n.trim().toLowerCase(), { uid: m.userId, name: n }); });
+  return known;
+}
+
+function addHoursForm() {
+  const known = knownWorkers();
+  openForm({
+    title: 'Add hours for a worker',
+    fields: [
+      { name: 'who', label: 'Worker (pick or type a name)', value: '', suggest: [...known.values()].map((w) => w.name) },
+      { name: 'job', label: 'Job', type: 'select', options: [['', 'Pick a job'], ...jobOptions()] },
+      { name: 'day', label: 'Day', type: 'date', value: dayKey(Date.now()) },
+      { name: 'hours', label: 'Hours', type: 'number', step: 'any', value: '' },
+      { name: 'note', label: 'What they did (optional)', value: '' },
+    ],
+    submitLabel: 'Add hours',
+    onSubmit: async (v) => {
+      const typed = v.who.trim();
+      if (!typed) throw new Error('Enter the worker\'s name.');
+      if (!v.job) throw new Error('Pick a job.');
+      const span = typedSpan(new Date(`${v.day}T00:00`).getTime(), Number(v.hours), Date.now());
+      if (!span) throw new Error('Check the day and hours. The day has to have had that many hours already.');
+      const w = known.get(typed.toLowerCase()) || { uid: workerIdForName(typed), name: typed };
+      S.labor = [...S.labor, await writer.addLabor({
+        workerUid: w.uid, workerName: w.name, estimateLocalId: Number(v.job), startedAtMs: span.start, endedAtMs: span.end, note: v.note.trim() || ADDED_NOTE,
+      })];
+      render(); toast(`Hours added for ${w.name}.`);
+    },
+  });
+}
+
+function editPunchForm(l) {
+  const local = (ms) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+  const done = l.endedAtMs > 0;
+  openForm({
+    title: `Fix hours for ${l.workerName || 'Crew'}`,
+    intro: done ? '' : 'Still on the clock. Leave the end empty to keep it running.',
+    fields: [
+      { name: 'job', label: 'Job', type: 'select', options: jobOptions(l.estimateLocalId), value: l.estimateLocalId },
+      { name: 'start', label: 'Start', type: 'datetime-local', value: local(l.startedAtMs) },
+      { name: 'end', label: 'End', type: 'datetime-local', value: done ? local(l.endedAtMs) : '' },
+      { name: 'lunch', label: 'Unpaid lunch (minutes)', type: 'number', step: '1', value: l.breakMinutes || 0 },
+      { name: 'note', label: 'Note', type: 'textarea', value: l.note || '' },
+    ],
+    extra: [{
+      label: 'Delete', danger: true,
+      onClick: async () => {
+        if (!confirm('Delete these hours? They\'re removed for the whole team.')) throw new Error('Not deleted.');
+        await writer.deleteLabor(l);
+        S.labor = S.labor.filter((x) => x._id !== l._id);
+        render(); toast('Hours deleted.');
+      },
+    }],
+    onSubmit: async (v) => {
+      // The boxes only hold minutes, so a time that wasn't touched keeps its seconds
+      const ms = (typed, before) => (typed === (before > 0 ? local(before) : '') ? before : new Date(typed).getTime());
+      const startedAtMs = ms(v.start, l.startedAtMs);
+      const endedAtMs = v.end ? ms(v.end, l.endedAtMs) : 0;
+      const breakMinutes = Math.round(Number(v.lunch) || 0);
+      if (!startedAtMs || startedAtMs > Date.now()) throw new Error('Check the start time.');
+      if (done && !endedAtMs) throw new Error('Enter the end time.');
+      if (endedAtMs && (endedAtMs <= startedAtMs || endedAtMs > Date.now() + 60000)) throw new Error('The end has to be after the start, and not in the future.');
+      if (endedAtMs - startedAtMs > 86400000) throw new Error('That\'s longer than 24 hours. Split it in two.');
+      if (breakMinutes > 720 || (endedAtMs && breakMinutes * 60000 >= endedAtMs - startedAtMs)) throw new Error('Lunch is longer than the hours worked.');
+      Object.assign(l, await writer.saveLabor(l, { estimateLocalId: Number(v.job), startedAtMs, endedAtMs, breakMinutes, note: v.note.trim() }));
+      render(); toast('Hours saved.');
+    },
+  });
+}
+
+$app.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-hours-action]');
+  if (!el || ev.target.closest('a')) return;
+  const start = hoursWeek(new URLSearchParams(location.hash.split('?')[1] || ''));
+  const what = el.dataset.hoursAction;
+  if (what === 'print') window.print();
+  else if (what === 'csv') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff', hoursCsv(weekHours(visibleLabor(), start, jobName), start)], { type: 'text/csv' }));
+    a.download = `worker-hours-${dayKey(start)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } else if (!S.isAdmin) return;
+  else if (what === 'add') addHoursForm();
+  else if (what === 'link') guarded(() => navigator.clipboard.writeText(new URL('clock/', location.href.split('#')[0]).href), 'Link copied. Send it to your crew with the invite code.');
+  else { const l = S.labor.find((x) => x._id === el.dataset.id); if (l) editPunchForm(l); }
+});
+
 // ---------------- stale quote banner ----------------
 const CLOSED_BANNERS = 'closedStaleQuotes';
 const closedBanners = () => { try { return JSON.parse(localStorage.getItem(CLOSED_BANNERS)) || []; } catch { return []; } };
@@ -651,10 +820,11 @@ function render() {
   const [path, query = ''] = (location.hash.replace(/^#/, '') || '/jobs').split('?');
   const params = new URLSearchParams(query);
   const parts = path.split('/').filter(Boolean);
-  const section = parts[0] === 'pnl' ? 'pnl' : parts[0] === 'calendar' ? 'calendar' : (parts[0] === 'clients' || parts[0] === 'client') ? 'clients' : 'jobs';
+  const section = parts[0] === 'pnl' ? 'pnl' : parts[0] === 'hours' ? 'hours' : parts[0] === 'calendar' ? 'calendar' : (parts[0] === 'clients' || parts[0] === 'client') ? 'clients' : 'jobs';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === section));
   let html;
   if (parts[0] === 'pnl') html = renderPnl(params);
+  else if (parts[0] === 'hours') html = renderHours(params);
   else if (parts[0] === 'calendar') html = renderCalendar(params);
   else if (parts[0] === 'job' && parts[2] === 'proposal') html = renderProposal(parts[1]);
   else if (parts[0] === 'job' && parts[2] === 'invoice') html = renderInvoice(parts[1], parts[3]);
@@ -720,9 +890,12 @@ function openForm({ title: heading, intro = '', fields = [], submitLabel = 'Save
     <h2>${esc(heading)}</h2>${intro ? `<p class="muted small">${intro}</p>` : ''}
     ${fields.map((f) => (f.type === 'checkbox'
       ? `<label class="chk"><input type="checkbox" name="${f.name}" ${f.value ? 'checked' : ''}> ${esc(f.label)}</label>`
+      : f.type === 'select'
+        ? `<label>${esc(f.label)}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.value ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
       : f.type === 'textarea'
         ? `<label>${esc(f.label)}<textarea name="${f.name}" rows="${f.rows || 4}">${esc(f.value ?? '')}</textarea></label>`
-        : `<label>${esc(f.label)}<input name="${f.name}" type="${f.type || 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} value="${esc(f.value ?? '')}"></label>`)).join('')}
+        : `<label>${esc(f.label)}<input name="${f.name}" type="${f.type || 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} ${f.suggest ? `list="dl_${f.name}" autocomplete="off"` : ''} value="${esc(f.value ?? '')}">${
+          f.suggest ? `<datalist id="dl_${f.name}">${f.suggest.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>` : ''}</label>`)).join('')}
     <p class="dlg-err neg small"></p>
     <div class="row">${extra.map((b, i) => `<button type="button" class="ghost ${b.danger ? 'danger' : ''}" data-extra="${i}">${esc(b.label)}</button>`).join('')}
       <span class="grow"></span><button type="button" class="ghost" data-cancel>Cancel</button><button type="submit" value="ok">${esc(submitLabel)}</button></div>

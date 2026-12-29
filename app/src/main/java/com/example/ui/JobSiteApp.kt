@@ -598,6 +598,7 @@ fun JobSiteApp(
                         var punchNewJobId by remember { mutableStateOf<Long?>(null) }
                         val clockClients by viewModel.clientsList.collectAsState()
                         var showTimeClock by rememberSaveable { mutableStateOf(false) }
+                        var showWorkerHours by rememberSaveable { mutableStateOf(false) }
                         val clockContext = LocalContext.current
                         val clockNotificationPermission = rememberLauncherForActivityResult(
                             ActivityResultContracts.RequestPermission()
@@ -748,7 +749,27 @@ fun JobSiteApp(
                                             viewModel.selectTab(AppTab.ESTIMATE)
                                         }
                                     } else null,
-                                    onDismiss = { showTimeClock = false }
+                                    onDismiss = { showTimeClock = false },
+                                    onShowHours = { showTimeClock = false; showWorkerHours = true },
+                                    seesEveryone = state.cloudSyncState.isAdmin
+                                )
+                            }
+                            if (showWorkerHours) {
+                                val quotedHours by viewModel.estimatedLaborHoursByEstimate.collectAsState()
+                                WorkerHoursDialog(
+                                    entries = allLabor,
+                                    estimates = state.allEstimateSummaries.map { it.estimate },
+                                    team = state.cloudSyncState.teamMembers.map { m ->
+                                        HoursWorker(m.userId, m.displayName.ifBlank { m.email.ifBlank { "Member" } })
+                                    },
+                                    myUid = myUid,
+                                    isAdmin = state.cloudSyncState.isAdmin,
+                                    onAddHours = viewModel::addWorkerHours,
+                                    onEditPunch = { punchEditing = it },
+                                    clockPunches = state.cloudSyncState.clockPunches,
+                                    quotedHours = quotedHours,
+                                    onNotify = { viewModel.notifyMessage(it) },
+                                    onDismiss = { showWorkerHours = false }
                                 )
                             }
                             if (showClockTargetPicker) {
