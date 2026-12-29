@@ -33,6 +33,7 @@ class JobSiteRepository(
     val unsentLines = UnsentLines(context)
     val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
+    val dailyLog = DailyLogStore(context)
 
     private val estimateDao = database.estimateDao()
     private val priceBookDao = database.priceBookDao()
@@ -50,6 +51,8 @@ class JobSiteRepository(
     val allReceipts: Flow<List<JobReceiptEntity>> = jobReceiptDao.observeAllReceipts()
     val allChangeOrders: Flow<List<ChangeOrderEntity>> = changeOrderDao.observeAllChangeOrders()
     val allProjectPhotos: Flow<List<ProjectPhotoEntity>> = projectPhotoDao.observeAllPhotos()
+    val allQuickNotes: Flow<List<OfflineQuickNoteEntity>> = estimateDao.observeAllQuickNotes()
+    val allVoiceMemos: Flow<List<VoiceMemoEntity>> = estimateDao.observeAllVoiceMemos()
     val allClients: Flow<List<ClientEntity>> = clientDao.observeAllClients()
     val allTemplates: Flow<List<EstimateTemplateEntity>> = templateDao.observeAllTemplates()
     val allTemplateItems: Flow<List<EstimateTemplateItemEntity>> = templateDao.observeAllTemplateItems()
@@ -170,6 +173,7 @@ class JobSiteRepository(
         unsentLines.clearAll()
         unsentHours.clearAll()
         notDuplicates.clearAll()
+        dailyLog.clearAll()
     }
 
     suspend fun getAllLineItemsSnapshot(): List<EstimateLineItemEntity> =

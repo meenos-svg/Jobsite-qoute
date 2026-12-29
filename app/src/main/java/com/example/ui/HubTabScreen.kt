@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -117,6 +118,7 @@ fun HubTabScreen(
     viewModel: JobSiteViewModel,
     onOpenEstimate: (Long) -> Unit,
     onJumpToEstimateTab: () -> Unit,
+    onOpenDailyLog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hubWeatherState by viewModel.hubWeatherState.collectAsStateWithLifecycle()
@@ -205,14 +207,19 @@ fun HubTabScreen(
 
         // 2. Accepted & Active Jobs Card (ordered by scheduled_date)
         item(key = "hub_accepted_jobs_card") {
-            HubAcceptedJobsCard(
-                acceptedJobs = acceptedJobs,
-                activeEstimateId = state.activeEstimate?.id,
-                isAdmin = isAdmin,
-                onOpenJob = onOpenEstimate,
-                onEditScheduleDate = { job -> if (isAdmin) schedulingJob = job },
-                onGoToEstimate = onJumpToEstimateTab
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                HubAcceptedJobsCard(
+                    acceptedJobs = acceptedJobs,
+                    activeEstimateId = state.activeEstimate?.id,
+                    isAdmin = isAdmin,
+                    onOpenJob = onOpenEstimate,
+                    onEditScheduleDate = { job -> if (isAdmin) schedulingJob = job },
+                    onGoToEstimate = onJumpToEstimateTab
+                )
+                Button(onClick = onOpenDailyLog, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("hub_daily_log")) {
+                    Text("Daily log for today's jobs")
+                }
+            }
         }
 
         // 3. Mid-Job Change Orders Card (for the currently selected active job)

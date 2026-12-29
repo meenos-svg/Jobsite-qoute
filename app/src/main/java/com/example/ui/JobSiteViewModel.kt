@@ -105,12 +105,14 @@ import com.example.domain.StagedScopeReviewItem
 import com.example.domain.TemplateApplyMode
 import com.example.domain.TrainingNotesExporter
 import com.example.domain.WeatherDelayAssessment
+import com.example.domain.DailyLog
 import com.example.domain.WorkerHours
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -5823,6 +5825,40 @@ class JobSiteViewModel(
         endMs != null && endMs - startMs > 24L * 3_600_000L -> "One punch can't be longer than 24 hours — split it into two."
         endMs != null && breakMinutes * 60_000L >= endMs - startMs -> "The break is longer than the shift."
         else -> null
+    }
+
+    // ------------------------------------------------------------------
+    // Daily log: every job worked in a day, with questions to answer before it can be sent
+    // ------------------------------------------------------------------
+
+    val dailyLogAnswers: StateFlow<Map<DailyLog.Key, String>> = repository.dailyLog.saved
+
+    /** What the log fills in on its own, besides hours. Read only while the log is open. */
+    val dailyLogSources: Flow<DailyLogSources> = combine(
+        repository.allLineItems, repository.allReceipts, repository.allProjectPhotos, repository.allQuickNotes, repository.allVoiceMemos, ::DailyLogSources
+    )
+
+    fun saveDailyLogAnswer(key: DailyLog.Key, text: String) = repository.dailyLog.save(key, text)
+
+    /** Today's weather at each job, one address at a time. A job it can't find just gets asked about instead. */
+    suspend fun lookUpDailyLogWeather(day: String, jobIds: List<Long>) {
+        val service = weatherService ?: return
+        if (day != DailyLog.dayKey(System.currentTimeMillis()) || !uiState.value.priceBookSync.isOnline) return
+        for (id in jobIds) {
+            val key = DailyLog.Key(day, id, DailyLog.Question.WEATHER)
+            val address = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate?.jobAddress?.trim().orEmpty()
+            fun typed() = dailyLogAnswers.value[key]?.startsWith(DailyLog.LOOKED_UP) == false
+            if (address.isBlank() || typed()) continue
+            try {
+                val today = service.fetch7DayForecastForAddress(address, areaHint = uiState.value.settings.formattedCityStateZip).days
+                    .firstOrNull { it.dateIso == day } ?: continue
+                if (!typed()) saveDailyLogAnswer(key, DailyLog.LOOKED_UP + DailyLog.weatherText(today))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Daily log weather failed", e)
+            }
+        }
     }
 
     /** Admins can remove a mistaken time entry. */
