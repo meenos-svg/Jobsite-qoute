@@ -41,6 +41,7 @@ class RoomPaceTest {
         assertEquals(Kind.TIGHT, kind("Laundry room"))
         assertNull("both, so it asks", kind("Bedroom and bathroom floors"))
         assertNull(kind("Smith job"))
+        assertNull("the title and the notes disagree", kind("Adding bathroom", "New bedroom in the basement"))
         assertEquals("the line's own words win", Kind.TIGHT, kind("Bedroom", l = plank.copy(itemName = "Vinyl plank, bathroom")))
         assertEquals("a product, not a room", Kind.OPEN, kind("Bedroom", l = line(1, "Kitchen & Bath paint", 100.0, 1.0, "Painting")))
         assertTrue("rooms don't matter to studs", RoomPace.spots(listOf(line(1, "2x4x8 stud", 30.0, 4.0, "Framing", "board")), "Bathroom", "").isEmpty())

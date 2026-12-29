@@ -123,7 +123,11 @@ object RoomPace {
     fun spots(lines: List<EstimateLineItemEntity>, title: String, scopeNotes: String, picks: Map<Long, Pick> = emptyMap()): Map<Long, Spot> {
         val work = lines.filter(::isRoomWork).ifEmpty { return emptyMap() }
         val rooms = WalkSizes.rooms(scopeNotes)
-        val words by lazy { kindIn(title) ?: kindIn(scopeNotes) }
+        // A title that says bathroom over notes that say bedroom settles nothing
+        val words by lazy {
+            val named = kindIn(title); val noted = kindIn(scopeNotes)
+            if (named != null && noted != null && named.first != noted.first) null else named ?: noted
+        }
         return work.associate { line ->
             val pick = picks[line.id]
             val heard = kindIn(line.itemName)?.takeIf { it.first != Kind.MIXED }

@@ -29,7 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h891dp-xhdpi")
+@Config(sdk = [36], qualifiers = "w320dp-h891dp")
 class RoomPaceUiTest {
     @get:Rule val rule = createComposeRule()
 
