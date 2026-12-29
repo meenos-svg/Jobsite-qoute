@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,26 +31,24 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Construction
@@ -87,9 +84,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,7 +92,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.data.CloudSyncStatus
 import com.example.domain.ChangeOrderClock
 
@@ -262,6 +256,42 @@ fun JobSiteApp(
         )
     }
 
+    // Time clock: a button at the top of every screen; state shared with the window
+    val allLabor by viewModel.laborEntries.collectAsState()
+    val allChangeOrders by viewModel.changeOrders.collectAsState()
+    val myUid = viewModel.currentLaborWorkerUid()
+    val myRunningClock = allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }
+    // What the clock goes onto: the running job, else what was picked, else the open estimate
+    var pickedClockTarget by remember { mutableStateOf<ClockTarget?>(null) }
+    val clockTarget: ClockTarget? = myRunningClock?.let { ClockTarget.Job(it.estimateId) }
+        ?: pickedClockTarget
+        ?: state.activeEstimate?.let { ClockTarget.Job(it.id) }
+    val clockJobId = (clockTarget as? ClockTarget.Job)?.estimateId
+    var showClockTargetPicker by remember { mutableStateOf(false) }
+    var wrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
+    // Punch being edited (or a new missed punch for punchNewJobId)
+    var punchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
+    var punchNewJobId by remember { mutableStateOf<Long?>(null) }
+    val clockClients by viewModel.clientsList.collectAsState()
+    var showTimeClock by rememberSaveable { mutableStateOf(false) }
+    var showWorkerHours by rememberSaveable { mutableStateOf(false) }
+    val clockContext = LocalContext.current
+    val clockNotificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    // Nothing open yet: go straight to picking a job or client
+    val openClock = { if (clockTarget == null) showClockTargetPicker = true else showTimeClock = true }
+
+    // Price Book and P&L open from More, except when the Estimate screen sent him there
+    var backTab by rememberSaveable { mutableStateOf(AppTab.MORE) }
+    val goBack: (() -> Unit)? = when (state.selectedTab) {
+        AppTab.PROPOSAL -> { { viewModel.selectTab(AppTab.ESTIMATE) } }
+        AppTab.PRICE_BOOK, AppTab.PROFIT_LOSS -> { { viewModel.selectTab(backTab); backTab = AppTab.MORE } }
+        else -> null
+    }
+    BackHandler(enabled = goBack != null) { goBack?.invoke() }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
@@ -271,195 +301,46 @@ fun JobSiteApp(
             // The Estimate tab has its own top with the job's name on it, so it doesn't get two
             topBar = {
                 if (state.selectedTab != AppTab.ESTIMATE) TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        titleContentColor = MaterialTheme.colorScheme.onSecondary,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                onClick = { showBusinessSettings = true },
-                                color = MaterialTheme.colorScheme.secondary,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("header_wrench_settings_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.primary)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Build,
-                                            contentDescription = stringResource(R.string.business_settings_open_cd),
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                    navigationIcon = {
+                        goBack?.let {
+                            IconButton(onClick = it, modifier = Modifier.testTag("header_back")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
-                            Column {
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                state.selectedTab.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("header_title")
+                            )
+                            // These three have parts that work on the open job, so they say which one it is
+                            if (state.selectedTab in listOf(AppTab.HUB, AppTab.PRICE_BOOK, AppTab.PROPOSAL)) state.activeEstimate?.let {
                                 Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
-                                )
-                                val subtitleTitle = state.activeEstimate?.projectTitle?.ifBlank { "Untitled Estimate" }
-                                    ?: "Loading…"
-                                val companyLabel = state.cloudSyncState.companyName.trim()
-                                val fullSubtitle = buildString {
-                                    if (companyLabel.isNotEmpty()) {
-                                        append(companyLabel)
-                                        append(" • ")
-                                    }
-                                    if (state.activeEstimate?.isArchived == true) {
-                                        append("Archived • ")
-                                    }
-                                    append(subtitleTitle)
-                                }
-                                Text(
-                                    text = fullSubtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    "Open job: ${it.projectTitle.ifBlank { "Untitled Estimate" }}", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     },
                     actions = {
-                        val adminPendingCoCount = if (state.cloudSyncState.isAdmin) {
-                            state.pendingChangeOrderRequests.size
-                        } else {
-                            0
-                        }
-                        Surface(
-                            onClick = { showEstimateSwitcher = true },
-                            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                width = if (adminPendingCoCount > 0) 1.3.dp else 1.dp,
-                                color = if (adminPendingCoCount > 0) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.25f)
-                                }
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .testTag("estimate_switcher_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FolderOpen,
-                                    contentDescription = if (adminPendingCoCount > 0) {
-                                        "Switch saved estimates. $adminPendingCoCount pending change order request(s)"
-                                    } else {
-                                        "Switch saved estimates"
-                                    },
-                                    tint = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Jobs (${state.activeEstimateSummaries.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                if (adminPendingCoCount > 0) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.testTag("jobs_pending_co_badge")
-                                    ) {
-                                        Text(
-                                            text = "$adminPendingCoCount Req",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        val waiting = if (state.cloudSyncState.isAdmin) state.pendingChangeOrderRequests.size else 0
+                        TextButton(onClick = { showEstimateSwitcher = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("estimate_switcher_button")) {
+                            Text("Jobs", style = MaterialTheme.typography.titleSmall)
+                            if (waiting > 0) {
+                                Spacer(Modifier.width(6.dp))
+                                Badge(containerColor = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("jobs_pending_co_badge")) { Text("$waiting") }
                             }
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (waiting > 0) "$waiting change requests waiting" else null)
                         }
-
-                        val syncDotColor = when (state.cloudSyncState.status) {
-                            CloudSyncStatus.SYNCED -> MaterialTheme.colorScheme.tertiaryContainer
-                            CloudSyncStatus.SYNCING, CloudSyncStatus.INITIALIZING -> MaterialTheme.colorScheme.primaryContainer
-                            CloudSyncStatus.OFFLINE -> MaterialTheme.colorScheme.secondaryContainer
-                            CloudSyncStatus.ERROR -> MaterialTheme.colorScheme.errorContainer
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(48.dp)
-                        ) {
-                            Surface(
-                                onClick = { showAccountSheet = true },
-                                color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.25f)),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .padding(4.dp)
-                                    .testTag("account_sync_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.AccountCircle,
-                                        contentDescription = stringResource(R.string.account_open_cd) + ". " + when (state.cloudSyncState.status) {
-                                            CloudSyncStatus.SYNCED -> "All changes synced"
-                                            CloudSyncStatus.SYNCING, CloudSyncStatus.INITIALIZING -> "Syncing"
-                                            CloudSyncStatus.OFFLINE -> "Offline, changes saved on this device"
-                                            CloudSyncStatus.ERROR -> "Sync problem, tap for details"
-                                        },
-                                        tint = MaterialTheme.colorScheme.onSecondary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(6.dp)
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(syncDotColor)
-                                    )
-                                }
-                            }
-                        }
+                        ClockButton(myRunningClock, openClock)
                     }
                 )
             },
             bottomBar = {
                 if (!useNavRail) {
-                    val visibleTabs = remember(state.cloudSyncState.isAdmin) {
-                        AppTab.entries.filter { tab ->
-                            tab.showInNavigation &&
-                                (state.cloudSyncState.isAdmin || tab != AppTab.PROFIT_LOSS)
-                        }
-                    }
+                    val visibleTabs = AppTab.entries.filter { it.showInNavigation }
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         windowInsets = WindowInsets.navigationBars
@@ -470,10 +351,11 @@ fun JobSiteApp(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
                                 icon = {
-                                    TabIconWithSyncBadge(
+                                    TabIconWithBadge(
                                         tab = tab,
                                         selected = selected,
-                                        syncState = state.priceBookSync.state
+                                        needsLook = tab == AppTab.MORE && (state.cloudSyncState.status == CloudSyncStatus.ERROR ||
+                                            state.priceBookSync.state == PriceBookSyncState.NEEDS_REFRESH)
                                     )
                                 },
                                 label = {
@@ -505,12 +387,7 @@ fun JobSiteApp(
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 if (useNavRail) {
-                    val visibleTabs = remember(state.cloudSyncState.isAdmin) {
-                        AppTab.entries.filter { tab ->
-                            tab.showInNavigation &&
-                                (state.cloudSyncState.isAdmin || tab != AppTab.PROFIT_LOSS)
-                        }
-                    }
+                    val visibleTabs = AppTab.entries.filter { it.showInNavigation }
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxHeight()
@@ -522,10 +399,11 @@ fun JobSiteApp(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
                                 icon = {
-                                    TabIconWithSyncBadge(
+                                    TabIconWithBadge(
                                         tab = tab,
                                         selected = selected,
-                                        syncState = state.priceBookSync.state
+                                        needsLook = tab == AppTab.MORE && (state.cloudSyncState.status == CloudSyncStatus.ERROR ||
+                                            state.priceBookSync.state == PriceBookSyncState.NEEDS_REFRESH)
                                     )
                                 },
                                 label = { Text(tab.label) },
@@ -605,33 +483,6 @@ fun JobSiteApp(
                             }
                         }
 
-                        // Time clock: a floating bubble on every tab (see below); state shared with the window
-                        val allLabor by viewModel.laborEntries.collectAsState()
-                        val allChangeOrders by viewModel.changeOrders.collectAsState()
-                        val myUid = viewModel.currentLaborWorkerUid()
-                        val myRunningClock = allLabor.firstOrNull { it.isRunning && it.workerUid == myUid }
-                        // What the clock goes onto: the running job, else what was picked, else the open estimate
-                        var pickedClockTarget by remember { mutableStateOf<ClockTarget?>(null) }
-                        val clockTarget: ClockTarget? = myRunningClock?.let { ClockTarget.Job(it.estimateId) }
-                            ?: pickedClockTarget
-                            ?: state.activeEstimate?.let { ClockTarget.Job(it.id) }
-                        val clockJobId = (clockTarget as? ClockTarget.Job)?.estimateId
-                        var showClockTargetPicker by remember { mutableStateOf(false) }
-                        var wrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
-                        // Punch being edited (or a new missed punch for punchNewJobId)
-                        var punchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
-                        var punchNewJobId by remember { mutableStateOf<Long?>(null) }
-                        val clockClients by viewModel.clientsList.collectAsState()
-                        var showTimeClock by rememberSaveable { mutableStateOf(false) }
-                        var showWorkerHours by rememberSaveable { mutableStateOf(false) }
-                        val clockContext = LocalContext.current
-                        val clockNotificationPermission = rememberLauncherForActivityResult(
-                            ActivityResultContracts.RequestPermission()
-                        ) { }
-
-                        // Nothing open yet: go straight to picking a job or client
-                        val openClock = { if (clockTarget == null) showClockTargetPicker = true else showTimeClock = true }
-
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             CompositionLocalProvider(LocalLaborEntries provides allLabor) {
                             when (state.selectedTab) {
@@ -651,7 +502,7 @@ fun JobSiteApp(
                                     onOpenJobs = { showEstimateSwitcher = true },
                                     onOpenClock = openClock,
                                     runningClock = myRunningClock,
-                                    onJumpToPriceBook = { viewModel.selectTab(AppTab.PRICE_BOOK) },
+                                    onJumpToPriceBook = { backTab = AppTab.ESTIMATE; viewModel.selectTab(AppTab.PRICE_BOOK) },
                                     onJumpToProposal = { viewModel.selectTab(AppTab.PROPOSAL) },
                                     onOpenDailyLog = { showDailyLog = true }
                                 )
@@ -675,15 +526,18 @@ fun JobSiteApp(
                                     state = state,
                                     viewModel = viewModel
                                 )
-                                AppTab.PROPOSAL -> Column(modifier = Modifier.fillMaxSize()) {
-                                    BackHandler { viewModel.selectTab(AppTab.ESTIMATE) }
-                                    ProposalBackBar(onBack = { viewModel.selectTab(AppTab.ESTIMATE) })
-                                    ProposalTabScreen(
-                                        state = state,
-                                        viewModel = viewModel,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                AppTab.MORE -> MoreTabScreen(
+                                    isAdmin = state.cloudSyncState.isAdmin,
+                                    priceBookCount = state.priceBook.size,
+                                    priceBookSync = state.priceBookSync.state,
+                                    cloudStatus = state.cloudSyncState.status,
+                                    onOpen = { backTab = AppTab.MORE; viewModel.selectTab(it) },
+                                    onOpenWorkerHours = { showWorkerHours = true },
+                                    onOpenDailyLog = { showDailyLog = true },
+                                    onOpenSettings = { showBusinessSettings = true },
+                                    onOpenAccount = { showAccountSheet = true }
+                                )
+                                AppTab.PROPOSAL -> ProposalTabScreen(state = state, viewModel = viewModel)
                                 AppTab.PROFIT_LOSS -> if (state.cloudSyncState.isAdmin) {
                                     ProfitLossTabScreen(
                                         state = state,
@@ -708,16 +562,6 @@ fun JobSiteApp(
                             }
                             }
 
-                            // On the Estimate tab the clock is a button at the top instead
-                            if (state.selectedTab != AppTab.ESTIMATE) {
-                                TimeClockBubble(
-                                    running = myRunningClock,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(end = 16.dp, bottom = 96.dp),
-                                    onClick = openClock
-                                )
-                            }
                             val jobLabel: (Long) -> String = { id ->
                                 state.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate
                                     ?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } } } ?: "Job"
@@ -968,35 +812,9 @@ fun JobSiteApp(
 }
 
 @Composable
-private fun TabIconWithSyncBadge(
-    tab: AppTab,
-    selected: Boolean,
-    syncState: PriceBookSyncState
-) {
-    if (tab == AppTab.PRICE_BOOK && syncState != PriceBookSyncState.SYNCED) {
-        BadgedBox(
-            badge = {
-                Badge(
-                    containerColor = when (syncState) {
-                        PriceBookSyncState.NEEDS_REFRESH -> MaterialTheme.colorScheme.error
-                        PriceBookSyncState.PENDING -> MaterialTheme.colorScheme.primary
-                        PriceBookSyncState.SYNCED -> MaterialTheme.colorScheme.tertiary
-                    },
-                    modifier = Modifier.testTag("pricebook_nav_sync_badge")
-                )
-            }
-        ) {
-            Icon(
-                imageVector = tabIcon(tab, selected),
-                contentDescription = "${tab.label} (${syncState.name.lowercase()})"
-            )
-        }
-    } else {
-        Icon(
-            imageVector = tabIcon(tab, selected),
-            contentDescription = tab.label
-        )
-    }
+private fun TabIconWithBadge(tab: AppTab, selected: Boolean, needsLook: Boolean) {
+    val icon = @Composable { Icon(tabIcon(tab, selected), contentDescription = if (needsLook) "${tab.label}, something needs a look" else tab.label) }
+    if (needsLook) BadgedBox(badge = { Badge(modifier = Modifier.testTag("more_nav_badge")) }) { icon() } else icon()
 }
 
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
@@ -1004,37 +822,8 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.ESTIMATE -> if (selected) Icons.Filled.Construction else Icons.Outlined.Construction
     AppTab.CALENDAR -> if (selected) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth
     AppTab.CLIENTS -> if (selected) Icons.Filled.Groups else Icons.Outlined.Groups
+    AppTab.MORE -> Icons.Filled.Menu
     AppTab.PRICE_BOOK -> if (selected) Icons.Filled.Inventory2 else Icons.Outlined.Inventory2
     AppTab.PROPOSAL -> if (selected) Icons.Filled.Description else Icons.Outlined.Description
     AppTab.PROFIT_LOSS -> if (selected) Icons.Filled.BarChart else Icons.Outlined.BarChart
-}
-
-@Composable
-private fun ProposalBackBar(onBack: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("proposal_back_to_estimate")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to estimate"
-                )
-            }
-            Text(
-                text = "Proposal preview",
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-    }
 }

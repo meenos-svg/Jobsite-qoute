@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -123,7 +124,6 @@ class EstimateScreenTest {
         // One clock, at the top, and one bar at the top
         rule.onNodeWithTag("header_clock_button").assertIsDisplayed()
         assertTrue(rule.onAllNodesWithTag("time_clock_bubble").fetchSemanticsNodes().isEmpty())
-        assertTrue(rule.onAllNodesWithTag("header_wrench_settings_button").fetchSemanticsNodes().isEmpty())
         scrollTo("line_item_card_5")
         rule.onNodeWithTag("line_needs_5", useUnmergedTree = true).assertTextContains("No price", substring = true)
         rule.onNodeWithText("Tear out drywall").performScrollTo().performClick()
@@ -272,6 +272,54 @@ class EstimateScreenTest {
         picture("invoice-receipts")
     }
 
+    private fun gone(tag: String) = assertTrue(tag, rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty())
+
+    private fun goTo(tab: String) { rule.onNodeWithTag("nav_tab_$tab").performClick(); rule.waitForIdle() }
+
+    @Test
+    fun everyScreenSaysItsNameAndHasTheClock() {
+        start()
+        for ((tab, title) in listOf("hub" to "Home", "calendar" to "Calendar", "clients" to "Clients", "more" to "More")) {
+            goTo(tab)
+            rule.onNodeWithTag("header_title").assertTextContains(title)
+            rule.onNodeWithTag("header_clock_button").assertIsDisplayed()
+            gone("time_clock_bubble")
+            gone("header_back")
+            picture("tab-$tab")
+        }
+        listOf("nav_tab_price_book", "nav_tab_profit_loss").forEach(::gone)
+    }
+
+    @Test
+    fun moreOpensEachThingAndBackReturns() {
+        start()
+        goTo("more")
+        for ((row, title) in listOf("more_price_book" to "Price Book", "more_profit_loss" to "P&L")) {
+            rule.onNodeWithTag(row).performClick()
+            rule.onNodeWithTag("header_title").assertTextContains(title)
+            rule.onNodeWithTag("nav_tab_more").assertIsSelected()
+            picture(row)
+            if (row == "more_price_book") rule.onNodeWithTag("header_back").performClick()
+            else rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            rule.waitForIdle()
+            rule.onNodeWithTag("more_tab_screen").assertExists()
+        }
+        rule.onNodeWithTag("more_worker_hours").performClick()
+        rule.waitForIdle()
+        assertEquals(2, rule.onAllNodesWithText("Worker hours", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun sendOpensThePreviewAndBackGoesToTheQuote() {
+        start()
+        rule.onNodeWithTag("view_proposal_quick_button").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("header_title").assertTextContains("Preview & Send")
+        picture("preview")
+        rule.onNodeWithTag("header_back").performClick()
+        rule.onNodeWithTag("room_box_text").assertExists()
+    }
+
     @Test
     fun crewSeeTheScopeAndNoPrices() {
         start(role = CompanyRoles.MEMBER)
@@ -282,6 +330,11 @@ class EstimateScreenTest {
         listOf("more_rates", "more_ai", "more_close_out", "more_start_job", "more_photos").forEach { assertTrue(it, rule.onAllNodesWithTag(it).fetchSemanticsNodes().isEmpty()) }
         rule.onNodeWithTag("more_add_photo").assertExists()
         rule.onNodeWithTag("more_status").assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        vm.selectTab(AppTab.MORE)
+        rule.waitForIdle()
+        gone("more_profit_loss")
+        rule.onNodeWithText("My hours").assertExists()
     }
 
     @Test

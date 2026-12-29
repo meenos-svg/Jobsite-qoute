@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,7 +43,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,12 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -74,7 +69,6 @@ import com.example.ui.theme.MonoNumberLarge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /** Common kinds of work; the job's own line-item categories are offered first. */
 val DEFAULT_LABOR_TASKS = listOf(
@@ -102,51 +96,7 @@ fun laborNote(task: String, detail: String = ""): String {
     }.take(500)
 }
 
-/** Floating time-clock bubble shown on every tab; drag it up or down out of the way. */
-@Composable
-fun TimeClockBubble(running: LaborEntryEntity?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    var dragY by remember { mutableFloatStateOf(0f) }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    val now = rememberNow(running != null)
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(28.dp),
-        color = if (running != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (running != null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-        shadowElevation = 6.dp,
-        modifier = modifier
-            .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
-            .pointerInput(Unit) {
-                detectDragGestures { change, amount ->
-                    change.consume()
-                    dragX += amount.x
-                    dragY += amount.y
-                }
-            }
-            .testTag("time_clock_bubble")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Timer, contentDescription = "Time clock", modifier = Modifier.size(20.dp))
-            if (running != null) {
-                Spacer(Modifier.width(6.dp))
-                Column {
-                    Text(formatClock(now - running.startedAt), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    laborTaskOf(running).takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                }
-            } else {
-                Spacer(Modifier.width(6.dp))
-                Text("Clock in", style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
-
-/** Window opened from the bubble: clock in/out, pick what the hours are for, add missed hours. */
+/** Window opened from the clock button: clock in/out, pick what the hours are for, add missed hours. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimeClockDialog(

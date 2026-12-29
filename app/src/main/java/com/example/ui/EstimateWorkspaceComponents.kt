@@ -86,7 +86,6 @@ fun EstimateWorkspaceHeaderBar(
 ) {
     val visibleSections = if (isAdmin) EstimateWorkspaceSection.entries else listOf(EstimateWorkspaceSection.SCOPE, EstimateWorkspaceSection.FIELD)
     var menuOpen by remember { mutableStateOf(false) }
-    val now = rememberNow(runningClock != null)
     Surface(color = MaterialTheme.colorScheme.surface, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -116,13 +115,7 @@ fun EstimateWorkspaceHeaderBar(
                 }
                 if (isAdmin) EstimateStatusDropdownChip(status = status, onSelectStatus = onUpdateStatus, testTag = "estimate_header_status_chip", short = true)
                 else StatusChip(status.shortLabel, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
-                if (runningClock != null) TextButton(onClick = onOpenClock, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.heightIn(min = 48.dp).testTag("header_clock_button")) {
-                    Icon(Icons.Default.Timer, contentDescription = "On the clock", modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(formatClock(now - runningClock.startedAt), maxLines = 1, softWrap = false)
-                } else IconButton(onClick = onOpenClock, modifier = Modifier.testTag("header_clock_button")) {
-                    Icon(Icons.Default.Schedule, contentDescription = "Time clock", tint = MaterialTheme.colorScheme.primary)
-                }
+                ClockButton(runningClock, onOpenClock)
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("estimate_more_button")) { Icon(Icons.Default.MoreVert, contentDescription = "More for this job") }
                     QuoteMenu(menuOpen, menu) { menuOpen = false }
