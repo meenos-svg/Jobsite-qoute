@@ -344,13 +344,14 @@ internal fun lineFacts(line: CalculatedLineItem, noNumber: String?, photos: Int,
 }
 
 /** The orange line under an item: only what he has to look at. */
-internal fun lineNeeds(item: EstimateLineItemEntity, duplicate: Boolean, oldPriceDate: Long?, priceNotFromLowes: String?): List<String> = listOfNotNull(
+internal fun lineNeeds(item: EstimateLineItemEntity, duplicate: Boolean, oldPriceDate: Long?, priceNotFromLowes: String?, checkNumber: Boolean = false): List<String> = listOfNotNull(
     when {
         OldPrices.missing(item) != null -> "No price"
         oldPriceDate != null -> "Old price, ${shortDate(oldPriceDate)}"
         priceNotFromLowes != null -> "Not Lowe's price"
         else -> null
     },
+    if (checkNumber) "Check this item number" else null,
     if (duplicate) "May be a duplicate" else null,
     if (item.needsVerification) "Check on site" + item.verificationNote.trim().trimEnd('.').let { if (it.isBlank()) "" else ": $it" } else null
 )

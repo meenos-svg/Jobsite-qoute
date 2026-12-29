@@ -23,7 +23,7 @@ object PriceBookMatcher {
         if (priceBook.isEmpty()) return null
 
         // 1. Direct lowes_item_number match
-        findByNumber(skuHint, priceBook)?.let { return it }
+        findByNumber(skuHint, priceBook)?.takeUnless { ProductKind.notTheSame(itemName, it.itemName) }?.let { return it }
 
         // 2. Exact normalized name match
         val normTarget = normalize(itemName)
@@ -42,6 +42,7 @@ object PriceBookMatcher {
         val normCat = category.trim().lowercase()
 
         for (candidate in candidates) {
+            if (ProductKind.notTheSame(itemName, candidate.itemName)) continue
             val candTokens = tokenize(candidate.itemName)
             if (candTokens.isEmpty()) continue
 

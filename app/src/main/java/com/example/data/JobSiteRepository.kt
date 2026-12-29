@@ -36,6 +36,7 @@ class JobSiteRepository(
     val unsentHours = UnsentHours(context)
     val notDuplicates = NotDuplicates(context)
     val googlePrices = GooglePrices(context)
+    val numberChecks = NumberChecks(context)
     val hoursOkayed = HoursOkayed(context)
     val roomPace = RoomPaceStore(context)
     val keptLines = KeptLines(context)
@@ -181,6 +182,7 @@ class JobSiteRepository(
         unsentHours.clearAll()
         notDuplicates.clearAll()
         googlePrices.clearAll()
+        numberChecks.clearAll()
         hoursOkayed.clearAll()
         roomPace.clearAll()
         keptLines.clearAll()
@@ -780,12 +782,57 @@ class JobSiteRepository(
         }
     }
 
+    /** "Still good": the line's price was checked today, and so was its number. Returns what changed in the Price Book. */
+    suspend fun priceStillGood(line: EstimateLineItemEntity, nowMs: Long): PriceBookItemEntity? = database.withTransaction {
+        val item = com.example.domain.NumberCheck.priceChecked(line, getPriceBookSnapshot(), nowMs)
+        if (item != null) {
+            numberChecks.confirmFor(line.clientItemNumber, line.itemName)
+            googlePrices.remove(line)
+            upsertPriceBookItem(item)
+            applyPriceBookUpdatesToDrafts(listOf(item))
+        }
+        item
+    }
+
+    /** "Wrong number": takes the number off the line, and off the Price Book item when it's the same product. */
+    suspend fun takeNumberOff(line: EstimateLineItemEntity): com.example.domain.StoreNumbers.RefreshChanges? = database.withTransaction {
+        val (updated, book) = com.example.domain.NumberCheck.takenOff(line, getPriceBookSnapshot())
+        numberChecks.wrongFor(line.clientItemNumber, line.itemName)
+        googlePrices.remove(line)
+        if (book != null) {
+            upsertPriceBookItems(book.save)
+            renumberPriceBookItems(book.renumbered)
+        }
+        updateLineItem(updated)
+        book
+    }
+
+    /** Marks a number a search came up with, unless the Price Book already has it from a person. Call before saving the item. */
+    suspend fun noteSearchNumber(number: String?) {
+        val book = com.example.domain.PriceBookMatcher.findByNumber(number, getPriceBookSnapshot())
+        if (book == null || com.example.domain.NumberCheck.unchecked(book, numberChecks.marks.value)) numberChecks.fromSearch(number)
+    }
+
+    /** An item saved again under the same number: one that needed checking still does. */
+    suspend fun noteSearchNumberKept(number: String) {
+        val book = getPriceBookSnapshot().firstOrNull { it.lowes_item_number == number } ?: return
+        if (com.example.domain.NumberCheck.unchecked(book, numberChecks.marks.value)) numberChecks.fromSearch(number)
+    }
+
+    /** Saves what a price search changed. The new note would hide that a person put the number in, so that's kept first. */
+    suspend fun upsertLookedUp(items: List<PriceBookItemEntity>) {
+        val book = getPriceBookSnapshot().associateBy { it.lowes_item_number }
+        numberChecks.confirm(items.mapNotNull { book[it.lowes_item_number] }.filterNot { com.example.domain.NumberCheck.unchecked(it, numberChecks.marks.value) }.map { it.lowes_item_number })
+        upsertPriceBookItems(items)
+    }
+
     /** Puts looked-over lookup results on a draft in one go. Null when the quote is locked or gone. */
     suspend fun putLookupOnQuote(estimateId: Long, rows: List<com.example.domain.QuoteLookup.Row>, nowMs: Long): com.example.domain.QuoteLookup.Changes? =
         database.withTransaction {
             if (estimateDao.getEstimateById(estimateId)?.takesPriceBookUpdates != true) return@withTransaction null
             val changes = com.example.domain.QuoteLookup.apply(rows, getLineItemsSnapshot(estimateId), getPriceBookSnapshot(), nowMs)
-            upsertPriceBookItems(changes.save)
+            changes.lines.forEach { line -> noteSearchNumber(rows.firstOrNull { r -> r.lines.any { it.id == line.id } }?.takeIf { it.choice.title.isNotBlank() }?.choice?.itemNumber) }
+            upsertLookedUp(changes.save)
             renumberPriceBookItems(changes.renumbered)
             applyPriceBookUpdatesToDrafts(changes.save)
             // Last, so nothing above can put the old price back

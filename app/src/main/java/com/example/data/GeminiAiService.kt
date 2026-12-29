@@ -240,11 +240,12 @@ internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String,
     appendLine("Return one entry in `items` for each material. Copy its lowes_item_number and item_name exactly as given, so each price stays with its own material. The store's own title goes in store_product_name.")
     appendLine("unit_cost is the USD price for one of the unit given. If the store sells it by the pack or by another length, work out the price for one unit. If you found the product but not its price, set unit_cost to 0 and still give its number. If you didn't find the product, leave that material out. Never guess.")
     appendLine("When lowes_item_number is numeric, price that exact Lowe's Item #. When it starts with CUSTOM-, find this item or its closest standard equivalent at Lowe's, in the same size, and put its numeric Lowe's Item # in discovered_lowes_item_number.")
-    appendLine("The Item # is the one written after \"Item #\" on the lowes.com product page. It is not the model #, the UPC, or the number at the end of the web address. If you didn't see it, leave it empty.")
+    appendLine("The Item # is the one written after \"Item #\" on the lowes.com product page. It is not the Model # next to it, the UPC, or the number at the end of the web address. If you didn't see it, leave it empty.")
     if (withChoices) {
         appendLine("In `lowes_choices`, also list up to 3 lowes.com products of the same size and kind for each CUSTOM- material, best first, with the Item # you saw for each. If you aren't sure which one is meant, list them anyway: the contractor picks. Leave out any whose Item # you didn't see, and use price 0 when no price was shown.")
         appendLine("Left hand and right hand doors are different items. When the material doesn't say which hand, list both.")
     }
+    if (items.any { com.example.domain.ProductKind.isWetDrywall(it.itemName) }) appendLine(com.example.domain.ProductKind.WET_DRYWALL_HINT)
     if (lowesOnly) appendLine("A Lowe's price shown in the Google results counts, even when the product page hides it. Only use Lowe's own price and Item #, never another store's. If Lowe's doesn't carry a material, leave it out.")
     else appendLine("Only if Lowe's doesn't carry it, use Home Depot or Menards and leave discovered_lowes_item_number empty.")
     appendLine()
@@ -258,7 +259,7 @@ private fun lowesChoices(answer: JSONObject, number: String, title: String, pric
     val listed = LowesFind.products(answer.optJSONArray("lowes_choices"), mutableListOf()) { _, _ -> seenLowes }
     val main = LowesFind.products(JSONArray().put(JSONObject().put("title", title).put("item_number", number).put("price", if (price.isNaN()) 0.0 else price)), mutableListOf()) { _, _ -> seenLowes }
     return (main.filter { it.title.isNotBlank() && listed.none { l -> PriceBookIdNormalizer.sameNumber(l.itemNumber, it.itemNumber) } } + listed)
-        .filterNot { it.title.isBlank() || DoorHand.isOpposite(itemName, it.title) }.take(4)
+        .filterNot { it.title.isBlank() || DoorHand.isOpposite(itemName, it.title) || com.example.domain.ProductKind.differ(itemName, it.title) }.take(4)
 }
 
 /**
@@ -294,6 +295,8 @@ internal fun parsePriceResults(
             val itemId = if (single != null) answeredId else PriceBookIdNormalizer.normalize(req.lowesItemNumber)
             val cost = obj.optDouble("unit_cost", 0.0)
             val rawNumber = obj.optString("discovered_lowes_item_number", "").trim()
+                .takeUnless { PriceBookIdNormalizer.normalize(it) in LowesFind.notItemNumbers(obj.optJSONArray("lowes_choices")) }
+                ?.takeUnless { com.example.domain.ProductKind.differ(req.itemName, obj.optString("store_product_name").ifBlank { req.itemName }) }.orEmpty()
             val storeName = obj.optString("store_product_name", "").trim()
             val choices = if (withChoices && PriceBookIdNormalizer.isCustomId(req.lowesItemNumber)) lowesChoices(obj, rawNumber, storeName, cost, req.itemName, sources) else emptyList()
             val title = storeName.ifBlank { choices.firstOrNull { PriceBookIdNormalizer.sameNumber(it.itemNumber, rawNumber) }?.title.orEmpty() }
@@ -563,6 +566,7 @@ class GeminiAiService {
                     properties = mapOf(
                         "title" to Schema.string(description = "Product title on lowes.com"),
                         "item_number" to Schema.string(description = "The number after 'Item #' on the page, or empty string if it wasn't seen"),
+                        "model_number" to Schema.string(description = "The number after 'Model #', or empty string if it wasn't seen"),
                         "price" to Schema.double(description = "Price in USD shown for one, or 0 if no price was shown"),
                         "url" to Schema.string(description = "Address of the lowes.com product page")
                     )
@@ -591,6 +595,7 @@ class GeminiAiService {
                                 properties = mapOf(
                                     "title" to Schema.string(description = "Product title on lowes.com"),
                                     "item_number" to Schema.string(description = "The number after 'Item #'"),
+                                    "model_number" to Schema.string(description = "The number after 'Model #', or empty string if it wasn't seen"),
                                     "price" to Schema.double(description = "Price in USD for one unit, or 0 if no price was shown"),
                                     "url" to Schema.string(description = "Address of the lowes.com product page")
                                 )
@@ -2057,7 +2062,7 @@ class GeminiAiService {
                 return@withContext buildRetailItemResult(
                     root = lowesRoot,
                     store = RetailStore.LOWES,
-                    lowesItemNumber = if (LowesFirstLookup.isLowesItemNumber(lowesNumberRaw)) {
+                    lowesItemNumber = if (LowesFirstLookup.isLowesItemNumber(lowesNumberRaw) && !LowesFind.isPageNumber(lowesNumberRaw, lowesUrl)) {
                         PriceBookIdNormalizer.normalize(lowesNumberRaw)
                     } else "",
                     sources = lowesSources,

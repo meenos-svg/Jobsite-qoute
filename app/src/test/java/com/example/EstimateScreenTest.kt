@@ -34,6 +34,8 @@ import com.example.ui.AppTab
 import com.example.ui.JobSiteApp
 import com.example.ui.JobSiteViewModel
 import com.example.ui.theme.JobSiteQuoteTheme
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -67,7 +69,16 @@ class EstimateScreenTest {
     }
 
     @After
-    fun close() = db.close()
+    fun close() {
+        // The view model may still be reading, and a read after the database closes fails whichever test runs next
+        if (::vm.isInitialized) {
+            val work = vm.viewModelScope.coroutineContext[Job]!!
+            work.cancel()
+            val giveUp = System.currentTimeMillis() + 10_000
+            while (!work.isCompleted && System.currentTimeMillis() < giveUp) { idle(); Thread.sleep(5) }
+        }
+        db.close()
+    }
 
     private fun line(id: Long, cat: String, name: String, qty: Double, unit: String, cost: Double, hours: Double) =
         EstimateLineItemEntity(id = id, estimateId = 1, category = cat, itemName = name, qty = qty, unit = unit, wastePct = 0.0, unitMaterialCost = cost, laborHours = hours, sortOrder = id.toInt())

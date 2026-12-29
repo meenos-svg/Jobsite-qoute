@@ -34,7 +34,7 @@ class QuoteLookupReviewTest {
         )
         var rows by mutableStateOf(start)
         rule.setContent {
-            JobSiteQuoteTheme { Surface { QuoteLookupReview(rows, listOf("Tile" to "Nothing found"), emptyList(), { r -> rows = rows.map { if (it.id == r.id) r else it } }, {}, {}, {}) } }
+            JobSiteQuoteTheme { Surface { QuoteLookupReview(rows, listOf("Tile" to "Nothing found"), emptyList(), { r -> rows = rows.map { if (it.id == r.id) r else it } }, {}, {}, {}, {}) } }
         }
         rule.onNodeWithText("From Google. The quote has $3.00.").assertExists()
         rule.onNodeWithText("No price found. Left blank, it stays at $3.00.").assertExists()

@@ -137,6 +137,7 @@ import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
+import com.example.domain.NumberCheck
 import com.example.domain.QuoteLookup
 import com.example.domain.addSaid
 import com.example.domain.StoreNumbers
@@ -243,6 +244,8 @@ fun EstimateTabScreen(
     val oldPriceDates = remember(state.lineItems, state.priceBook, googlePriceMarks) {
         OldPrices.datesOfOld(state.lineItems, state.priceBook, System.currentTimeMillis(), googlePriceMarks)
     }
+    val numberMarks by viewModel.numberMarks.collectAsState()
+    val uncheckedNumbers = remember(state.lineItems, state.priceBook, numberMarks) { NumberCheck.unchecked(state.lineItems, state.priceBook, numberMarks) }
     val toLookUp = remember(state.lineItems, state.priceBook, googlePriceMarks) {
         QuoteLookup.wanted(state.lineItems, state.priceBook, googlePriceMarks, System.currentTimeMillis()).size
     }
@@ -572,6 +575,10 @@ fun EstimateTabScreen(
                                     duplicateFlag = duplicateFlags[calcLine.item.id],
                                     priceNotFromLowes = notFromLowes[calcLine.item.id],
                                     oldPriceDate = oldPriceDates[calcLine.item.id],
+                                    checkNumber = uncheckedNumbers[calcLine.item.id],
+                                    onNumberWrong = { viewModel.itemNumberIsWrong(calcLine.item) },
+                                    onStillGood = { viewModel.priceStillGood(calcLine.item) },
+                                    onNumberRight = { viewModel.confirmItemNumber(calcLine.item) },
                                     googlePriceDate = GooglePrices.dateOf(calcLine.item, googlePriceMarks),
                                     onNotDuplicate = { others -> viewModel.markNotDuplicate(calcLine.item, others) },
                                     attachedPhotos = itemPhotos,
@@ -2187,6 +2194,10 @@ internal fun EditableLineItemCard(
     priceNotFromLowes: String? = null,
     oldPriceDate: Long? = null,
     googlePriceDate: Long? = null,
+    checkNumber: String? = null,
+    onNumberRight: () -> Unit = {},
+    onNumberWrong: () -> Unit = {},
+    onStillGood: () -> Unit = {},
     onNotDuplicate: (List<EstimateLineItemEntity>) -> Unit = {},
     attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
     onAddPhoto: () -> Unit = {},
@@ -2233,7 +2244,8 @@ internal fun EditableLineItemCard(
     }
 
     val facts = lineFacts(calcLine, noNumber, attachedPhotos.size, googlePriceDate.takeIf { oldPriceDate == null })
-    val needs = lineNeeds(item, duplicateFlag != null, oldPriceDate, priceNotFromLowes)
+    val needs = if (expanded) lineNeeds(item, duplicateFlag != null, null, null) // The open card says the rest just below
+        else lineNeeds(item, duplicateFlag != null, oldPriceDate, priceNotFromLowes, checkNumber != null)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2278,6 +2290,8 @@ internal fun EditableLineItemCard(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
+                    if (isAdmin && item.clientItemNumber != null) CheckNumberRow(item.clientItemNumber.orEmpty(), checkNumber, onNumberRight, onNumberWrong)
+
                     if (oldPriceDate != null) {
                         Text(
                             text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from ${if (googlePriceDate != null) "Google, " else ""}${shortDate(oldPriceDate)}, more than 14 days ago. Check it again.",
@@ -2299,6 +2313,11 @@ internal fun EditableLineItemCard(
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("not_lowes_price_${item.id}")
                         )
+                    }
+                    if (isAdmin && item.unitMaterialCost > 0.0 && (oldPriceDate != null || googlePriceDate != null || priceNotFromLowes != null)) {
+                        OutlinedButton(onClick = onStillGood, modifier = Modifier.testTag("price_still_good_${item.id}")) {
+                            Text("${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is still good")
+                        }
                     }
 
                     if (duplicateFlag != null) {
