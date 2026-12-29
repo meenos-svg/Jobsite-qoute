@@ -40,8 +40,16 @@ data class StagedScopeReviewItem(
     /** The unit price before Lowe's changed it, so picking another item doesn't keep the last one's price. */
     val costBeforeLowes: Double? = null,
     /** How [laborHours] was figured. */
-    val laborReason: LaborReason? = null
+    val laborReason: LaborReason? = null,
+    /** What the store calls the product a typed list's price came from. */
+    val foundAs: String = ""
 ) {
+    /** The product the price is really for, when that isn't just [itemName] again. */
+    val pricedAs: String?
+        get() = (lowesChoices.firstOrNull { PriceBookIdNormalizer.sameNumber(it.itemNumber, lowesItemNumber) }?.title?.ifBlank { null }
+            ?: matchedPriceBookName?.ifBlank { null } ?: foundAs.takeIf { unitMaterialCost > 0.0 }?.ifBlank { null })
+            ?.takeUnless { it.equals(itemName, ignoreCase = true) }
+
     /** [lowesChoices] without the one that's already on. */
     val otherLowesChoices: List<LowesCandidate>
         get() = lowesChoices.filterNot { PriceBookIdNormalizer.sameNumber(it.itemNumber, lowesItemNumber) }
@@ -73,7 +81,9 @@ data class PendingScopeReviewSession(
     /** When true, priced items not yet in the Price Book are added to it (with their Lowe's #) on commit. */
     val saveNewItemsToPriceBook: Boolean = true,
     /** The list only adds to what's on the quote, so replacing the quote with it isn't offered. */
-    val addOnly: Boolean = false
+    val addOnly: Boolean = false,
+    /** Typed as a list in the Add Item sheet. */
+    val fromItemList: Boolean = false
 )
 
 data class CalculatedStagedScopeItem(

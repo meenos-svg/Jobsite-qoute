@@ -143,7 +143,7 @@ object PriceBookMatcher {
         "${a}x${b}x${if (inches && length >= 72 && length % 12 == 0) length / 12 else length} "
     }
 
-    private fun normalize(text: String): String =
+    internal fun normalize(text: String): String =
         plainSizes(text)
             .replace(Regex("(?<=[a-z])-(?=[a-z])"), " ")
             .replace(Regex("[^a-z0-9/\\-]"), " ")

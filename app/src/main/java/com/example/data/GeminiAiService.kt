@@ -226,10 +226,12 @@ internal suspend fun <T, R> executeFaultTolerantBatch(
     )
 }
 
-internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String, withChoices: Boolean = false): String = buildString {
+internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String, withChoices: Boolean = false, oneSearchEach: Boolean = false): String = buildString {
     appendLine("Look up the current price at Lowe's (lowes.com) for each of these ${items.size} construction materials.")
     if (near.isNotBlank()) appendLine("Use the price at the Lowe's store closest to $near.")
     appendLine("Search for every material on its own, for example: site:lowes.com 2x4x8 stud. Turn contractor wording into the words a store uses, and don't stop after the first few materials.")
+    // Google bills by the search, not by the request
+    if (oneSearchEach) appendLine("Use one search for each material. Search again only for one whose first search showed nothing from Lowe's.")
     appendLine("Stores title lumber by the inch and by species: a 2x4x8 SPF stud is \"2-in x 4-in x 96-in Kiln-dried Spruce Pine Fir Stud\". Several brands or species of the same basic board count as the same item; use the one the closest store carries.")
     appendLine("Return one entry in `items` for each material. Copy its lowes_item_number and item_name exactly as given, so each price stays with its own material. The store's own title goes in store_product_name.")
     appendLine("unit_cost is the USD price for one of the unit given. If the store sells it by the pack or by another length, work out the price for one unit. If you found the product but not its price, set unit_cost to 0 and still give its number. If you didn't find the product, leave that material out. Never guess.")
@@ -1305,6 +1307,7 @@ class GeminiAiService {
         localZipCode: String = "",
         localRegionHint: String = "",
         withChoices: Boolean = false,
+        oneSearchEach: Boolean = false,
         onPage: suspend (results: List<PriceLookupResult>, queries: List<String>, sources: List<GroundingSource>) -> Unit,
         onSkipped: (BatchRefreshSkippedItem) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
@@ -1313,7 +1316,7 @@ class GeminiAiService {
             fun skip(req: PriceLookupRequest, reason: String) =
                 onSkipped(BatchRefreshSkippedItem(lowesItemNumber = req.lowesItemNumber, itemName = req.itemName, reason = reason))
             try {
-                val page = askForPrices(pricesTogetherPrompt(batch, near, withChoices), batch, PRICE_CALL_TIMEOUT_MS, withChoices)
+                val page = askForPrices(pricesTogetherPrompt(batch, near, withChoices, oneSearchEach), batch, PRICE_CALL_TIMEOUT_MS, withChoices)
                 onPage(page.results, page.queries, page.sources)
                 val priced = page.results.filter { it.unitCost > 0.0 }.map { it.lowesItemNumber }.toSet()
                 batch.filter { PriceBookIdNormalizer.normalize(it.lowesItemNumber) !in priced }.forEach { skip(it, "No price found") }

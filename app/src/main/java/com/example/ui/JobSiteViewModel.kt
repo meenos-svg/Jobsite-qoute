@@ -73,6 +73,7 @@ import com.example.domain.ActiveMarginSort
 import com.example.domain.BarcodeMaterialParser
 import com.example.domain.DoorHand
 import com.example.domain.LowesCandidate
+import com.example.domain.ItemList
 import com.example.domain.LowesFind
 import com.example.domain.ChangeOrderCalculator
 import com.example.domain.ChangeOrderClock
@@ -3386,7 +3387,8 @@ class JobSiteViewModel(
             val verb = if (useReplace) "Replaced estimate with" else "Compiled"
             val formattedMat = EstimateCalculator.formatCurrency(summary.totalMaterialCost)
             _snackbarEvents.tryEmit(
-                if (session.addOnly) "Added ${entities.size}, filled in ${includedItems.count { it.fillsLineId != null }} from your walk-through."
+                if (session.fromItemList) "Added ${entities.size} item(s) ($formattedMat materials) to ${session.targetEstimateTitle}."
+                else if (session.addOnly) "Added ${entities.size}, filled in ${includedItems.count { it.fillsLineId != null }} from your walk-through."
                 else "$verb ${entities.size} item(s) ($formattedMat materials) into ${session.targetEstimateTitle}."
             )
             runDeckCheck(estimateId = targetId, auto = true)
@@ -3605,6 +3607,56 @@ class JobSiteViewModel(
             localZipCode = zip,
             localRegionHint = region,
             onProgress = onProgress
+        )
+    }
+
+    /**
+     * "AI Find" with more than one item typed: prices what it can from the Price Book, looks up the rest together, and
+     * opens the review screen. Throws with a readable message when the lookup didn't work, so the list can be sent again.
+     */
+    suspend fun findItemListTogether(entries: List<ItemList.Entry>, onProgress: (String) -> Unit = {}) {
+        if (!requireAdminPermission("add scope line items")) throw IllegalStateException("Only an admin can add items to this quote.")
+        val current = uiState.value.activeEstimate ?: throw IllegalStateException("Open a quote first.")
+        if (isQuoteLocked(current.id)) throw IllegalStateException("This quote is locked.")
+        val priceBook = repository.getPriceBookSnapshot()
+        val staged = ItemList.staged(entries, priceBook, System.currentTimeMillis()) { UUID.randomUUID().toString() }
+        val toFind = staged.filter(ItemList::needsLookup)
+        val found = java.util.concurrent.ConcurrentHashMap<String, PriceLookupResult>()
+        val problems = CopyOnWriteArrayList<String>()
+        if (toFind.isNotEmpty()) {
+            if (!uiState.value.priceBookSync.isOnline) throw IllegalStateException("You're offline. Try again once you're back online.")
+            val settings = uiState.value.settings
+            val jobZip = Regex("\\b\\d{5}\\b").findAll(current.jobAddress).lastOrNull()?.value.orEmpty()
+            val requests = toFind.mapIndexed { index, item ->
+                PriceLookupRequest(lowesItemNumber = "CUSTOM-${index + 1}", itemName = StoreNumbers.productName(item.itemName), category = item.category, unit = item.unit)
+            }
+            val draftIds = requests.zip(toFind) { req, item -> req.lowesItemNumber to item.draftId }.toMap()
+            onProgress("Finding ${toFind.size} item(s) at Lowe's…")
+            aiService.lookUpPricesTogether(
+                requests = requests,
+                localZipCode = jobZip.ifBlank { settings.cleanZipCode },
+                localRegionHint = if (jobZip.isNotBlank()) "" else settings.formattedCityStateZip,
+                withChoices = true,
+                oneSearchEach = true,
+                onPage = { results, _, _ -> results.forEach { r -> draftIds[r.lowesItemNumber]?.let { found[it] = r } } },
+                onSkipped = { problems += it.reason }
+            )
+            if (found.isEmpty()) {
+                throw IllegalStateException("Nothing came back from Lowe's: ${problems.firstOrNull { it.isNotBlank() } ?: "no answer"}. Your list is still here to try again.")
+            }
+        }
+        val nowMs = System.currentTimeMillis()
+        val items = staged.map { item -> found[item.draftId]?.let { ItemList.apply(item, it, priceBook, nowMs) } ?: item }
+        val noPrice = items.count { it.unitMaterialCost <= 0.0 }
+        if (noPrice > 0) _snackbarEvents.tryEmit("$noPrice of ${items.size} item(s) still need a price. They're marked in red.")
+        _pendingScopeReview.value = PendingScopeReviewSession(
+            targetEstimateId = current.id,
+            targetEstimateTitle = current.projectTitle.ifBlank { current.clientName.ifBlank { "Active Estimate" } },
+            sourceLabel = "Your list (${items.size} items)",
+            existingLineCount = repository.getLineItemsSnapshot(current.id).size,
+            items = items,
+            addOnly = true,
+            fromItemList = true
         )
     }
 
