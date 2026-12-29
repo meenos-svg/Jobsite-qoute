@@ -1,10 +1,5 @@
 package com.example.ui
 
-import android.app.Activity
-import android.content.Intent
-import android.speech.RecognizerIntent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,7 +49,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.WalkSheet
 import com.example.domain.WalkSizes
-import java.util.Locale
 
 /**
  * The walk-through: name the room, type or say what's up in it, add pictures. Every change is saved through [onChange]
@@ -71,19 +65,7 @@ fun WalkThroughDialog(
     onClose: () -> Unit,
     photos: WalkPhotos
 ) {
-    var heard by remember { mutableStateOf<(String) -> Unit>({}) }
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard(it) }
-    }
-    val listen: ((String) -> Unit) -> Unit = { onText ->
-        heard = onText
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say what's up in this room")
-        }
-        runCatching { speech.launch(intent) }.onFailure { onNotify("Voice typing isn't available on this phone. Type it instead.") }
-    }
+    val listen = rememberVoiceTyping("Say what's up in this room", onNotify)
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             WalkThroughContent(title, start, onChange, onAdd, onCopy, onClose, listen, Modifier.systemBarsPadding().imePadding(), photos)

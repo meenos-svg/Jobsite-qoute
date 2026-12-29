@@ -17,7 +17,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -37,10 +36,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -57,9 +54,6 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -69,7 +63,6 @@ import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -79,11 +72,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -95,13 +86,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureAsPdf
 import com.example.data.ProjectPhotoCategory
@@ -117,7 +113,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -127,10 +122,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.BarcodeScanDestination
-import com.example.data.ConfidenceLevel
 import com.example.data.ConstructionCategories
 import com.example.data.EstimateLineItemEntity
 import com.example.data.GooglePrices
@@ -139,12 +132,12 @@ import com.example.data.EstimateTemplateEntity
 import com.example.data.PriceBookIdNormalizer
 import com.example.data.PriceBookItemEntity
 import com.example.data.ProjectPhotoEntity
-import com.example.data.ScopeStatus
 import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
 import com.example.domain.QuoteLookup
+import com.example.domain.addSaid
 import com.example.domain.StoreNumbers
 import com.example.domain.JobActuals
 import com.example.domain.LaborCheck
@@ -155,7 +148,6 @@ import com.example.domain.TemplateApplyMode
 import com.example.domain.WeatherDelaySeverity
 import com.example.ui.theme.MonoNumberLarge
 import com.example.ui.theme.MonoNumberMedium
-import com.example.ui.theme.MonoNumberSmall
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -168,7 +160,10 @@ fun EstimateTabScreen(
     onJumpToPriceBook: () -> Unit,
     onJumpToProposal: () -> Unit,
     onOpenDailyLog: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenJobs: () -> Unit = {},
+    onOpenClock: () -> Unit = {},
+    runningClock: LaborEntryEntity? = null
 ) {
     val activeEstimate = state.activeEstimate
     val photos = remember(activeEstimate?.photoPathsSerialized) {
@@ -257,8 +252,10 @@ fun EstimateTabScreen(
     var pendingApplyTemplate by remember { mutableStateOf<EstimateTemplateSummary?>(null) }
     var addPhotoTarget by remember { mutableStateOf<PhotoAttachmentTarget?>(null) }
     var zoomViewerPhotoId by remember { mutableStateOf<Long?>(null) }
-    var showJobExtras by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
-    var showFieldGuide by rememberSaveable { mutableStateOf(false) }
+    // What's open from the three dots
+    var tool by rememberSaveable(activeEstimate?.id) { mutableStateOf<QuoteTool?>(null) }
+    // The last AI run came from the room box, so "Try again" can run it again
+    var fromRoomBox by rememberSaveable(activeEstimate?.id) { mutableStateOf(false) }
     var showAiEstimateSheet by rememberSaveable { mutableStateOf(false) }
     val laborEntries by viewModel.laborEntries.collectAsState()
     val laborReasons by viewModel.laborReasons.collectAsState()
@@ -287,55 +284,18 @@ fun EstimateTabScreen(
     val canEditDetails = isAdmin && !isSentLocked
     var showProjectDetails by rememberSaveable { mutableStateOf(false) }
     var showWalkThrough by rememberSaveable { mutableStateOf(false) }
-    var walkAfterDetailsFor by rememberSaveable { mutableStateOf<Long?>(null) }
     var showWeatherDetails by rememberSaveable { mutableStateOf(false) }
     val pendingDetailsEstimateId by viewModel.pendingProjectDetailsEstimateId.collectAsState()
     LaunchedEffect(pendingDetailsEstimateId, activeEstimate?.id) {
         val pending = pendingDetailsEstimateId
         if (pending != null && pending == activeEstimate?.id) {
             showProjectDetails = true
-            walkAfterDetailsFor = pending
             viewModel.consumePendingProjectDetails()
         }
     }
-    // A new estimate goes from the client's name straight to the walk-through
-    LaunchedEffect(showProjectDetails, walkAfterDetailsFor) {
-        if (!showProjectDetails && walkAfterDetailsFor != null) {
-            if (walkAfterDetailsFor == activeEstimate?.id && canEditDetails) showWalkThrough = true
-            walkAfterDetailsFor = null
-        }
-    }
     val isEditingSentEstimate = isLockedStatus && !isSentLocked
-    // Keep extras open while an AI scope job or receipt scan is running/awaiting review so progress, errors and new receipts stay visible
-    val jobExtrasExpanded = showJobExtras ||
-        state.scopeAiState !is AiTaskState.Idle ||
-        state.scopeModifyAiState !is AiTaskState.Idle ||
-        state.pendingScopeModification != null ||
-        state.receiptScanAiState !is AiTaskState.Idle
-
-    // Mirrors the item order of the QUOTE section below; keep in sync if items are added/reordered there.
-    fun quoteExtrasHeaderIndex(): Int {
-        var index = 0
-        if (state.receiptScanAiState !is AiTaskState.Idle) index++
-        val weather = state.weatherUiState as? WeatherUiState.Loaded
-        if (weather != null && weather.assessment.overallRisk != WeatherDelaySeverity.CLEAR) index++
-        if (isSentLocked) {
-            index += 2 // sent-lock banner + read-only totals
-        } else {
-            if (isEditingSentEstimate) index++ // "editing a sent estimate" notice
-            index++ // price book sync / unpriced alerts
-        }
-        index++ // line items header
-        index += when {
-            state.calculation.lines.isNotEmpty() && !isSentLocked -> state.calculation.lines.size + 1 // + quick actions
-            state.calculation.lines.isNotEmpty() -> state.calculation.lines.size
-            !isSentLocked -> 1 // empty quick-start grid
-            else -> 0
-        }
-        if (isAdmin && !isSentLocked) index++ // rates, markups & tax
-        if (activeEstimate != null) index++ // quote-to-job banner
-        return index
-    }
+    // The list holds its place when something is put in above it, which would leave the room box out of sight as a job loads
+    LaunchedEffect(activeEstimate?.id, canEditDetails) { listState.scrollToItem(0) }
 
     LaunchedEffect(isAdmin) {
         if (!isAdmin && (activeSection == EstimateWorkspaceSection.QUOTE || activeSection == EstimateWorkspaceSection.INVOICE)) {
@@ -375,22 +335,47 @@ fun EstimateTabScreen(
         photos.count { legacyPath -> state.projectPhotos.none { it.filePath == legacyPath } }
     }
     val unifiedPhotoCount = state.projectPhotos.size + legacyOnlyPhotoCount
-    val fieldCaptureCount = unifiedPhotoCount + state.voiceMemos.size + state.quickNotes.size
     val loadedWeather = state.weatherUiState as? WeatherUiState.Loaded
 
+    val aiBusy = state.scopeAiState is AiTaskState.Loading
+    val listen = rememberVoiceTyping("Say the room and what it needs") { viewModel.notifyMessage(it) }
+    val addMenu = buildList {
+        add(QuoteMenuItem("Find one item", Icons.Default.Search, "estimate_add_item_button") { showAddLineDialog = true })
+        add(QuoteMenuItem("Room by room, with pictures", Icons.Default.Checklist, "quote_walk_through_button") { showWalkThrough = true })
+        add(QuoteMenuItem("From photos", Icons.Default.AddAPhoto, "quote_ai_estimate_button", enabled = !aiBusy) { showAiEstimateSheet = true })
+        add(QuoteMenuItem("Scan a barcode", Icons.Default.QrCodeScanner, "quote_inline_scan_barcode_button") { viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED) })
+        add(QuoteMenuItem("Scan a receipt", Icons.AutoMirrored.Filled.ReceiptLong, "quote_inline_scan_receipt_button", enabled = state.receiptScanAiState !is AiTaskState.Loading) { requestCameraForReceiptScan() })
+        add(QuoteMenuItem("Lowe's list (PDF)", Icons.Default.PictureAsPdf, "quote_import_material_pdf_button", enabled = !aiBusy) { fromRoomBox = false; materialListPdfLauncher.launch(arrayOf("application/pdf")) })
+        add(QuoteMenuItem("Use a template", Icons.Default.Layers, "quote_use_template_button") { showTemplatesLibrary = true })
+    }
+    val moreMenu = if (activeEstimate == null) emptyList() else buildList {
+        add(QuoteMenuItem("Client, address and notes", Icons.Default.Edit, "more_details") { showProjectDetails = true })
+        add(QuoteMenuItem("Status", Icons.Default.Flag, "more_status") { tool = QuoteTool.STATUS })
+        if (isAdmin && !isSentLocked) {
+            add(QuoteMenuItem("Rates, markups and tax", Icons.Default.Percent, "more_rates") { tool = QuoteTool.RATES })
+            add(QuoteMenuItem("Go over the quote with AI", Icons.Default.AutoAwesome, "more_ai") { tool = QuoteTool.AI })
+        }
+        if (isAdmin) add(QuoteMenuItem("Photos and receipts", Icons.Default.PhotoLibrary, "more_photos") { tool = QuoteTool.PHOTOS })
+        else add(QuoteMenuItem("Add a photo", Icons.Default.AddAPhoto, "more_add_photo") { addPhotoTarget = PhotoAttachmentTarget() })
+        add(QuoteMenuItem("Weather", Icons.Default.WbSunny, "more_weather") { showWeatherDetails = true })
+        if (isAdmin) {
+            add(QuoteMenuItem(if (activeEstimate.estimateStatus().isOpenQuote) "Start this job" else "Finish this job", Icons.Default.PlayArrow, "more_start_job") { tool = QuoteTool.START })
+            if (state.lineItems.isNotEmpty()) add(QuoteMenuItem("Save as a template", Icons.Default.BookmarkAdd, "more_save_template") {
+                editingTemplate = null
+                showSaveTemplateDialog = true
+            })
+        }
+        add(QuoteMenuItem("What do these fields mean?", Icons.AutoMirrored.Filled.HelpOutline, "line_item_field_guide_toggle") { tool = QuoteTool.HELP })
+        if (isAdmin && !isClosedOut) add(QuoteMenuItem("Close out the job", Icons.Default.Lock, "more_close_out") { tool = QuoteTool.CLOSE_OUT })
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
-        // Compact Sticky Active Job Header + Section Switcher (Quote | Scope | Field | Invoice)
         EstimateWorkspaceHeaderBar(
             projectTitle = projectTitle,
             clientName = clientName,
             jobAddress = jobAddress,
             status = activeEstimate?.estimateStatus() ?: EstimateStatus.DRAFT,
-            scopeStatus = activeEstimate?.scopeStatusEnum() ?: ScopeStatus.DRAFT,
-            lastUpdatedByName = activeEstimate?.lastUpdatedByName.orEmpty(),
-            updatedAtMs = activeEstimate?.updatedAt ?: 0L,
             activeSection = activeSection,
-            lineItemCount = state.calculation.lines.size,
-            fieldCaptureCount = fieldCaptureCount,
             onSelectSection = { nextSection ->
                 activeSection = nextSection
                 coroutineScope.launch { listState.scrollToItem(0) }
@@ -398,13 +383,12 @@ fun EstimateTabScreen(
             onUpdateStatus = { newStatus ->
                 activeEstimate?.let { viewModel.updateEstimateStatus(it.id, newStatus) }
             },
-            onUpdateScopeStatus = { newScopeStatus ->
-                activeEstimate?.let { viewModel.updateEstimateScopeStatus(it.id, newScopeStatus) }
-            },
-            onTapEditDetails = { showProjectDetails = true },
+            onOpenJobs = onOpenJobs,
+            onOpenClock = onOpenClock,
+            menu = moreMenu,
             isAdmin = isAdmin,
-            photoCount = state.projectPhotos.size,
-            onAddJobPhoto = { addPhotoTarget = PhotoAttachmentTarget() }
+            waitingRequests = if (isAdmin) state.pendingChangeOrderRequests.size else 0,
+            runningClock = runningClock
         )
 
         Box(
@@ -415,8 +399,8 @@ fun EstimateTabScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (activeSection == EstimateWorkspaceSection.QUOTE) 8.dp else 14.dp)
             ) {
                 if (state.receiptScanAiState !is AiTaskState.Idle) {
                     item(key = "home_receipt_scan_status") {
@@ -473,345 +457,104 @@ fun EstimateTabScreen(
                             }
                         }
 
-                        // Price Book Sync + Unpriced Alerts
-                        if (!isSentLocked) item(key = "quote_rates_and_sync") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PriceBookSyncCompactBanner(
-                                    sync = state.priceBookSync,
-                                    onClick = onJumpToPriceBook
-                                )
-
-                                val noPrice = remember(state.lineItems) { state.lineItems.filter { OldPrices.missing(it) != null }.map { it.itemName } }
-                                if (noPrice.isNotEmpty()) {
-                                    Surface(
-                                        onClick = onJumpToPriceBook,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = MaterialTheme.shapes.medium,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.WarningAmber,
-                                                contentDescription = "Unpriced items",
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "No price on ${noPrice.take(3).joinToString(", ")}${if (noPrice.size > 3) " and ${noPrice.size - 3} more" else ""}. " +
-                                                    "Type it on the item, or tap to look it up in the Price Book.",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                contentDescription = "Open Price Book",
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                        if (canEditDetails && activeEstimate != null) item(key = "room_box") {
+                            val quoteId = activeEstimate.id
+                            // Read again whenever the notes change or the room by room page closes
+                            val rooms = remember(quoteId, activeEstimate.scopeNotes, showWalkThrough) {
+                                com.example.data.DeckPlanStore.loadWalk(quoteId).rooms.map { it.name }.filter { it.isNotBlank() }
                             }
+                            RoomBox(
+                                quoteId = quoteId,
+                                rooms = rooms,
+                                busy = aiBusy,
+                                listen = listen,
+                                onPutOn = { said ->
+                                    val sheet = viewModel.walkSheet(quoteId).addSaid(said)
+                                    viewModel.saveWalkSheet(quoteId, sheet)
+                                    fromRoomBox = true
+                                    viewModel.addWalkToQuote(quoteId, sheet) { notes ->
+                                        scopeNotes = notes
+                                        viewModel.generateAiEstimate(notes)
+                                    }
+                                },
+                                onOpenRooms = { showWalkThrough = true }
+                            )
                         }
-
-                        // Explicit Scope Line Items Header with "+ Add Item" & Inline Scan Controls (replaces floating FAB)
-                        item(key = "line_items_section_title") {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        if (isAdmin && !isSentLocked && (state.scopeAiState is AiTaskState.Loading || state.scopeAiState is AiTaskState.Error)) item(key = "quote_ai_state") {
+                            when (val aiState = state.scopeAiState) {
+                                is AiTaskState.Loading -> AiProgressPanel(
+                                    label = "AI Estimate",
+                                    state = aiState,
+                                    expectedSeconds = com.example.domain.AiProgress.ESTIMATE_SECONDS
+                                )
+                                is AiTaskState.Error -> Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "${stringResource(R.string.estimate_line_items_title)} (${state.calculation.lines.size})",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            InfoTip(HelpTopics.LineItems)
-                                        }
-                                        Text(
-                                            text = if (isSentLocked) "Locked • unlock above to edit" else "Tap any item to edit inline",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (!isSentLocked && duplicateFlags.isNotEmpty()) {
-                                            Text(
-                                                text = "${duplicateFlags.size} items may be duplicates. Look for the Duplicate? tag.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.testTag("duplicate_flags_summary")
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = { showFieldGuide = !showFieldGuide },
-                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("line_item_field_guide_toggle")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = if (showFieldGuide) "Hide field guide" else "What do these fields mean?",
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    if (!isSentLocked) Button(
-                                        onClick = { showAddLineDialog = true },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        shape = MaterialTheme.shapes.medium,
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("estimate_add_item_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = stringResource(R.string.estimate_add_item_button),
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                if (showFieldGuide) {
-                                    LineItemFieldGuide()
-                                }
-
-                                if (isAdmin && !isSentLocked) {
-                                    Button(
-                                        onClick = { showWalkThrough = true },
-                                        shape = MaterialTheme.shapes.medium,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
-                                            .testTag("quote_walk_through_button")
-                                    ) {
-                                        Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Walk-through • room by room", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Button(
-                                        onClick = { showAiEstimateSheet = true },
-                                        enabled = state.scopeAiState !is AiTaskState.Loading,
-                                        shape = MaterialTheme.shapes.medium,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.secondary,
-                                            contentColor = MaterialTheme.colorScheme.onSecondary
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
-                                            .testTag("quote_ai_estimate_button")
-                                    ) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("AI Estimate • describe or photograph the job", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (state.lineItems.isNotEmpty()) {
-                                        Button(
-                                            onClick = { activeEstimate?.let { viewModel.lookUpQuote(it.id) } },
-                                            enabled = toLookUp > 0,
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 52.dp)
-                                                .testTag("quote_look_up_all_button")
-                                        ) {
-                                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                if (toLookUp > 0) "Find item numbers and prices ($toLookUp)" else "Item numbers and prices are set",
-                                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                showRefineQuote = true
-                                                viewModel.refineQuoteWithAi()
-                                            },
-                                            enabled = state.scopeModifyAiState !is AiTaskState.Loading,
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag("quote_refine_ai_button")
-                                        ) {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Refine quote with AI • checks all notes", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        OutlinedButton(
-                                            onClick = { viewModel.runDeckCheck() },
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag("quote_deck_check_button")
-                                        ) {
-                                            Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Check quote • app rules, no AI", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                    val isScanningReceipt = state.receiptScanAiState is AiTaskState.Loading
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(start = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
-                                            },
-                                            shape = MaterialTheme.shapes.medium,
-                                            contentPadding = PaddingValues(horizontal = 12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("quote_inline_scan_barcode_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.QrCodeScanner,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = stringResource(R.string.estimate_inline_scan_barcode),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        FilledTonalButton(
-                                            onClick = { requestCameraForReceiptScan() },
-                                            enabled = !isScanningReceipt,
-                                            shape = MaterialTheme.shapes.medium,
-                                            contentPadding = PaddingValues(horizontal = 12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("quote_inline_scan_receipt_button")
-                                        ) {
-                                            if (isScanningReceipt) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(16.dp),
-                                                    strokeWidth = 2.dp
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = stringResource(R.string.estimate_inline_scan_receipt),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-
-                                    // Supplier material list / quote PDF (e.g. Lowe's) -> staged line items
-                                    val aiBusy = state.scopeAiState is AiTaskState.Loading
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedButton(
-                                            onClick = { materialListPdfLauncher.launch(arrayOf("application/pdf")) },
-                                            enabled = !aiBusy,
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("quote_import_material_pdf_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.PictureAsPdf,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Import Lowe's list (PDF)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        InfoTip(HelpTopics.MaterialListPdf)
-                                    }
-                                    when (val aiState = state.scopeAiState) {
-                                        is AiTaskState.Loading -> AiProgressPanel(
-                                            label = "AI Estimate",
-                                            state = aiState,
-                                            expectedSeconds = com.example.domain.AiProgress.ESTIMATE_SECONDS
+                                        Text(
+                                            text = aiState.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        is AiTaskState.Error -> Surface(
-                                            color = MaterialTheme.colorScheme.errorContainer,
-                                            shape = MaterialTheme.shapes.small,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(start = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = aiState.message,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                TextButton(onClick = { viewModel.dismissScopeError() }) { Text("OK") }
-                                            }
-                                        }
-                                        else -> Unit
+                                        if (fromRoomBox && canEditDetails) TextButton(
+                                            onClick = { viewModel.generateAiEstimate(activeEstimate?.scopeNotes.orEmpty()) },
+                                            modifier = Modifier.testTag("room_box_try_again")
+                                        ) { Text("Try again") }
+                                        TextButton(onClick = { viewModel.dismissScopeError() }) { Text("OK") }
                                     }
+                                }
+                                else -> Unit
+                            }
+                        }
+                        if (isAdmin && !isSentLocked && (state.scopeModifyAiState !is AiTaskState.Idle || state.pendingScopeModification != null)) item(key = "quote_ai_changes") {
+                            NoticeRow(
+                                when {
+                                    state.pendingScopeModification != null -> "The AI's changes are ready. Tap to look."
+                                    state.scopeModifyAiState is AiTaskState.Error -> "The AI couldn't finish. Tap to see why."
+                                    else -> "The AI is going over the quote. Tap to watch."
+                                }, "quote_ai_changes"
+                            ) { tool = QuoteTool.AI }
+                        }
+
+                        if (!isSentLocked && (state.priceBookSync.state == PriceBookSyncState.NEEDS_REFRESH ||
+                            (!state.priceBookSync.isOnline && state.priceBookSync.state != PriceBookSyncState.SYNCED))) item(key = "quote_price_book_problem") {
+                            PriceBookSyncCompactBanner(sync = state.priceBookSync, onClick = onJumpToPriceBook)
+                        }
+
+                        item(key = "line_items_section_title") {
+                            Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val note = if (isSentLocked) "" else quoteListNote(state.lineItems.count { OldPrices.missing(it) != null }, duplicateFlags.size)
+                                OnThisQuoteHeader(
+                                    count = state.calculation.lines.size,
+                                    note = when {
+                                        isSentLocked -> "Locked. Unlock it above to change it."
+                                        state.calculation.lines.isEmpty() -> "Nothing yet. Say a room above, or tap Add."
+                                        else -> note
+                                    },
+                                    noteIsWarning = note.isNotBlank(),
+                                    addItems = if (canEditDetails) addMenu else emptyList()
+                                )
+                                if (canEditDetails && toLookUp > 0) OutlinedButton(
+                                    onClick = { activeEstimate?.let { viewModel.lookUpQuote(it.id) } },
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("quote_look_up_all_button")
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Find item numbers and prices ($toLookUp)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
 
-                        if (state.calculation.lines.isEmpty() && !isSentLocked) {
-                            // Guided 2x2 Quick-Start Grid for empty estimates
-                            item(key = "empty_quick_start") {
-                                EstimateQuickStartGrid(
-                                    templateCount = state.estimateTemplates.size,
-                                    onOpenTemplates = { showTemplatesLibrary = true },
-                                    onOpenAiTakeoff = { showAiEstimateSheet = true },
-                                    onOpenBarcodeScanner = {
-                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
-                                    },
-                                    onAddManualItem = { showAddLineDialog = true }
-                                )
-                            }
-                        }
-
-                        if (state.calculation.lines.isNotEmpty()) {
-                            items(state.calculation.lines, key = { it.item.id }) { calcLine ->
+                        linesByCategory(state.calculation.lines).forEach { (category, lines) ->
+                            item(key = "category_$category") { CategoryRow(category, lines) }
+                            items(lines, key = { it.item.id }) { calcLine ->
                                 val itemPhotos = remember(state.projectPhotos, calcLine.item.id) {
                                     ProjectPhotoGalleryOrganizer.photosForLineItem(
                                         state.projectPhotos,
@@ -856,224 +599,6 @@ fun EstimateTabScreen(
                                 )
                             }
                         }
-
-                        // Compact 1-Tap Quick Action Strip below Line Items
-                        if (state.calculation.lines.isNotEmpty() && !isSentLocked) {
-                            item(key = "quote_quick_actions") {
-                                QuoteQuickActionStrip(
-                                    canSaveTemplate = state.lineItems.isNotEmpty(),
-                                    onAddManualItem = { showAddLineDialog = true },
-                                    onOpenTemplates = { showTemplatesLibrary = true },
-                                    onScanLabel = {
-                                        viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED)
-                                    },
-                                    onSaveAsTemplate = {
-                                        editingTemplate = null
-                                        showSaveTemplateDialog = true
-                                    },
-                                    onOpenFieldCapture = {
-                                        activeSection = EstimateWorkspaceSection.FIELD
-                                        coroutineScope.launch { listState.scrollToItem(0) }
-                                    }
-                                )
-                            }
-                        }
-
-                        // Collapsible Rates, Markups & Tax Accordion (Admin-only, near quote totals/summary)
-                        if (isAdmin && !isSentLocked) {
-                            item(key = "quote_rates_markups_tax_accordion") {
-                                RatesMarkupsTaxAccordionCard(
-                                    settings = state.quoteSettings,
-                                    calculation = state.calculation,
-                                    // Sent and won quotes always carry their own rates; the switch is for drafts
-                                    justThisQuote = activeEstimate?.takeUnless { it.isTimeAndMaterials }
-                                        ?.let { it.hasOwnRates || isEditingSentEstimate },
-                                    canSwitchBack = !isEditingSentEstimate,
-                                    onJustThisQuoteChange = { on ->
-                                        activeEstimate?.let { viewModel.setQuoteOwnRates(it.id, if (on) state.quoteSettings else null) }
-                                    },
-                                    onUpdateSettings = { updated ->
-                                        val est = activeEstimate
-                                        if (est != null && !est.isTimeAndMaterials && (est.hasOwnRates || isEditingSentEstimate)) {
-                                            viewModel.setQuoteOwnRates(est.id, updated)
-                                        } else {
-                                            viewModel.updateSettings(updated)
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
-                        // Prominent Quote-to-Job Lifecycle CTA ("Mark Quote Won -> Start Job")
-                        activeEstimate?.let { est ->
-                            item(key = "quote_convert_to_active_job_banner") {
-                                ConvertQuoteToJobBannerCard(
-                                    estimate = est,
-                                    calculation = state.calculation,
-                                    isAdmin = state.cloudSyncState.isAdmin,
-                                    isSyncedToCompanyJobs = est.id in state.cloudSyncState.syncedActiveJobEstimateIds,
-                                    testTagPrefix = "estimate",
-                                    onConvertQuoteToActiveJob = {
-                                        viewModel.convertQuoteToActiveJob(est.id)
-                                    },
-                                    onMarkProposalSent = {
-                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.PROPOSAL_SENT)
-                                    },
-                                    onMarkCompleted = {
-                                        viewModel.updateEstimateStatus(est.id, EstimateStatus.COMPLETED)
-                                    },
-                                    onOpenFieldScope = {
-                                        activeSection = EstimateWorkspaceSection.SCOPE
-                                        coroutineScope.launch { listState.scrollToItem(0) }
-                                    }
-                                )
-                            }
-                        }
-
-                        // Collapsible "Photos, AI scope & receipts" section keeps line items + totals up top
-                        item(key = "quote_job_extras_header") {
-                            JobExtrasToggleHeader(
-                                expanded = jobExtrasExpanded,
-                                photoCount = state.projectPhotos.size,
-                                receiptCount = state.activeJobReceipts.size,
-                                onToggle = { showJobExtras = !showJobExtras }
-                            )
-                        }
-
-                        if (jobExtrasExpanded) {
-                            // Unified Project Photo Gallery (Before / During / After / Issue + AI Scope Takeoff) above Scope Line Items
-                            item(key = "project_photo_gallery") {
-                                ProjectPhotoGalleryCard(
-                                    estimateId = activeEstimate?.id,
-                                    photos = state.projectPhotos,
-                                    isAdmin = isAdmin,
-                                    scopeAiState = state.scopeAiState,
-                                    hasFieldNotes = activeEstimate?.scopeNotes?.isNotBlank() == true ||
-                                        state.pendingQuickNotes.isNotEmpty(),
-                                    legacyPhotoCount = legacyOnlyPhotoCount,
-                                    onGenerateScope = if (isAdmin && !isSentLocked) {
-                                        { viewModel.generateScopeFromPhotosAndNotes() }
-                                    } else null,
-                                    onDismissScopeError = { viewModel.dismissScopeError() },
-                                    onAddPhotos = { uris, category, caption, tempFile, onSaved ->
-                                        viewModel.addProjectGalleryPhotos(
-                                            uris = uris,
-                                            category = category,
-                                            caption = caption,
-                                            tempFileToDelete = tempFile,
-                                            onSaved = onSaved
-                                        )
-                                    },
-                                    onUpdatePhoto = { photo, category, caption ->
-                                        viewModel.updateProjectPhoto(
-                                            photo = photo,
-                                            newCategory = category,
-                                            newCaption = caption
-                                        )
-                                    },
-                                    onDeletePhoto = { photo ->
-                                        viewModel.deleteProjectPhoto(photo)
-                                    },
-                                    onOpenZoomViewer = { photo -> zoomViewerPhotoId = photo.id },
-                                    onNotify = { viewModel.notifyMessage(it) },
-                                    estimateTitle = activeEstimate?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "This estimate" } } }.orEmpty(),
-                                    moveTargets = state.allEstimateSummaries
-                                        .map { it.estimate }
-                                        .filter { it.id != activeEstimate?.id }
-                                        .map { est ->
-                                            est.id to buildString {
-                                                append(est.projectTitle.ifBlank { "Untitled estimate" })
-                                                if (est.jobAddress.isNotBlank() && est.jobAddress != est.projectTitle) append(" • ${est.jobAddress}")
-                                                if (est.isArchived) append(" (archived)")
-                                            }
-                                        },
-                                    onMovePhoto = { photo, targetId -> viewModel.moveProjectPhotoToEstimate(photo, targetId) }
-                                )
-                            }
-
-                            // Compact AI Scope Modifier directly below "Generate Scope from Photos & Notes" (Admin-only)
-                            if (isAdmin && !isSentLocked) {
-                                item(key = "ai_scope_modifier_card") {
-                                    AiScopeModifierCard(
-                                        estimateId = activeEstimate?.id,
-                                        scopeModifyAiState = state.scopeModifyAiState,
-                                        pendingModification = state.pendingScopeModification,
-                                        existingLines = state.lineItems,
-                                        onRequestModification = { instruction ->
-                                            viewModel.requestScopeModification(instruction)
-                                        },
-                                        onApplyModification = {
-                                            viewModel.applyPendingScopeModification()
-                                        },
-                                        onCancelModification = {
-                                            viewModel.dismissPendingScopeModification()
-                                        },
-                                        onDismissError = {
-                                            viewModel.dismissScopeModifyError()
-                                        },
-                                        onNotify = { viewModel.notifyMessage(it) }
-                                    )
-                                }
-                            }
-
-                            // Internal Job Receipts & Actual Material Spend Tracker (never alters client Proposal)
-                            activeEstimate?.let { est ->
-                                item(key = "quote_job_receipts_card") {
-                                    JobReceiptsCard(
-                                        estimateId = est.id,
-                                        receipts = state.activeJobReceipts,
-                                        balance = state.materialBalance,
-                                        isAdmin = state.cloudSyncState.isAdmin,
-                                        isOnline = state.priceBookSync.isOnline,
-                                        cloudSyncState = state.cloudSyncState,
-                                        onScanReceipt = { requestCameraForReceiptScan() },
-                                        onAddManualReceipt = { vendor, date, total, notes ->
-                                            viewModel.logManualJobReceipt(
-                                                estimateId = est.id,
-                                                vendorName = vendor,
-                                                receiptDate = date,
-                                                totalAmount = total,
-                                                notes = notes
-                                            )
-                                        },
-                                        onDeleteReceipt = { receiptId ->
-                                            viewModel.deleteJobReceipt(receiptId)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        // Estimate Templates (moved here from the old Details tab)
-                        if (isAdmin && !isSentLocked) {
-                            item(key = "estimate_templates") {
-                                EstimateTemplatesStripCard(
-                                    templates = state.estimateTemplates,
-                                    canSaveCurrentEstimate = state.lineItems.isNotEmpty(),
-                                    onQuickApplyTemplate = { summary ->
-                                        if (state.lineItems.isEmpty()) {
-                                            viewModel.applyEstimateTemplate(
-                                                templateId = summary.template.id,
-                                                mode = TemplateApplyMode.APPEND_TO_CURRENT
-                                            )
-                                            activeSection = EstimateWorkspaceSection.QUOTE
-                                        } else {
-                                            pendingApplyTemplate = summary
-                                        }
-                                    },
-                                    onOpenLibrary = { showTemplatesLibrary = true },
-                                    onSaveCurrentAsTemplate = {
-                                        editingTemplate = null
-                                        showSaveTemplateDialog = true
-                                    }
-                                )
-                            }
-                        }
-                        // Close out: lock a finished draft so nobody changes it by accident
-                        if (isAdmin && activeEstimate != null && !isClosedOut) {
-                            item(key = "quote_close_out") {
-                                CloseOutEstimateCard(onCloseOut = { viewModel.setEstimateClosedOut(activeEstimate.id, true) })
-                            }
-                        }
                     }
 
                     EstimateWorkspaceSection.SCOPE -> {
@@ -1086,11 +611,6 @@ fun EstimateTabScreen(
                                 isSyncedToCompanyJobs = activeEstimate?.id in state.cloudSyncState.syncedActiveJobEstimateIds,
                                 changeOrdersSummary = state.changeOrdersSummary,
                                 crewCostPerHour = crewCostPerHour,
-                                onUpdateScopeStatus = { newScopeStatus ->
-                                    activeEstimate?.let {
-                                        viewModel.updateEstimateScopeStatus(it.id, newScopeStatus)
-                                    }
-                                },
                                 onCopyMessage = { msg -> viewModel.notifyMessage(msg) },
                                 photos = state.projectPhotos,
                                 onAddJobPhoto = { addPhotoTarget = PhotoAttachmentTarget() },
@@ -1149,9 +669,7 @@ fun EstimateTabScreen(
                                 },
                                 onOpenPhotos = if (isAdmin) {
                                     {
-                                        activeSection = EstimateWorkspaceSection.QUOTE
-                                        showJobExtras = true
-                                        coroutineScope.launch { listState.scrollToItem(quoteExtrasHeaderIndex() + 1) }
+                                        tool = QuoteTool.PHOTOS
                                     }
                                 } else {
                                     {
@@ -1365,74 +883,21 @@ fun EstimateTabScreen(
             }
         }
 
-        // Sticky Deterministic Running Summary Bar (Admin-only to keep pricing/margins hidden from crew)
         if (isAdmin) {
-        Surface(
-            color = MaterialTheme.colorScheme.secondary,
-            tonalElevation = 4.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    val coSummary = state.changeOrdersSummary
-                    val hasApprovedCos = coSummary.hasApprovedChangeOrders
-                    val displayedTotal = if (hasApprovedCos) {
-                        coSummary.revisedContractTotal
-                    } else {
-                        state.calculation.grandTotal
-                    }
-                    Text(
-                        text = if (hasApprovedCos) {
-                            "REVISED TOTAL • ORIG ${EstimateCalculator.formatCurrency(coSummary.originalBidTotal)} + ${coSummary.approvedCount} CO"
-                        } else {
-                            "${state.calculation.lines.size} ITEM(S) • ESTIMATED TOTAL"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = EstimateCalculator.formatCurrency(displayedTotal),
-                            style = MonoNumberLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        )
-                    }
-                    val margin = com.example.domain.QuoteMargin.of(state.calculation, crewCostPerHour, coSummary)
-                    if (state.cloudSyncState.isAdmin && margin.price.signum() > 0) {
-                        QuoteMarginChip(margin, state.activeMarginHealth.targetMarginPct, onSaveWorkerCost = { viewModel.setCrewCostPerHour(it) })
-                    }
-                }
-                Button(
-                    onClick = onJumpToProposal,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("view_proposal_quick_button")
-                ) {
-                    Text("Preview & Send", maxLines = 1)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            if (activeSection == EstimateWorkspaceSection.QUOTE) {
+                val margin = com.example.domain.QuoteMargin.of(state.calculation, crewCostPerHour, state.changeOrdersSummary)
+                QuoteTotalBar(
+                    total = state.calculation.grandTotal,
+                    changeOrders = state.changeOrdersSummary,
+                    margin = if (margin.price.signum() > 0) {
+                        { QuoteMarginChip(margin, state.activeMarginHealth.targetMarginPct, onSaveWorkerCost = { viewModel.setCrewCostPerHour(it) }) }
+                    } else null,
+                    onCheck = if (!isSentLocked && state.lineItems.isNotEmpty()) {
+                        { viewModel.runDeckCheck() }
+                    } else null,
+                    onSend = onJumpToProposal
+                )
             }
-        }
         } else if (activeEstimate != null) {
             // Crew members don't see pricing, but can still open the client proposal
             Surface(
@@ -1684,7 +1149,7 @@ fun EstimateTabScreen(
                 ) {
                     if (isClosedOut) {
                         Text(
-                            "Closed out — reopen it from the Quote tab to make changes.",
+                            "Closed out. Reopen it from the Quote tab to make changes.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1932,9 +1397,179 @@ fun EstimateTabScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        Button(onClick = { showProjectDetails = false }) { Text(if (walkAfterDetailsFor != null) "Next: walk-through" else "Done") }
+                        Button(onClick = { showProjectDetails = false }) { Text("Done") }
                     }
                 }
+            }
+        }
+    }
+
+    tool?.takeIf { activeEstimate != null }?.let { open ->
+        // Things opened from the three dots stay on the job they were opened for
+        activeEstimate!!
+        QuoteToolPage(open.title, onClose = { tool = null }) {
+            when (open) {
+                QuoteTool.STATUS -> {
+                    Text("Quote", style = MaterialTheme.typography.titleSmall)
+                    if (canChangeStatus) EstimateStatusDropdownChip(
+                        status = activeEstimate.estimateStatus(),
+                        onSelectStatus = { viewModel.updateEstimateStatus(activeEstimate.id, it) },
+                        testTag = "more_quote_status"
+                    ) else StatusChip(activeEstimate.estimateStatus().label, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Scope, for the crew", style = MaterialTheme.typography.titleSmall)
+                    ScopeStatusDropdownChip(
+                        scopeStatus = activeEstimate.scopeStatusEnum(),
+                        onSelectScopeStatus = { viewModel.updateEstimateScopeStatus(activeEstimate.id, it) },
+                        testTag = "estimate_header_scope_status_chip"
+                    )
+                }
+                QuoteTool.RATES -> if (!isSentLocked) {
+                    RatesMarkupsTaxAccordionCard(
+                        startOpen = true,
+                        settings = state.quoteSettings,
+                        calculation = state.calculation,
+                        // Sent and won quotes always carry their own rates; the switch is for drafts
+                        justThisQuote = activeEstimate?.takeUnless { it.isTimeAndMaterials }
+                            ?.let { it.hasOwnRates || isEditingSentEstimate },
+                        canSwitchBack = !isEditingSentEstimate,
+                        onJustThisQuoteChange = { on ->
+                            activeEstimate?.let { viewModel.setQuoteOwnRates(it.id, if (on) state.quoteSettings else null) }
+                        },
+                        onUpdateSettings = { updated ->
+                            val est = activeEstimate
+                            if (est != null && !est.isTimeAndMaterials && (est.hasOwnRates || isEditingSentEstimate)) {
+                                viewModel.setQuoteOwnRates(est.id, updated)
+                            } else {
+                                viewModel.updateSettings(updated)
+                            }
+                        }
+                    )
+                }
+                QuoteTool.AI -> {
+                    if (state.lineItems.isNotEmpty()) Button(
+                        onClick = {
+                            tool = null
+                            showRefineQuote = true
+                            viewModel.refineQuoteWithAi()
+                        },
+                        enabled = state.scopeModifyAiState !is AiTaskState.Loading,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("quote_refine_ai_button")
+                    ) { Text("Check the quote against all my notes") }
+                    AiScopeModifierCard(
+                        estimateId = activeEstimate?.id,
+                        scopeModifyAiState = state.scopeModifyAiState,
+                        pendingModification = state.pendingScopeModification,
+                        existingLines = state.lineItems,
+                        onRequestModification = { instruction ->
+                            viewModel.requestScopeModification(instruction)
+                        },
+                        onApplyModification = {
+                            viewModel.applyPendingScopeModification()
+                        },
+                        onCancelModification = {
+                            viewModel.dismissPendingScopeModification()
+                        },
+                        onDismissError = {
+                            viewModel.dismissScopeModifyError()
+                        },
+                        onNotify = { viewModel.notifyMessage(it) }
+                    )
+                }
+                QuoteTool.PHOTOS -> {
+                    ProjectPhotoGalleryCard(
+                        estimateId = activeEstimate?.id,
+                        photos = state.projectPhotos,
+                        isAdmin = isAdmin,
+                        scopeAiState = state.scopeAiState,
+                        hasFieldNotes = activeEstimate?.scopeNotes?.isNotBlank() == true ||
+                            state.pendingQuickNotes.isNotEmpty(),
+                        legacyPhotoCount = legacyOnlyPhotoCount,
+                        onGenerateScope = if (isAdmin && !isSentLocked) {
+                            { viewModel.generateScopeFromPhotosAndNotes() }
+                        } else null,
+                        onDismissScopeError = { viewModel.dismissScopeError() },
+                        onAddPhotos = { uris, category, caption, tempFile, onSaved ->
+                            viewModel.addProjectGalleryPhotos(
+                                uris = uris,
+                                category = category,
+                                caption = caption,
+                                tempFileToDelete = tempFile,
+                                onSaved = onSaved
+                            )
+                        },
+                        onUpdatePhoto = { photo, category, caption ->
+                            viewModel.updateProjectPhoto(
+                                photo = photo,
+                                newCategory = category,
+                                newCaption = caption
+                            )
+                        },
+                        onDeletePhoto = { photo ->
+                            viewModel.deleteProjectPhoto(photo)
+                        },
+                        onOpenZoomViewer = { photo -> zoomViewerPhotoId = photo.id },
+                        onNotify = { viewModel.notifyMessage(it) },
+                        estimateTitle = activeEstimate?.let { it.projectTitle.ifBlank { it.jobAddress.ifBlank { "This estimate" } } }.orEmpty(),
+                        moveTargets = state.allEstimateSummaries
+                            .map { it.estimate }
+                            .filter { it.id != activeEstimate?.id }
+                            .map { est ->
+                                est.id to buildString {
+                                    append(est.projectTitle.ifBlank { "Untitled estimate" })
+                                    if (est.jobAddress.isNotBlank() && est.jobAddress != est.projectTitle) append(" • ${est.jobAddress}")
+                                    if (est.isArchived) append(" (archived)")
+                                }
+                            },
+                        onMovePhoto = { photo, targetId -> viewModel.moveProjectPhotoToEstimate(photo, targetId) }
+                    )
+                    JobReceiptsCard(
+                        estimateId = activeEstimate.id,
+                        receipts = state.activeJobReceipts,
+                        balance = state.materialBalance,
+                        isAdmin = state.cloudSyncState.isAdmin,
+                        isOnline = state.priceBookSync.isOnline,
+                        cloudSyncState = state.cloudSyncState,
+                        onScanReceipt = { requestCameraForReceiptScan() },
+                        onAddManualReceipt = { vendor, date, total, notes ->
+                            viewModel.logManualJobReceipt(
+                                estimateId = activeEstimate.id,
+                                vendorName = vendor,
+                                receiptDate = date,
+                                totalAmount = total,
+                                notes = notes
+                            )
+                        },
+                        onDeleteReceipt = { receiptId ->
+                            viewModel.deleteJobReceipt(receiptId)
+                        }
+                    )
+                }
+                QuoteTool.START -> {
+                    ConvertQuoteToJobBannerCard(
+                        estimate = activeEstimate,
+                        calculation = state.calculation,
+                        isAdmin = state.cloudSyncState.isAdmin,
+                        isSyncedToCompanyJobs = activeEstimate.id in state.cloudSyncState.syncedActiveJobEstimateIds,
+                        testTagPrefix = "estimate",
+                        onConvertQuoteToActiveJob = {
+                            viewModel.convertQuoteToActiveJob(activeEstimate.id)
+                        },
+                        onMarkProposalSent = {
+                            viewModel.updateEstimateStatus(activeEstimate.id, EstimateStatus.PROPOSAL_SENT)
+                        },
+                        onMarkCompleted = {
+                            viewModel.updateEstimateStatus(activeEstimate.id, EstimateStatus.COMPLETED)
+                        },
+                        onOpenFieldScope = {
+                            tool = null
+                            activeSection = EstimateWorkspaceSection.SCOPE
+                            coroutineScope.launch { listState.scrollToItem(0) }
+                        }
+                    )
+                }
+                QuoteTool.HELP -> LineItemFieldGuide()
+                QuoteTool.CLOSE_OUT -> CloseOutEstimateCard(onCloseOut = { tool = null; viewModel.setEstimateClosedOut(activeEstimate.id, true) })
             }
         }
     }
@@ -2512,58 +2147,6 @@ private fun LineItemFieldGuide() {
     }
 }
 
-@Composable
-private fun JobExtrasToggleHeader(
-    expanded: Boolean,
-    photoCount: Int,
-    receiptCount: Int,
-    onToggle: () -> Unit
-) {
-    val summary = buildList {
-        add(if (photoCount == 1) "1 photo" else "$photoCount photos")
-        add("AI scope")
-        add(if (receiptCount == 1) "1 receipt" else "$receiptCount receipts")
-    }.joinToString(" • ")
-    Surface(
-        onClick = onToggle,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-            .testTag("quote_job_extras_toggle")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Photos, AI scope & receipts",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    InfoTip(HelpTopics.JobExtras)
-                }
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null
-            )
-        }
-    }
-}
-
 /** Shows both names in full, since the card cuts them off right where two close lines differ. */
 @Composable
 internal fun DuplicateWarning(
@@ -2615,7 +2198,7 @@ private fun LowesFindHost(viewModel: JobSiteViewModel) {
 }
 
 @Composable
-private fun EditableLineItemCard(
+internal fun EditableLineItemCard(
     calcLine: CalculatedLineItem,
     hourlyRate: Double,
     isAdmin: Boolean = true,
@@ -2669,164 +2252,86 @@ private fun EditableLineItemCard(
         }
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (item.needsVerification || expanded) 1.5.dp else 1.dp,
-            color = when {
-                expanded -> MaterialTheme.colorScheme.primary
-                item.needsVerification -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        shape = MaterialTheme.shapes.medium,
+    val facts = lineFacts(calcLine, noNumber, attachedPhotos.size, googlePriceDate.takeIf { oldPriceDate == null })
+    val needs = lineNeeds(item, duplicateFlag != null, oldPriceDate, priceNotFromLowes)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable { expanded = !expanded }
+            .then(
+                if (expanded) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium).padding(horizontal = 12.dp)
+                else Modifier
+            )
             .testTag("line_item_card_${item.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 52.dp).padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Compact Scannable Summary Header (Always Visible)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // First, so a long row of tags can't push it off the card
-                        if (duplicateFlag != null) {
-                            StatusChip(
-                                text = "Duplicate?",
-                                container = MaterialTheme.colorScheme.errorContainer,
-                                content = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                        StatusChip(
-                            text = item.category,
-                            container = MaterialTheme.colorScheme.secondaryContainer,
-                            content = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        if (OldPrices.missing(item) != null) {
-                            StatusChip(
-                                text = "No price",
-                                container = MaterialTheme.colorScheme.errorContainer,
-                                content = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        } else if (noNumber != null) {
-                            StatusChip(
-                                text = noNumber,
-                                container = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                content = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else if (!item.matchedSkuCode.isNullOrBlank()) {
-                            StatusChip(
-                                text = PriceBookIdNormalizer.displayBadge(item.matchedSkuCode),
-                                container = MaterialTheme.colorScheme.tertiaryContainer,
-                                content = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            CopyItemNumber(item.matchedSkuCode)
-                        }
-                        if (item.needsVerification) {
-                            StatusChip(
-                                text = "Verify",
-                                container = MaterialTheme.colorScheme.primaryContainer,
-                                content = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                    Text(
-                        text = item.itemName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = if (expanded) 3 else 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${calcLine.billedQty} ${item.unit} • Mat ${EstimateCalculator.formatCurrency(calcLine.lineMaterialCost)} • Lab ${EstimateCalculator.formatCurrency(calcLine.lineLaborCost)}",
-                        style = MonoNumberSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.itemName.ifBlank { "Line item" }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (expanded) 4 else 2, overflow = TextOverflow.Ellipsis
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(facts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
+                    CopyItemNumber(item.matchedSkuCode)
                 }
-
-                Spacer(Modifier.width(8.dp))
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = EstimateCalculator.formatCurrency(calcLine.lineTotal),
-                        style = MonoNumberMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = if (expanded) "Done" else "Edit",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Icon(
-                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (expanded) "Collapse editor" else "Expand inline editor",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            if (oldPriceDate != null) {
-                Text(
-                    text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from ${if (googlePriceDate != null) "Google, " else ""}${shortDate(oldPriceDate)}, more than 14 days ago. Check it again.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("old_price_${item.id}")
-                )
-            } else if (googlePriceDate != null) {
-                Text(
-                    text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from Google, ${shortDate(googlePriceDate)}. Check it against your store.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("google_price_${item.id}")
-                )
-            } else if (priceNotFromLowes != null) {
-                Text(
-                    text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. Tap Edit and put your store's price in Unit $.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("not_lowes_price_${item.id}")
+                if (needs.isNotEmpty()) Text(
+                    needs.joinToString(". "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                    maxLines = if (expanded) 6 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("line_needs_${item.id}")
                 )
             }
-
-            if (duplicateFlag != null) {
-                DuplicateWarning(item = item, flag = duplicateFlag, onNotDuplicate = { onNotDuplicate(duplicateFlag.others) })
-            }
-
-            // Inline Photo Attachments Strip + "+ Add Photo" CTA (Always Visible)
-            LineItemPhotoAttachmentRow(
-                lineItemId = item.id,
-                photos = attachedPhotos,
-                onOpenPhoto = onOpenPhoto,
-                onAddPhoto = onAddPhoto
+            Spacer(Modifier.width(8.dp))
+            Text(EstimateCalculator.formatCurrency(calcLine.lineTotal), style = MonoNumberMedium, color = MaterialTheme.colorScheme.onSurface)
+            Icon(
+                rowArrow(expanded), contentDescription = if (expanded) "Close ${item.itemName}" else "Change ${item.itemName}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
 
             // Expandable Inline Editor (Progressive Disclosure)
             AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        "Materials ${EstimateCalculator.formatCurrency(calcLine.lineMaterialCost)}, labor ${EstimateCalculator.formatCurrency(calcLine.lineLaborCost)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (oldPriceDate != null) {
+                        Text(
+                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from ${if (googlePriceDate != null) "Google, " else ""}${shortDate(oldPriceDate)}, more than 14 days ago. Check it again.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("old_price_${item.id}")
+                        )
+                    } else if (googlePriceDate != null) {
+                        Text(
+                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from Google, ${shortDate(googlePriceDate)}. Check it against your store.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("google_price_${item.id}")
+                        )
+                    } else if (priceNotFromLowes != null) {
+                        Text(
+                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. Put your store's price in Unit $ below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("not_lowes_price_${item.id}")
+                        )
+                    }
+
+                    if (duplicateFlag != null) {
+                        DuplicateWarning(item = item, flag = duplicateFlag, onNotDuplicate = { onNotDuplicate(duplicateFlag.others) })
+                    }
+
+                    // Inline Photo Attachments Strip + "+ Add Photo" CTA (Always Visible)
+                    LineItemPhotoAttachmentRow(
+                        lineItemId = item.id,
+                        photos = attachedPhotos,
+                        onOpenPhoto = onOpenPhoto,
+                        onAddPhoto = onAddPhoto
+                    )
 
                     if (noNumber == StoreNumbers.NO_NUMBER && isAdmin) {
                         OutlinedButton(
@@ -2979,31 +2484,6 @@ private fun EditableLineItemCard(
 
                     LaborReasonNote(laborReason, item.laborHours, item.qty)
 
-                    // Verification Note Banner if flagged
-                    if (item.needsVerification) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WarningAmber,
-                                contentDescription = "Site verification required",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = item.verificationNote.ifBlank { "Needs on-site verification (listed in Proposal Exclusions)." },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-
                     Text(
                         text = "Billed qty includes waste rounded up • Labor calculated @ $${EstimateCalculator.formatDecimal(hourlyRate, 0)}/hr",
                         style = MaterialTheme.typography.labelSmall,
@@ -3011,7 +2491,7 @@ private fun EditableLineItemCard(
                     )
                 }
             }
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 

@@ -2748,7 +2748,7 @@ class JobSiteViewModel(
 
         if (!state.priceBookSync.isOnline) {
             _scopeAiState.value = AiTaskState.Error(
-                "No internet connection for AI extraction. Save your thoughts in Offline Quick Notes below and sync when back online."
+                "No internet right now. Your notes are saved. Try again when you're back online."
             )
             return
         }
@@ -4099,7 +4099,7 @@ class JobSiteViewModel(
                 lastUpdatedByName = resolveCurrentUserDisplayLabel(), lastUpdatedByUid = resolveCurrentActorUid()
             ))
             onNotes(notes)
-            _snackbarEvents.tryEmit("Walk-through is in the quote's scope notes.")
+            _snackbarEvents.tryEmit("Saved in the quote's notes.")
         }
     }
 
