@@ -6,7 +6,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where, onSnapshot,
-  setDoc, updateDoc, serverTimestamp, deleteField,
+  setDoc, updateDoc, writeBatch, serverTimestamp, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig, FIRESTORE_DB_ID } from '../js/config.js';
 import { joinCompanyWithInvite, newLocalId } from '../js/edit.js';
@@ -23,7 +23,7 @@ const $app = document.getElementById('app');
 const $ask = document.getElementById('ask');
 const TASKS = ['Demo', 'Framing', 'Drywall', 'Plumbing', 'Electrical', 'Paint', 'Flooring', 'Tile', 'Roofing', 'Siding', 'Cleanup', 'Material pickup', 'Travel', 'Other'];
 const DRAFT = 'jobsiteClockDraft';
-const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, entries: null, unsent: false, busy: '', error: '', pickedJob: null };
+const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, entries: null, unsent: false, busy: '', error: '', pickedJob: null, switching: false };
 let stops = [];
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,7 +55,7 @@ function problemText(err) {
 function listen(user) {
   stops.forEach((stop) => stop());
   stops = [];
-  Object.assign(S, { user, ready: true, profile: undefined, company: null, jobs: null, entries: null, unsent: false, error: '', pickedJob: null });
+  Object.assign(S, { user, ready: true, profile: undefined, company: null, jobs: null, entries: null, unsent: false, error: '', pickedJob: null, switching: false });
   render();
   if (!user) return;
   let companyId = null;
@@ -138,7 +138,7 @@ function question(title, text, choices) {
 const OTHER = { label: 'Something else', ask: true };
 const said = (reason) => ({ label: reason, reason });
 
-/** Finds the phone and compares it with the job. Returns { place, reason }, or null when they backed out. */
+/** Finds the phone and compares it with the job ('switch': the one they're going to). Returns { place, reason }, or null when they backed out. */
 async function checkPlace(kind, job) {
   for (;;) {
     S.busy = 'Checking where you are…'; render();
@@ -169,7 +169,8 @@ async function checkPlace(kind, job) {
       'You\'re not at the job',
       `${address ? `Your phone is at ${address}. That's` : 'Your phone is'} ${formatMiles(miles)} from ${jobTitle(job)}${job.jobAddress ? ` (${job.jobAddress})` : ''}. What's going on?`,
       [
-        ...(kind === 'in' ? [{ label: 'Wrong job. Let me pick again', wrong: true }] : [said('I left the job before clocking out')]),
+        ...(kind === 'out' ? [said('I left the job before clocking out')] : [{ label: 'Wrong job. Let me pick again', wrong: true }]),
+        ...(kind === 'switch' ? [said('On my way there now')] : []),
         said('Picking up materials'), said('Working somewhere else for this job'), said('The job\'s address is wrong'), OTHER,
       ],
     );
@@ -179,22 +180,39 @@ async function checkPlace(kind, job) {
 }
 
 // ---------------- clocking ----------------
+function newEntry(job, task, atMs) {
+  return {
+    companyId: S.profile.companyId, updatedByUid: S.user.uid, localId: newLocalId(), estimateLocalId: job.localId, workerUid: S.user.uid,
+    workerName: (S.profile.displayName || S.user.displayName || S.user.email || 'Crew').trim().slice(0, 120),
+    startedAtMs: atMs, endedAtMs: 0, note: task, clientUpdatedAtMs: Date.now(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+}
+
+/** What ends this punch, with the details and lunch typed so far. Null, with a message, when the lunch can't be right. */
+function closing(entry, atMs) {
+  const { details = '', lunch = 0 } = draft().id === entry.localId ? draft() : {};
+  if (lunch * 60000 >= atMs - entry.startedAtMs && lunch > 0) { toast('Lunch is longer than the time you\'ve been on the clock.'); return null; }
+  // Same shape the phone app reads: the task, then what was done
+  const task = String(entry.note || '').split(' — ')[0].trim();
+  return {
+    endedAtMs: Math.max(atMs, entry.startedAtMs), note: [task, details.trim()].filter(Boolean).join(' — ').slice(0, 500),
+    breakMinutes: lunch > 0 ? lunch : deleteField(), updatedByUid: S.user.uid, clientUpdatedAtMs: Date.now(), updatedAt: serverTimestamp(),
+  };
+}
+
+const laborDoc = (id) => doc(db, 'companies', S.profile.companyId, 'laborEntries', id);
+const jobOf = (entry) => (S.jobs || []).find((j) => j.localId === entry.estimateLocalId);
+
 async function clockIn(job, task) {
   if (S.busy || running()) return;
   const atMs = Date.now();
   try {
     const checked = await checkPlace('in', job);
     if (!checked || running()) return;
-    const localId = newLocalId();
-    const entry = {
-      companyId: S.profile.companyId, updatedByUid: S.user.uid, localId, estimateLocalId: job.localId, workerUid: S.user.uid,
-      workerName: (S.profile.displayName || S.user.displayName || S.user.email || 'Crew').trim().slice(0, 120),
-      startedAtMs: atMs, endedAtMs: 0, note: task, clientUpdatedAtMs: Date.now(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    };
-    send(setDoc(doc(db, 'companies', S.profile.companyId, 'laborEntries', `lab_${localId}`), entry),
-      (err) => toast(`Clock in didn't save. ${problemText(err)}`));
+    const entry = newEntry(job, task, atMs);
+    send(setDoc(laborDoc(`lab_${entry.localId}`), entry), (err) => toast(`Clock in didn't save. ${problemText(err)}`));
     savePunch('in', entry, atMs, checked.place, checked.reason);
-    saveDraft({ details: '', lunch: 0, id: localId });
+    saveDraft({ details: '', lunch: 0, id: entry.localId });
     toast(`Clocked in at ${time(atMs)}.`);
   } finally { S.busy = ''; render(); }
 }
@@ -202,22 +220,42 @@ async function clockIn(job, task) {
 async function clockOut(entry) {
   if (S.busy) return;
   const atMs = Date.now();
-  const { details = '', lunch = 0 } = draft().id === entry.localId ? draft() : {};
-  if (lunch * 60000 >= atMs - entry.startedAtMs && lunch > 0) { toast('Lunch is longer than the time you\'ve been on the clock.'); return; }
+  const end = closing(entry, atMs);
+  if (!end) return;
   try {
-    const job = (S.jobs || []).find((j) => j.localId === entry.estimateLocalId);
-    const checked = await checkPlace('out', job);
+    const checked = await checkPlace('out', jobOf(entry));
     if (!checked) return;
-    // Same shape the phone app reads: the task, then what was done
-    const task = String(entry.note || '').split(' — ')[0].trim();
-    const note = [task, details.trim()].filter(Boolean).join(' — ').slice(0, 500);
-    send(updateDoc(doc(db, 'companies', S.profile.companyId, 'laborEntries', entry._id), {
-      endedAtMs: Math.max(atMs, entry.startedAtMs), note, breakMinutes: lunch > 0 ? lunch : deleteField(),
-      updatedByUid: S.user.uid, clientUpdatedAtMs: Date.now(), updatedAt: serverTimestamp(),
-    }), (err) => toast(`Clock out didn't save. ${problemText(err)}`));
+    send(updateDoc(laborDoc(entry._id), end), (err) => toast(`Clock out didn't save. ${problemText(err)}`));
     savePunch('out', entry, atMs, checked.place, checked.reason);
     saveDraft({ details: '', lunch: 0, id: 0 });
     toast(`Clocked out at ${time(atMs)}.`);
+  } finally { S.busy = ''; render(); }
+}
+
+/** Ends the running punch and starts one on another job at the same moment, so no time falls between them. */
+async function switchJob(entry, job, task) {
+  if (S.busy) return;
+  const atMs = Date.now();
+  const end = closing(entry, atMs);
+  if (!end) return;
+  try {
+    const checked = await checkPlace('switch', job);
+    if (!checked) return;
+    const { place, reason } = checked;
+    // One spot for both records, so the job they left gets its own distance and the office sees why it's far
+    const left = place.gps === 'ok' ? siteCheck(place, await placeOf(jobOf(entry)?.jobAddress)) : null;
+    if (running()?._id !== entry._id) return;
+    const next = newEntry(job, task, atMs);
+    // Together, so a lost signal can't leave them on two jobs or none
+    const batch = writeBatch(db);
+    batch.update(laborDoc(entry._id), end);
+    batch.set(laborDoc(`lab_${next.localId}`), next);
+    send(batch.commit(), (err) => toast(`The switch didn't save. ${problemText(err)}`));
+    savePunch('in', next, atMs, place, reason);
+    savePunch('out', entry, atMs, left ? { ...place, miles: left.miles } : place, left ? (left.away ? `Switched to ${jobTitle(job)}` : '') : reason);
+    saveDraft({ details: '', lunch: 0, id: next.localId });
+    S.switching = false;
+    toast(`Switched to ${jobTitle(job)} at ${time(atMs)}.`);
   } finally { S.busy = ''; render(); }
 }
 
@@ -242,7 +280,7 @@ function weekHtml() {
 }
 
 function onClockHtml(entry) {
-  const job = (S.jobs || []).find((j) => j.localId === entry.estimateLocalId);
+  const job = jobOf(entry);
   const d = draft().id === entry.localId ? draft() : {};
   return `<p class="muted">On the clock since ${day(entry.startedAtMs)}, ${time(entry.startedAtMs)}</p>
     <h1>${esc(jobTitle(job))}</h1>${job?.jobAddress ? `<p class="muted">${esc(job.jobAddress)}</p>` : ''}
@@ -250,15 +288,26 @@ function onClockHtml(entry) {
     <label class="field">Details: what did you get done?<textarea id="details" rows="4" maxlength="400">${esc(d.details || '')}</textarea></label>
     <label class="field">Unpaid lunch<select id="lunch">${[[0, 'No lunch'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour']]
       .map(([v, l]) => `<option value="${v}" ${v === (d.lunch || 0) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <button class="big stop" id="out" ${S.busy ? 'disabled' : ''}>${esc(S.busy || 'Clock out')}</button>`;
+    <button class="big stop" id="out" ${S.busy ? 'disabled' : ''}>${esc(S.busy || 'Clock out')}</button>
+    ${S.jobs.some((j) => j.localId !== entry.estimateLocalId) ? `<button class="big plain" id="switch" ${S.busy ? 'disabled' : ''}>Switch job</button>` : ''}`;
+}
+
+const pickHtml = (jobs) => `<fieldset class="jobs" ${S.busy ? 'disabled' : ''}>${jobs.map((j) => `<label class="job">
+      <input type="radio" name="job" value="${j.localId}" ${S.pickedJob === j.localId ? 'checked' : ''}>
+      <span><strong>${esc(jobTitle(j))}</strong><small>${esc(j.jobAddress || 'No address on this job')}</small></span></label>`).join('')}</fieldset>
+    <label class="field">What kind of work? (optional)<select id="task"><option value="">Pick one</option>${TASKS.map((t) => `<option ${draft().task === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+
+function switchHtml(entry) {
+  return `<h1>Which job are you switching to?</h1>
+    <p class="muted">This clocks you out of ${esc(jobTitle(jobOf(entry)))} and into the new job at the same time.</p>
+    ${pickHtml(S.jobs.filter((j) => j.localId !== entry.estimateLocalId))}
+    <button class="big" id="switchNow" ${S.busy || !S.pickedJob ? 'disabled' : ''}>${esc(S.busy || 'Switch to this job')}</button>
+    <button class="big plain" id="switchBack" ${S.busy ? 'disabled' : ''}>Go back</button>`;
 }
 
 function offClockHtml() {
   if (!S.jobs.length) return '<h1>No jobs to clock into</h1><p>Jobs show up here once the office marks them Won. Ask them to check.</p>';
-  return `<h1>Which job are you at?</h1><fieldset class="jobs" ${S.busy ? 'disabled' : ''}>${S.jobs.map((j) => `<label class="job">
-      <input type="radio" name="job" value="${j.localId}" ${S.pickedJob === j.localId ? 'checked' : ''}>
-      <span><strong>${esc(jobTitle(j))}</strong><small>${esc(j.jobAddress || 'No address on this job')}</small></span></label>`).join('')}</fieldset>
-    <label class="field">What kind of work? (optional)<select id="task"><option value="">Pick one</option>${TASKS.map((t) => `<option ${draft().task === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  return `<h1>Which job are you at?</h1>${pickHtml(S.jobs)}
     <button class="big" id="in" ${S.busy || !S.pickedJob ? 'disabled' : ''}>${esc(S.busy || 'Clock in')}</button>
     <p class="muted" style="margin-top:12px">Your location is saved when you clock in and when you clock out, and at no other time.</p>`;
 }
@@ -278,7 +327,8 @@ function render() {
   else if (!S.profile || !S.entries || !S.jobs) $app.innerHTML = `<p class="center">${navigator.onLine ? 'Loading…' : 'Open this once with signal so it can load your jobs.'}</p>`;
   else {
     const entry = running();
-    $app.innerHTML = `${entry ? onClockHtml(entry) : offClockHtml()}
+    if (!entry) S.switching = false;
+    $app.innerHTML = `${!entry ? offClockHtml() : S.switching ? switchHtml(entry) : onClockHtml(entry)}
       ${S.unsent ? '<p class="muted" role="status">Saved on this phone. Not sent to the office yet.</p>' : ''}${weekHtml()}
       <p class="muted" style="margin-top:20px">Forgot to clock in or out? Tell the office and they'll fix it.<br>Addresses © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>`;
   }
@@ -304,11 +354,18 @@ $app.addEventListener('click', async (ev) => {
     const job = S.jobs.find((j) => j.localId === S.pickedJob);
     if (job) clockIn(job, document.getElementById('task').value);
   } else if (id === 'out') { const entry = running(); if (entry) clockOut(entry); }
+  else if (id === 'switch') { S.switching = true; S.pickedJob = null; render(); window.scrollTo(0, 0); }
+  else if (id === 'switchBack') { S.switching = false; render(); }
+  else if (id === 'switchNow') {
+    const entry = running();
+    const job = S.jobs.find((j) => j.localId === S.pickedJob);
+    if (entry && job && job.localId !== entry.estimateLocalId) switchJob(entry, job, document.getElementById('task').value);
+  }
 });
 $app.addEventListener('change', (ev) => {
   if (ev.target.name === 'job') {
     S.pickedJob = Number(ev.target.value);
-    document.getElementById('in').disabled = false;
+    document.querySelector('#in, #switchNow').disabled = false;
     // Looked up now so it's on the phone if the signal drops before they clock in
     placeOf(S.jobs.find((j) => j.localId === S.pickedJob)?.jobAddress);
   } else if (ev.target.id === 'lunch') saveDraft({ lunch: Number(ev.target.value), id: running()?.localId });
