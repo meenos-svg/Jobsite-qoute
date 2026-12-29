@@ -1255,6 +1255,8 @@ private fun BatchRefreshResultDialog(
     )
 }
 
+private const val OVERHEAD_CHOICE = "Monthly overhead (not a job)"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReceiptScanReviewDialog(
@@ -1265,7 +1267,8 @@ internal fun ReceiptScanReviewDialog(
     cloudSyncState: CloudSyncUiState,
     isOnline: Boolean,
     onToggleItem: (Int) -> Unit,
-    onLogAsJobExpense: (targetEstimateId: Long?, notes: String) -> Unit,
+    onLogAsJobExpense: (targetEstimateId: Long?, notes: String, paidAmount: Double) -> Unit,
+    onLogAsOverhead: (notes: String, paidAmount: Double) -> Unit,
     onApplyPriceBookOnly: () -> Unit,
     onApplyToEstimateAndPriceBook: () -> Unit,
     onRetryCloudSync: () -> Unit,
@@ -1279,13 +1282,18 @@ internal fun ReceiptScanReviewDialog(
     val selectedCount = outcome.items.count { it.selected }
     val selectedTotal = outcome.selectedTotalAmount
     val hasJobs = !outcome.isPriceList && (availableEstimates.isNotEmpty() || activeEstimateId != null)
-    var selectedEstimateId by remember(outcome, activeEstimateId, availableEstimates) {
+    // Keyed on the scan, not the outcome: ticking an item changes the outcome and must not move the receipt to another job
+    val scanKey = outcome.photoPath + outcome.vendorName + outcome.receiptDate
+    var selectedEstimateId by remember(scanKey, activeEstimateId) {
         mutableStateOf(activeEstimateId ?: availableEstimates.firstOrNull()?.estimate?.id)
     }
+    var forOverhead by remember(scanKey) { mutableStateOf(false) }
     var jobPickerExpanded by remember { mutableStateOf(false) }
-    var expenseNotes by remember(outcome) { mutableStateOf("") }
+    var expenseNotes by remember(scanKey) { mutableStateOf("") }
+    var paidText by remember(outcome) { mutableStateOf(String.format(Locale.US, "%.2f", outcome.selectedPaidAmount)) }
+    val paidAmount = paidText.toDoubleOrNull()
 
-    val selectedJobLabel = remember(selectedEstimateId, availableEstimates) {
+    val selectedJobLabel = if (forOverhead) OVERHEAD_CHOICE else remember(selectedEstimateId, availableEstimates) {
         availableEstimates.firstOrNull { it.estimate.id == selectedEstimateId }?.let { summary ->
             val title = summary.estimate.projectTitle.ifBlank { "Untitled Estimate #${summary.estimate.id}" }
             val client = summary.estimate.clientName.trim()
@@ -1391,7 +1399,7 @@ internal fun ReceiptScanReviewDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Selected Receipt Total",
+                                        text = if (outcome.isPriceList) "Selected Total" else "Ticked Items, Before Discount & Tax",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
@@ -1411,6 +1419,30 @@ internal fun ReceiptScanReviewDialog(
                                     modifier = Modifier.testTag("receipt_review_selected_total")
                                 )
                             }
+                        }
+
+                        if (hasJobs) {
+                            OutlinedTextField(
+                                value = paidText,
+                                onValueChange = { next ->
+                                    if (next.isEmpty() || next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) paidText = next
+                                },
+                                label = { Text("What you paid ($)") },
+                                supportingText = {
+                                    Text(
+                                        when {
+                                            outcome.paidTotal <= 0.0 -> "Couldn't read the total, so this is the items added up. Check it against the receipt."
+                                            selectedCount < outcome.items.size -> "The ticked items' share of the ${EstimateCalculator.formatCurrency(outcome.paidTotal)} on the receipt."
+                                            else -> "The receipt's total, after any discount and with tax."
+                                        }
+                                    )
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("receipt_paid_input")
+                            )
                         }
 
                         if (!outcome.isPriceList && availableEstimates.isNotEmpty()) {
@@ -1442,8 +1474,19 @@ internal fun ReceiptScanReviewDialog(
                                             text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             onClick = {
                                                 selectedEstimateId = summary.estimate.id
+                                                forOverhead = false
                                                 jobPickerExpanded = false
                                             }
+                                        )
+                                    }
+                                    if (cloudSyncState.isAdmin) {
+                                        DropdownMenuItem(
+                                            text = { Text(OVERHEAD_CHOICE) },
+                                            onClick = {
+                                                forOverhead = true
+                                                jobPickerExpanded = false
+                                            },
+                                            modifier = Modifier.testTag("receipt_overhead_choice")
                                         )
                                     }
                                 }
@@ -1803,17 +1846,25 @@ internal fun ReceiptScanReviewDialog(
         confirmButton = {
             when (syncStatus) {
                 is ReceiptSyncStatus.Ready -> {
-                    if (hasJobs) {
+                    if (hasJobs && forOverhead) {
+                        Button(
+                            onClick = { paidAmount?.let { onLogAsOverhead(expenseNotes, it) } },
+                            enabled = selectedCount > 0 && paidAmount != null,
+                            modifier = Modifier.testTag("receipt_log_overhead_button")
+                        ) {
+                            Text("Save as Overhead (${EstimateCalculator.formatCurrency(paidAmount ?: 0.0)})")
+                        }
+                    } else if (hasJobs) {
                         Column(
                             horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = { onLogAsJobExpense(selectedEstimateId, expenseNotes) },
-                                enabled = selectedCount > 0,
+                                onClick = { paidAmount?.let { onLogAsJobExpense(selectedEstimateId, expenseNotes, it) } },
+                                enabled = selectedCount > 0 && paidAmount != null,
                                 modifier = Modifier.testTag("receipt_log_job_expense_button")
                             ) {
-                                Text("${stringResource(R.string.receipt_review_log_job_expense)} (${EstimateCalculator.formatCurrency(selectedTotal)})")
+                                Text("${stringResource(R.string.receipt_review_log_job_expense)} (${EstimateCalculator.formatCurrency(paidAmount ?: 0.0)})")
                             }
                             FilledTonalButton(
                                 onClick = onApplyToEstimateAndPriceBook,

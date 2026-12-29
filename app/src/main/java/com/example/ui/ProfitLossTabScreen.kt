@@ -60,6 +60,7 @@ import com.example.domain.ActiveMarginHealthCalculator
 import com.example.domain.EstimateCalculator
 import com.example.domain.JobPnlRow
 import com.example.domain.MarginHealthBand
+import com.example.domain.OverheadReceipts
 import com.example.domain.PnlCostBasis
 import com.example.domain.PnlDashboardSummary
 import com.example.domain.PnlStatusFilter
@@ -348,6 +349,17 @@ fun ProfitLossTabScreen(
                     onSaveOverhead = { overhead, notes ->
                         viewModel.saveCompanyFinancialOverhead(overhead, notes)
                     }
+                )
+            }
+        }
+
+        if (state.cloudSyncState.isAdmin) {
+            item(key = "pnl_overhead_receipts") {
+                OverheadReceiptsCard(
+                    receipts = remember(state.cloudSyncState.financialRecords) { OverheadReceipts.list(state.cloudSyncState.financialRecords) },
+                    monthlyOverhead = state.cloudSyncState.monthlyOverheadCost,
+                    onAdd = { vendor, date, amount, notes -> viewModel.logOverheadReceipt(vendor, date, amount, notes) },
+                    onDelete = { viewModel.deleteOverheadReceipt(it) }
                 )
             }
         }

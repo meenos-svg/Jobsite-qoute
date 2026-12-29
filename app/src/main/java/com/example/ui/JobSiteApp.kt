@@ -917,9 +917,10 @@ fun JobSiteApp(
             cloudSyncState = state.cloudSyncState,
             isOnline = state.priceBookSync.isOnline,
             onToggleItem = { viewModel.toggleScannedReceiptItem(it) },
-            onLogAsJobExpense = { targetEstId, notes ->
-                viewModel.logScannedReceiptAsJobExpense(targetEstId, notes)
+            onLogAsJobExpense = { targetEstId, notes, paid ->
+                viewModel.logScannedReceiptAsJobExpense(targetEstId, notes, paid)
             },
+            onLogAsOverhead = { notes, paid -> viewModel.logScannedReceiptAsOverhead(notes, paid) },
             onApplyPriceBookOnly = { viewModel.applyScannedReceiptToPriceBook() },
             onApplyToEstimateAndPriceBook = { viewModel.applyScannedReceiptToEstimateAndPriceBook() },
             onRetryCloudSync = { viewModel.retryPendingReceiptCloudSync() },

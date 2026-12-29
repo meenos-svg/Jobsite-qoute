@@ -66,6 +66,7 @@ import com.example.data.CloudSyncStatus
 import com.example.data.CloudSyncUiState
 import com.example.data.JobReceiptEntity
 import com.example.domain.EstimateCalculator
+import com.example.domain.MaterialBalance
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
 import com.example.ui.theme.ProfitGreen
@@ -79,7 +80,6 @@ import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Reusable internal Job Receipts & Actual Spend tracker card.
@@ -88,13 +88,13 @@ import kotlin.math.abs
  *
  * Role-based privacy:
  * - Crew Members (`isAdmin == false`): can scan, log, view, and delete receipts, seeing total actual spend only.
- * - Admins (`isAdmin == true`): also see Material Budget vs. Actual Spend progress bar and variance badge.
+ * - Admins (`isAdmin == true`): also see the running material tab ([MaterialBalance]): what's left after each receipt.
  */
 @Composable
 fun JobReceiptsCard(
     estimateId: Long,
     receipts: List<JobReceiptEntity>,
-    estimatedMaterialBudget: BigDecimal,
+    balance: MaterialBalance,
     isAdmin: Boolean,
     isOnline: Boolean,
     cloudSyncState: CloudSyncUiState = CloudSyncUiState(),
@@ -113,10 +113,6 @@ fun JobReceiptsCard(
     val totalActualSpend = remember(receipts) {
         receipts.fold(BigDecimal.ZERO) { acc, r -> acc + BigDecimal.valueOf(r.totalAmount.coerceAtLeast(0.0)) }
     }
-    val budgetDouble = estimatedMaterialBudget.toDouble().coerceAtLeast(0.0)
-    val actualDouble = totalActualSpend.toDouble().coerceAtLeast(0.0)
-    val varianceDouble = budgetDouble - actualDouble
-    val isOverBudget = budgetDouble > 0.0 && actualDouble > budgetDouble
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -219,7 +215,7 @@ fun JobReceiptsCard(
                     ) {
                         Column {
                             Text(
-                                text = "ACTUAL RECEIPTS LOGGED",
+                                text = if (balance.hasBudget) "MATERIALS USED" else "MATERIALS BOUGHT SO FAR",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -296,60 +292,7 @@ fun JobReceiptsCard(
                         }
                     }
 
-                    // Admin-Only Material Budget vs. Actual Spend Comparison
-                    if (isAdmin && budgetDouble > 0.0) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        val progress = (actualDouble / budgetDouble).toFloat().coerceIn(0f, 1f)
-                        val progressColor = when {
-                            isOverBudget -> MaterialTheme.colorScheme.error
-                            progress >= 0.85f -> MaterialTheme.colorScheme.primary
-                            else -> if (darkTheme) ProfitGreenBright else ProfitGreen
-                        }
-                        val badgeBg = when {
-                            isOverBudget -> MaterialTheme.colorScheme.errorContainer
-                            else -> if (darkTheme) ProfitGreenDarkContainer else ProfitGreenContainer
-                        }
-                        val badgeFg = when {
-                            isOverBudget -> MaterialTheme.colorScheme.onErrorContainer
-                            else -> if (darkTheme) ProfitGreenOnDarkContainer else ProfitGreenOnContainer
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Budgeted Materials: ${EstimateCalculator.formatCurrency(estimatedMaterialBudget)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Surface(
-                                color = badgeBg,
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.testTag("job_receipts_budget_variance_badge")
-                            ) {
-                                Text(
-                                    text = if (isOverBudget) {
-                                        "Over by ${EstimateCalculator.formatCurrency(abs(varianceDouble))}"
-                                    } else {
-                                        "${EstimateCalculator.formatCurrency(varianceDouble)} left"
-                                    },
-                                    style = MonoNumberSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = badgeFg,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            color = progressColor,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    }
+                    if (isAdmin) MaterialsLeft(balance, darkTheme)
                 }
             }
 
@@ -432,6 +375,7 @@ fun JobReceiptsCard(
                             isSyncedToCloud = receipt.id in cloudSyncState.syncedReceiptIds,
                             isOnline = isOnline && cloudSyncState.status != CloudSyncStatus.OFFLINE,
                             hasCompanyWorkspace = cloudSyncState.companyId.isNotBlank(),
+                            leftAfter = if (isAdmin) balance.leftAfter[receipt.id] else null,
                             onPreviewPhoto = { path -> previewPhotoPath = path },
                             onRequestDelete = { receiptPendingDelete = receipt }
                         )
@@ -475,6 +419,95 @@ fun JobReceiptsCard(
     }
 }
 
+/** Admin only: the estimate's material money minus the receipts, with a warning once it goes below zero. */
+@Composable
+private fun MaterialsLeft(balance: MaterialBalance, darkTheme: Boolean) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    if (!balance.hasBudget) {
+        Text(
+            text = if (balance.isTimeAndMaterials) {
+                "Time & Materials job: there's no estimate to subtract from, so this just adds up."
+            } else {
+                "No material prices on this estimate yet, so there's nothing to subtract from."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("material_balance_none")
+        )
+        return
+    }
+    val color = when {
+        balance.isOver -> MaterialTheme.colorScheme.error
+        balance.isLow -> MaterialTheme.colorScheme.primary
+        else -> if (darkTheme) ProfitGreenBright else ProfitGreen
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column {
+            Text(
+                text = "MATERIALS LEFT",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = EstimateCalculator.formatCurrency(balance.left),
+                style = MonoNumberMedium.copy(fontWeight = FontWeight.Bold),
+                color = color,
+                modifier = Modifier.testTag("material_balance_left")
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "FROM THE ESTIMATE",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = EstimateCalculator.formatCurrency(balance.budget),
+                style = MonoNumberSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+    LinearProgressIndicator(
+        progress = { (balance.used.toDouble() / balance.budget.toDouble()).toFloat().coerceIn(0f, 1f) },
+        color = color,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(999.dp))
+    )
+    val overNote = balance.overNote()
+    if (overNote != null) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("material_balance_over")
+        ) {
+            Text(
+                text = "Over by ${EstimateCalculator.formatCurrency(balance.left.abs())}. $overNote",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+            )
+        }
+    } else {
+        Text(
+            text = (if (balance.isLow) "Almost used up. " else "") +
+                "Your cost on the estimate plus approved change orders" +
+                (if (balance.markup.signum() > 0) ", before your ${EstimateCalculator.formatCurrency(balance.markup)} markup." else "."),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 @Composable
 private fun JobReceiptRowItem(
     receipt: JobReceiptEntity,
@@ -482,6 +515,7 @@ private fun JobReceiptRowItem(
     isSyncedToCloud: Boolean,
     isOnline: Boolean,
     hasCompanyWorkspace: Boolean,
+    leftAfter: BigDecimal?,
     onPreviewPhoto: (String) -> Unit,
     onRequestDelete: () -> Unit
 ) {
@@ -616,11 +650,25 @@ private fun JobReceiptRowItem(
                     }
                 }
 
-                Text(
-                    text = EstimateCalculator.formatCurrency(receipt.totalAmount),
-                    style = MonoNumberMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = EstimateCalculator.formatCurrency(receipt.totalAmount),
+                        style = MonoNumberMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (leftAfter != null) {
+                        Text(
+                            text = if (leftAfter.signum() < 0) {
+                                "${EstimateCalculator.formatCurrency(leftAfter.abs())} over"
+                            } else {
+                                "${EstimateCalculator.formatCurrency(leftAfter)} left"
+                            },
+                            style = MonoNumberSmall,
+                            color = if (leftAfter.signum() < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("job_receipt_left_after_${receipt.id}")
+                        )
+                    }
+                }
 
                 if (isAdmin) {
                     IconButton(
@@ -663,7 +711,9 @@ private fun JobReceiptRowItem(
 }
 
 @Composable
-private fun AddManualJobReceiptDialog(
+internal fun AddManualJobReceiptDialog(
+    title: String = "Add Manual Job Receipt",
+    intro: String = "Record an actual supply purchase for this job. This tracks real job spend and never changes the client-facing Proposal.",
     onDismiss: () -> Unit,
     onSave: (vendorName: String, receiptDate: String, totalAmount: Double, notes: String) -> Unit
 ) {
@@ -680,11 +730,11 @@ private fun AddManualJobReceiptDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Manual Job Receipt") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Record an actual supply purchase for this job. This tracks real job spend and never changes the client-facing Proposal.",
+                    text = intro,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -706,7 +756,7 @@ private fun AddManualJobReceiptDialog(
                                 totalText = next
                             }
                         },
-                        label = { Text("Total ($)") },
+                        label = { Text("Total paid ($)") },
                         placeholder = { Text("0.00") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

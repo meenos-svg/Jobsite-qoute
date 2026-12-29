@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   D, toNum, computeBilledQty, calculateEstimate, summarizeChangeOrders, paymentSchedule,
   folderFor, daysUntilExpiry, calculatePnl, settingsFromCompany,
-  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice, itemNumberToSave,
+  expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice, itemNumberToSave, materialBalance,
 } from '../js/calc.js';
 
 const money = (v) => toNum(v).toFixed(2);
@@ -221,4 +221,22 @@ test('hours clocked onto a change order fill in its labor', () => {
   assert.equal(hours, 2);
   assert.equal(withClockedLabor([], hours)[0].laborHours, 2);
   assert.deepEqual(withClockedLabor([{ itemName: 'Labor', laborHours: 3 }], hours), [{ itemName: 'Labor', laborHours: 3 }]);
+});
+
+test('material tab matches MaterialBalanceTest', () => {
+  const rates = { ...settingsFromCompany({}), materialMarkupPct: 10 };
+  const line = (cost) => ({ itemName: 'Lumber', qty: 1, wastePct: 0, unitMaterialCost: cost, laborHours: 0 });
+  const calc = calculateEstimate([line(1000)], rates);
+  const co = summarizeChangeOrders(calc, [
+    { co_number: 'CO-1', status: 'approved', items: [line(200)] },
+    { co_number: 'CO-2', status: 'pending_approval', items: [line(900)] }], rates);
+  const at = (ms) => ({ toMillis: () => ms });
+  const receipts = [{ localId: 2, totalAmount: 700, createdAt: at(2) }, { localId: 1, totalAmount: 600.5, createdAt: at(1) }];
+  const m = materialBalance(calc, co, receipts, false);
+  assert.deepEqual([m.budget, m.markup, m.used, m.left].map(money), ['1200.00', '120.00', '1300.50', '-100.50']);
+  assert.deepEqual(m.rows.map((r) => money(r.left)), ['599.50', '-100.50']);
+  assert.equal(m.isOver, true);
+  // Time & Materials only adds up
+  const tm = materialBalance(calc, co, receipts, true);
+  assert.deepEqual([tm.hasBudget, tm.isOver, tm.rows[0].left, money(tm.used)], [false, false, null, '1300.50']);
 });

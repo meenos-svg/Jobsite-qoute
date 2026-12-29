@@ -482,6 +482,26 @@ export function actualCost(finished, budget, spent, anyLogged) {
   return finished || spent > budget ? spent : budget;
 }
 
+/**
+ * Port of MaterialBalance: the estimate's material money (before markup, approved change orders included) minus each
+ * receipt in the order they were logged. A T&M job has nothing to subtract from, so it only adds up.
+ */
+export function materialBalance(calc, co, receipts, isTimeAndMaterials) {
+  const budget = calc.materialSubtotal + co.approvedMaterialCostDelta;
+  const markup = calc.materialMarkupAmount + co.approved.reduce((a, c) => a + c.calc.materialMarkupAmount, 0n);
+  const hasBudget = !isTimeAndMaterials && budget > 0n;
+  let used = 0n;
+  const rows = [...receipts]
+    .map((r) => ({ receipt: r, at: r.createdAt?.toMillis?.() ?? 0, id: Number(r.localId) || 0 }))
+    .sort((a, b) => a.at - b.at || a.id - b.id)
+    .map(({ receipt }) => {
+      used += round(D(Math.max(0, Number(receipt.totalAmount) || 0)), 2);
+      return { receipt, left: hasBudget ? budget - used : null };
+    });
+  const left = budget - used;
+  return { budget, markup, used, left, rows, hasBudget, isOver: hasBudget && left < 0n };
+}
+
 /** The day the P&L counts a job: when it was won, or when it was written if it isn't won yet. */
 export const pnlDateMs = (j) => {
   const st = estimateStatus(j.est.status);
