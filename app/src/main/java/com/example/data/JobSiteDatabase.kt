@@ -185,6 +185,12 @@ interface EstimateDao {
     @Query("DELETE FROM estimate_line_items WHERE estimateId = :estimateId")
     suspend fun deleteAllLineItemsForEstimate(estimateId: Long)
 
+    @Query("SELECT * FROM offline_quick_notes ORDER BY createdAt ASC")
+    fun observeAllQuickNotes(): Flow<List<OfflineQuickNoteEntity>>
+
+    @Query("SELECT * FROM voice_memos ORDER BY createdAt ASC")
+    fun observeAllVoiceMemos(): Flow<List<VoiceMemoEntity>>
+
     @Query("SELECT * FROM offline_quick_notes WHERE estimateId = :estimateId ORDER BY isConverted ASC, createdAt DESC")
     fun observeQuickNotesForEstimate(estimateId: Long): Flow<List<OfflineQuickNoteEntity>>
 

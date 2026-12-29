@@ -12,7 +12,7 @@ import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, materialBalance, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
   D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice, itemNumberToSave,
 } from './calc.js';
-import { weekStart, dayStarts, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, ADDED_NOTE } from './hours.js';
+import { weekStart, dayStarts, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, isTimeAndMaterial, ADDED_NOTE } from './hours.js';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -601,10 +601,11 @@ function jobHoursRow(id, thisWeek) {
   const e = S.estimates.find((x) => x.localId === id);
   const soFar = S.labor.filter((l) => l.estimateLocalId === id && l.endedAtMs > 0).reduce((a, l) => a + laborHours(l), 0);
   const { calc, co } = e ? estimateTotals(e) : {};
-  const quoted = e ? calc.totalLaborHours + co.approvedLaborHoursDelta : 0;
+  const hourly = isTimeAndMaterial(e, S.billing[id]);
+  const quoted = e && !hourly ? calc.totalLaborHours + co.approvedLaborHoursDelta : 0;
   const left = quoted - soFar;
   return `<tr class="click" data-href="#/job/${id}"><td>${esc(jobName(id))}</td><td class="num">${thisWeek.toFixed(2)}</td><td class="num">${soFar.toFixed(2)}</td>
-    <td class="num">${quoted > 0 ? quoted.toFixed(2) : '<span class="muted">none</span>'}</td>
+    <td class="num">${quoted > 0 ? quoted.toFixed(2) : `<span class="muted">${hourly ? 'Time and material' : 'none'}</span>`}</td>
     <td class="num ${quoted > 0 && left < 0 ? 'neg' : ''}">${quoted > 0 ? (left < 0 ? `${(-left).toFixed(2)} over` : left.toFixed(2)) : ''}</td></tr>`;
 }
 

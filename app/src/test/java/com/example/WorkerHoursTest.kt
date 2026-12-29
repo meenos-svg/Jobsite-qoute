@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.CloudClockPunch
+import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
 import com.example.domain.WorkerHours
 import com.google.firebase.Timestamp
@@ -8,6 +9,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +57,14 @@ class WorkerHoursTest {
             listOf(WorkerHours.JobTotals("Deck, back yard", 12.0, 12.0, 10.0), WorkerHours.JobTotals("Bathroom", 7.0, 11.0, 0.0)),
             WorkerHours.byJob(w, entries, mapOf(1L to 10.0))
         )
+        // Billing by the hour puts the clocked hours on the job as a line, which isn't a quote to go over
+        assertEquals(
+            WorkerHours.JobTotals("Deck, back yard", 12.0, 12.0, 0.0, timeAndMaterial = true),
+            WorkerHours.byJob(w, entries, mapOf(1L to 10.0), setOf(1L)).first()
+        )
+        assertTrue(WorkerHours.isTimeAndMaterial(EstimateEntity(id = 1, isTimeAndMaterials = true)))
+        assertTrue(WorkerHours.isTimeAndMaterial(EstimateEntity(id = 1, projectTitle = "T&M – Ann")))
+        assertFalse(WorkerHours.isTimeAndMaterial(EstimateEntity(id = 1, projectTitle = "Deck")))
     }
 
     @Test
