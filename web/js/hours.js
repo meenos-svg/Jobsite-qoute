@@ -5,6 +5,22 @@ import { laborHours } from './calc.js';
 const HOUR_MS = 3600000;
 export const ADDED_NOTE = 'Added manually';
 
+/** How the phone app titles a job started from the clock with no quote. An admin's phone sees it and marks the job T&M. */
+export const TM_TITLE = 'T&M – ';
+
+/** Billed for whatever time it takes, so there's no quote to go over. */
+export const isTimeAndMaterial = (est, billing) => !!billing?.timeAndMaterials || String(est?.projectTitle || '').startsWith(TM_TITLE);
+
+/**
+ * The job on this list that a one-off job would repeat: same name, and no two different addresses. Two people on one crew
+ * both starting it should land on one job.
+ */
+export function sameTmJob(jobs, name, address) {
+  const plain = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return jobs.find((j) => plain(j.projectTitle) === plain(TM_TITLE + name)
+    && (!plain(address) || !plain(j.jobAddress) || plain(address) === plain(j.jobAddress))) || null;
+}
+
 /** Midnight on the Sunday `weeks` away from the week holding ms. */
 export function weekStart(ms, weeks = 0) {
   const d = new Date(ms);
