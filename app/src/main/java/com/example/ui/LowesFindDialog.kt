@@ -143,10 +143,11 @@ private fun LowesProductCard(
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "Item #${item.itemNumber} • " + if (item.price > 0.0) EstimateCalculator.formatCurrency(item.price) else "no price shown",
-                style = MaterialTheme.typography.labelLarge
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Item #${item.itemNumber}", style = MaterialTheme.typography.labelLarge)
+                CopyItemNumber(item.itemNumber)
+                Text("• " + if (item.price > 0.0) EstimateCalculator.formatCurrency(item.price) else "no price shown", style = MaterialTheme.typography.labelLarge)
+            }
             extra()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onUse(item) }, enabled = canUse, modifier = Modifier.testTag("use_lowes_${item.itemNumber}")) { Text("Use this") }

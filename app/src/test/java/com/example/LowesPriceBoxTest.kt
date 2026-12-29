@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.material3.Surface
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -44,5 +45,24 @@ class LowesPriceBoxTest {
         rule.onNodeWithTag("lowes_price_6005").performTextReplacement("3.98")
         rule.onNodeWithTag("use_lowes_6005").performClick()
         assertEquals(listOf("7001" to null, "6005" to 3.98), used)
+    }
+
+    @Test
+    fun theCopyButtonCopiesOnlyTheDigits() {
+        lateinit var clipboard: androidx.compose.ui.platform.ClipboardManager
+        rule.setContent {
+            clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            androidx.compose.foundation.layout.Column {
+                com.example.ui.CopyItemNumber("Lowe's #0011822")
+                com.example.ui.CopyItemNumber("6005")
+                com.example.ui.CopyItemNumber("CUSTOM-0001")
+                com.example.ui.CopyItemNumber(null)
+            }
+        }
+        rule.onAllNodes(androidx.compose.ui.test.hasClickAction()).assertCountEquals(2)
+        rule.onNodeWithTag("copy_item_6005").performClick()
+        rule.runOnIdle { assertEquals("6005", clipboard.getText()?.text) }
+        rule.onNodeWithTag("copy_item_0011822").performClick()
+        rule.runOnIdle { assertEquals("0011822", clipboard.getText()?.text) }
     }
 }

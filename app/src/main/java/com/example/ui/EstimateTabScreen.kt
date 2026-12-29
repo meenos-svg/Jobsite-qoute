@@ -2702,6 +2702,7 @@ private fun EditableLineItemCard(
                                 container = MaterialTheme.colorScheme.tertiaryContainer,
                                 content = MaterialTheme.colorScheme.onTertiaryContainer
                             )
+                            CopyItemNumber(item.matchedSkuCode)
                         }
                         if (item.needsVerification) {
                             StatusChip(
