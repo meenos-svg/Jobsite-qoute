@@ -39,6 +39,8 @@ data class StagedScopeReviewItem(
     val pickedAtLowes: Boolean = false,
     /** The unit price before Lowe's changed it, so picking another item doesn't keep the last one's price. */
     val costBeforeLowes: Double? = null,
+    /** The name before the store's went on, so another pick starts from it and the Price Book still finds the item. */
+    val nameBeforeLowes: String? = null,
     /** How [laborHours] was figured. */
     val laborReason: LaborReason? = null,
     /** What the store calls the product a typed list's price came from. */

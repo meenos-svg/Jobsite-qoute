@@ -1,0 +1,148 @@
+package com.example.domain
+
+import com.example.data.EstimateLineItemEntity
+import com.example.data.GooglePrices
+import com.example.data.PriceBookIdNormalizer
+import com.example.data.PriceBookItemEntity
+import com.example.data.PriceLookupRequest
+import com.example.data.PriceLookupResult
+import java.net.URLEncoder
+import java.util.Locale
+
+/** Finds the Lowe's Item # and price of every line on a quote with one tap. Nothing goes on the quote until it's been looked over. */
+object QuoteLookup {
+    /** Charges that aren't on a store shelf, whatever they cost. */
+    private val NOT_A_PRODUCT = Regex("""\b(fees?|permits?|allowance|rental|subcontract(or|ed)?|delivery|dumpster)\b""", RegexOption.IGNORE_CASE)
+
+    /** Lines worth a search: store items with no Lowe's Item #, and ones whose price is missing or old. The rest are left alone to save searches. */
+    fun wanted(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, marks: Map<String, Long>, nowMs: Long): List<EstimateLineItemEntity> {
+        val badPrice = OldPrices.find(lines, priceBook, nowMs, marks).filter { it.canLookUp }.map { it.line.id }.toSet()
+        return lines.filter { line ->
+            !StoreNumbers.isMadeToOrder(line.itemName) && !NOT_A_PRODUCT.containsMatchIn(line.itemName) &&
+                (line.id in badPrice || StoreNumbers.noNumberLabel(line) == StoreNumbers.NO_NUMBER)
+        }
+    }
+
+    /** What to ask for, and the lines each answer belongs to. The same item on two lines is one search. */
+    data class Ask(val requests: List<PriceLookupRequest>, val lines: Map<String, List<EstimateLineItemEntity>>)
+
+    fun ask(lines: List<EstimateLineItemEntity>): Ask {
+        val usedIds = mutableSetOf<String>()
+        val requests = mutableListOf<PriceLookupRequest>()
+        val byId = mutableMapOf<String, List<EstimateLineItemEntity>>()
+        lines.groupBy { it.clientItemNumber?.let(PriceBookIdNormalizer::normalize) ?: "${StoreNumbers.productName(it.itemName).lowercase(Locale.US)}|${it.unit.lowercase(Locale.US)}" }
+            .values.forEach { same ->
+                val first = same.first()
+                val id = first.clientItemNumber?.let(PriceBookIdNormalizer::normalize)
+                    ?: PriceBookIdNormalizer.generateCustomId("${first.category}|${first.itemName}|${first.unit}", usedIds)
+                usedIds += id
+                byId[id] = same
+                requests += PriceLookupRequest(id, StoreNumbers.productName(first.itemName), first.category, first.unit)
+            }
+        return Ask(requests, byId)
+    }
+
+    enum class PriceFrom { GOOGLE, PRICE_BOOK, TYPED, NONE }
+
+    /** One item to look over: what was found, which one is picked, and the price that will go on. */
+    data class Row(
+        val id: String,
+        val lines: List<EstimateLineItemEntity>,
+        val choices: List<LowesCandidate>,
+        /** Current Price Book prices by Item #. They beat Google's. */
+        val bookPrices: Map<String, Double> = emptyMap(),
+        val picked: Int = 0,
+        val use: Boolean = false,
+        val priceText: String = ""
+    ) {
+        val name: String get() = StoreNumbers.productName(lines.first().itemName)
+        val unit: String get() = lines.first().unit
+        val before: Double get() = lines.first().unitMaterialCost
+        val choice: LowesCandidate get() = choices[picked]
+        private val offered: Double get() = bookPrices[choice.itemNumber] ?: choice.price
+        val price: Double? get() = priceText.trim().removePrefix("$").replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 && it <= 100_000.0 }
+        val badPrice: Boolean get() = priceText.isNotBlank() && price == null
+        val priceFrom: PriceFrom
+            get() {
+                val p = price ?: return PriceFrom.NONE
+                return when {
+                    offered <= 0.0 || kotlin.math.abs(p - offered) >= 0.005 -> PriceFrom.TYPED
+                    choice.itemNumber in bookPrices -> PriceFrom.PRICE_BOOK
+                    else -> PriceFrom.GOOGLE
+                }
+            }
+
+        /** A pack price, or another size, looks like this. */
+        val farOff: Boolean get() = price?.let { before > 0.0 && (it > before * 3 || it < before / 3) } == true
+
+        fun pick(index: Int): Row = copy(picked = index).let { it.copy(priceText = if (it.offered > 0.0) String.format(Locale.US, "%.2f", it.offered) else "", use = true) }
+    }
+
+    /** The answers, ready to look over. One nothing ties to Lowe's, or whose price is far off, starts out not ticked. */
+    fun rows(ask: Ask, results: List<PriceLookupResult>, priceBook: List<PriceBookItemEntity>, nowMs: Long): List<Row> {
+        val byId = results.associateBy { PriceBookIdNormalizer.normalize(it.lowesItemNumber) }
+        return ask.requests.mapNotNull { req ->
+            val found = byId[req.lowesItemNumber] ?: return@mapNotNull null
+            val lines = ask.lines[req.lowesItemNumber].orEmpty()
+            val custom = PriceBookIdNormalizer.isCustomId(req.lowesItemNumber)
+            // It already has its number, so only the price is news
+            val choices = if (!custom) {
+                if (found.unitCost <= 0.0) return@mapNotNull null
+                listOf(LowesCandidate("", req.lowesItemNumber, found.unitCost, "", true))
+            } else {
+                val number = found.discoveredLowesItemNumber
+                val main = found.choices.firstOrNull { PriceBookIdNormalizer.sameNumber(it.itemNumber, number) }
+                    ?.let { if (found.unitCost > 0.0) it.copy(price = found.unitCost) else it }
+                listOfNotNull(main) + found.choices.filterNot { it.itemNumber == main?.itemNumber }
+            }
+            if (choices.isEmpty() || lines.isEmpty()) return@mapNotNull null
+            val bookPrices = choices.mapNotNull { c -> StoreNumbers.currentPrice(c.itemNumber, priceBook, nowMs)?.let { c.itemNumber to it } }.toMap()
+            val row = Row(req.lowesItemNumber, lines, choices, if (custom) bookPrices else emptyMap()).pick(0)
+            row.copy(use = !row.farOff && (!custom || found.discoveredLowesItemNumber.isNotBlank()))
+        }
+    }
+
+    /** What saving the ticked rows changes. [fromGoogle] are the lines whose price Google gave. */
+    data class Changes(
+        val lines: List<EstimateLineItemEntity>,
+        val fromGoogle: List<EstimateLineItemEntity>,
+        val save: List<PriceBookItemEntity>,
+        val renumbered: Map<String, String>
+    )
+
+    /**
+     * Puts the ticked [rows] on the quote's lines as they are [now]. A line that was deleted, renamed, repriced or given
+     * another number since the search is left alone. Google's prices go on the quote only, never in the Price Book.
+     */
+    fun apply(rows: List<Row>, now: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long): Changes {
+        var book = priceBook
+        val renumbered = linkedMapOf<String, String>()
+        val saved = linkedSetOf<String>()
+        val changed = mutableListOf<EstimateLineItemEntity>()
+        val fromGoogle = mutableListOf<EstimateLineItemEntity>()
+        rows.filter { it.use && !it.badPrice }.forEach { row ->
+            row.lines.forEach line@{ asked ->
+                val current = now.firstOrNull { it.id == asked.id } ?: return@line
+                if (current.itemName != asked.itemName || current.unit != asked.unit || current.unitMaterialCost != asked.unitMaterialCost || current.matchedSkuCode != asked.matchedSkuCode) return@line
+                // An earlier row may have moved its Price Book item onto a Lowe's number
+                val line = current.copy(matchedSkuCode = renumbered[PriceBookIdNormalizer.normalize(current.matchedSkuCode)] ?: current.matchedSkuCode)
+                val google = row.price.takeIf { row.priceFrom == PriceFrom.GOOGLE }
+                val done = if (google != null && line.clientItemNumber != null && row.choice.title.isBlank()) {
+                    line.copy(unitMaterialCost = google)
+                } else {
+                    val put = StoreNumbers.putOnLine(line, row.choice.copy(price = 0.0), row.price.takeIf { row.priceFrom == PriceFrom.TYPED }, book, nowMs)
+                    book = book.filterNot { b -> b.lowes_item_number in put.renumbered || put.save.any { it.lowes_item_number == b.lowes_item_number } } + put.save
+                    renumbered += put.renumbered
+                    saved += put.save.map { it.lowes_item_number }
+                    if (google != null) put.line.copy(unitMaterialCost = google) else put.line
+                }
+                if (google != null) fromGoogle += done
+                changed += done
+            }
+        }
+        return Changes(changed, fromGoogle, book.filter { it.lowes_item_number in saved }, renumbered)
+    }
+
+    /** Google's own page for an item, where its price box shows. */
+    fun googleUrl(words: String): String = "https://www.google.com/search?q=" + URLEncoder.encode(words.trim(), "UTF-8")
+}

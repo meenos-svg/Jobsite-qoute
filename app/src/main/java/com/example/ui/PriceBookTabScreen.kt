@@ -901,6 +901,7 @@ private fun PriceBookItemCard(
                             MaterialTheme.colorScheme.onTertiaryContainer
                         }
                     )
+                    CopyItemNumber(item.lowes_item_number)
                     StatusChip(
                         text = item.category,
                         container = MaterialTheme.colorScheme.surfaceVariant,

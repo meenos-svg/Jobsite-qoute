@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -14,24 +15,44 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.PriceBookItemEntity
 import com.example.domain.DoorHand
 import com.example.domain.EstimateCalculator
 import com.example.domain.LowesCandidate
 import com.example.domain.LowesFind
 import com.example.domain.LowesFirstLookup
 import com.example.domain.StagedScopeReviewItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+internal fun shortDate(ms: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(ms))
 
 /** Shows a "Find at Lowe's" search while it runs, and if it didn't settle on a number, why not and what to do next. */
 @Composable
-internal fun LowesFindDialog(itemName: String, result: LowesFind?, onUse: (LowesCandidate) -> Unit, onRetry: () -> Unit, onClose: () -> Unit) {
+internal fun LowesFindDialog(
+    itemName: String,
+    unit: String,
+    result: LowesFind?,
+    bookRows: Map<String, PriceBookItemEntity>,
+    onUse: (LowesCandidate, typedPrice: Double?) -> Unit,
+    onRetry: () -> Unit,
+    onClose: () -> Unit
+) {
     val uriHandler = LocalUriHandler.current
     AlertDialog(
         // Tapping outside a running search would throw away a paid lookup
@@ -44,7 +65,7 @@ internal fun LowesFindDialog(itemName: String, result: LowesFind?, onUse: (Lowes
                     Text(itemName)
                 }
             } else {
-                LowesFindResult(result, onUse) { runCatching { uriHandler.openUri(it) } }
+                LowesFindResult(result, unit, bookRows, onUse) { runCatching { uriHandler.openUri(it) } }
             }
         },
         confirmButton = {
@@ -62,14 +83,22 @@ internal fun LowesFindDialog(itemName: String, result: LowesFind?, onUse: (Lowes
 }
 
 @Composable
-internal fun LowesFindResult(result: LowesFind, onUse: (LowesCandidate) -> Unit, onOpen: (String) -> Unit) {
+internal fun LowesFindResult(
+    result: LowesFind,
+    unit: String,
+    bookRows: Map<String, PriceBookItemEntity>,
+    onUse: (LowesCandidate, typedPrice: Double?) -> Unit,
+    onOpen: (String) -> Unit
+) {
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.verticalScroll(rememberScrollState()).testTag("lowes_find_result")
     ) {
         Text(result.why())
-        result.candidates.take(4).forEach { item ->
-            LowesProductCard(item, onUse, onOpen)
+        val shown = result.candidates.take(4)
+        if (shown.isNotEmpty() && shown.all { it.price <= 0.0 }) Text("Lowe's hides its price until you pick a store, so the search can't see it. Tap See it, then type your store's price here.")
+        shown.forEach { item ->
+            LowesFindCard(item, unit, bookRows[item.itemNumber], onUse, onOpen)
         }
         HorizontalDivider()
         Text("What the search did", style = MaterialTheme.typography.labelMedium)
@@ -77,18 +106,53 @@ internal fun LowesFindResult(result: LowesFind, onUse: (LowesCandidate) -> Unit,
     }
 }
 
+/** A product with no price from the search: shows what the Price Book last had, and takes the price seen at the store. */
+@Composable
+private fun LowesFindCard(item: LowesCandidate, unit: String, book: PriceBookItemEntity?, onUse: (LowesCandidate, Double?) -> Unit, onOpen: (String) -> Unit) {
+    if (item.price > 0.0) return LowesProductCard(item, { onUse(it, null) }, onOpen)
+    var typed by rememberSaveable(item.itemNumber) { mutableStateOf("") }
+    val price = typed.trim().removePrefix("$").replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 && it <= 100_000.0 }
+    LowesProductCard(item, { onUse(it, price) }, onOpen, canUse = typed.isBlank() || price != null) {
+        if (book != null && book.unitCost > 0.0) {
+            val day = if (book.lastUpdated > 0L) shortDate(book.lastUpdated) else "no date"
+            Text(
+                "Your Price Book: ${EstimateCalculator.formatCurrency(book.unitCost)} per ${book.unit} ($day)" + if (book.isStale()) ". May be old." else "",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        OutlinedTextField(
+            value = typed,
+            onValueChange = { typed = it },
+            label = { Text("Price for one ($unit)") },
+            prefix = { Text("$") },
+            singleLine = true,
+            isError = typed.isNotBlank() && price == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth().testTag("lowes_price_${item.itemNumber}")
+        )
+    }
+}
+
 /** One Lowe's product to pick. */
 @Composable
-private fun LowesProductCard(item: LowesCandidate, onUse: (LowesCandidate) -> Unit, onOpen: (String) -> Unit) {
+private fun LowesProductCard(
+    item: LowesCandidate,
+    onUse: (LowesCandidate) -> Unit,
+    onOpen: (String) -> Unit,
+    canUse: Boolean = true,
+    extra: @Composable () -> Unit = {}
+) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "Item #${item.itemNumber} • " + if (item.price > 0.0) EstimateCalculator.formatCurrency(item.price) else "no price shown",
-                style = MaterialTheme.typography.labelLarge
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Item #${item.itemNumber}", style = MaterialTheme.typography.labelLarge)
+                CopyItemNumber(item.itemNumber)
+                Text("• " + if (item.price > 0.0) EstimateCalculator.formatCurrency(item.price) else "no price shown", style = MaterialTheme.typography.labelLarge)
+            }
+            extra()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onUse(item) }, modifier = Modifier.testTag("use_lowes_${item.itemNumber}")) { Text("Use this") }
+                OutlinedButton(onClick = { onUse(item) }, enabled = canUse, modifier = Modifier.testTag("use_lowes_${item.itemNumber}")) { Text("Use this") }
                 if (item.url.isNotBlank()) TextButton(onClick = { onOpen(item.url) }) { Text("See it") }
             }
         }

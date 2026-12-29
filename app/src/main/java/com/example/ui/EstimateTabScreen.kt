@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.WarningAmber
@@ -132,6 +133,7 @@ import com.example.data.BarcodeScanDestination
 import com.example.data.ConfidenceLevel
 import com.example.data.ConstructionCategories
 import com.example.data.EstimateLineItemEntity
+import com.example.data.GooglePrices
 import com.example.data.EstimateStatus
 import com.example.data.EstimateTemplateEntity
 import com.example.data.PriceBookIdNormalizer
@@ -142,6 +144,7 @@ import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
+import com.example.domain.QuoteLookup
 import com.example.domain.StoreNumbers
 import com.example.domain.JobActuals
 import com.example.domain.LaborCheck
@@ -237,6 +240,16 @@ fun EstimateTabScreen(
     val duplicateFlags = remember(state.lineItems, notDuplicatePairs) {
         DuplicateLineItemChecker.flags(state.lineItems, notDuplicatePairs)
     }
+    val notFromLowes = remember(state.lineItems, state.priceBook) {
+        OldPrices.notFromLowes(state.lineItems, state.priceBook, System.currentTimeMillis())
+    }
+    val googlePriceMarks by viewModel.googlePriceMarks.collectAsState()
+    val oldPriceDates = remember(state.lineItems, state.priceBook, googlePriceMarks) {
+        OldPrices.datesOfOld(state.lineItems, state.priceBook, System.currentTimeMillis(), googlePriceMarks)
+    }
+    val toLookUp = remember(state.lineItems, state.priceBook, googlePriceMarks) {
+        QuoteLookup.wanted(state.lineItems, state.priceBook, googlePriceMarks, System.currentTimeMillis()).size
+    }
     var showClientPickerMenu by remember { mutableStateOf(false) }
     var showTemplatesLibrary by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
@@ -255,16 +268,8 @@ fun EstimateTabScreen(
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var showRefineQuote by rememberSaveable { mutableStateOf(false) }
     val deckCheck by viewModel.deckCheck.collectAsState()
-    val lowesFind by viewModel.lowesFind.collectAsState()
-    lowesFind?.let { find ->
-        LowesFindDialog(
-            itemName = find.itemName,
-            result = find.result,
-            onUse = { viewModel.useLowesItem(find.line, it) },
-            onRetry = { viewModel.closeLowesFind(); viewModel.findLowesNumber(find.line) },
-            onClose = { viewModel.closeLowesFind() }
-        )
-    }
+    LowesFindHost(viewModel)
+    QuoteLookupHost(viewModel)
     var laborPunchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var laborPunchNew by remember { mutableStateOf(false) }
     val crewCostPerHour by viewModel.crewCostPerHour.collectAsState()
@@ -633,6 +638,22 @@ fun EstimateTabScreen(
                                         Text("AI Estimate • describe or photograph the job", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (state.lineItems.isNotEmpty()) {
+                                        Button(
+                                            onClick = { activeEstimate?.let { viewModel.lookUpQuote(it.id) } },
+                                            enabled = toLookUp > 0,
+                                            shape = MaterialTheme.shapes.medium,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .testTag("quote_look_up_all_button")
+                                        ) {
+                                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                if (toLookUp > 0) "Find item numbers and prices ($toLookUp)" else "Item numbers and prices are set",
+                                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         OutlinedButton(
                                             onClick = {
                                                 showRefineQuote = true
@@ -805,6 +826,9 @@ fun EstimateTabScreen(
                                     isAdmin = isAdmin,
                                     laborReason = laborReasons[calcLine.item.id],
                                     duplicateFlag = duplicateFlags[calcLine.item.id],
+                                    priceNotFromLowes = notFromLowes[calcLine.item.id],
+                                    oldPriceDate = oldPriceDates[calcLine.item.id],
+                                    googlePriceDate = GooglePrices.dateOf(calcLine.item, googlePriceMarks),
                                     onNotDuplicate = { others -> viewModel.markNotDuplicate(calcLine.item, others) },
                                     attachedPhotos = itemPhotos,
                                     onAddPhoto = {
@@ -2575,6 +2599,21 @@ internal fun DuplicateWarning(
     }
 }
 
+/** Kept apart from the quote, so opening and closing the box doesn't redraw the whole screen. */
+@Composable
+private fun LowesFindHost(viewModel: JobSiteViewModel) {
+    val find = viewModel.lowesFind.collectAsState().value ?: return
+    LowesFindDialog(
+        itemName = find.itemName,
+        unit = find.line.unit,
+        result = find.result,
+        bookRows = find.bookRows,
+        onUse = { item, typed -> viewModel.useLowesItem(find.line, item, typed) },
+        onRetry = { viewModel.closeLowesFind(); viewModel.findLowesNumber(find.line) },
+        onClose = { viewModel.closeLowesFind() }
+    )
+}
+
 @Composable
 private fun EditableLineItemCard(
     calcLine: CalculatedLineItem,
@@ -2582,6 +2621,9 @@ private fun EditableLineItemCard(
     isAdmin: Boolean = true,
     laborReason: LaborReason? = null,
     duplicateFlag: DuplicateLineItemChecker.Flag? = null,
+    priceNotFromLowes: String? = null,
+    oldPriceDate: Long? = null,
+    googlePriceDate: Long? = null,
     onNotDuplicate: (List<EstimateLineItemEntity>) -> Unit = {},
     attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
     onAddPhoto: () -> Unit = {},
@@ -2693,6 +2735,7 @@ private fun EditableLineItemCard(
                                 container = MaterialTheme.colorScheme.tertiaryContainer,
                                 content = MaterialTheme.colorScheme.onTertiaryContainer
                             )
+                            CopyItemNumber(item.matchedSkuCode)
                         }
                         if (item.needsVerification) {
                             StatusChip(
@@ -2743,6 +2786,29 @@ private fun EditableLineItemCard(
                         )
                     }
                 }
+            }
+
+            if (oldPriceDate != null) {
+                Text(
+                    text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from ${if (googlePriceDate != null) "Google, " else ""}${shortDate(oldPriceDate)}, more than 14 days ago. Check it again.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("old_price_${item.id}")
+                )
+            } else if (googlePriceDate != null) {
+                Text(
+                    text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from Google, ${shortDate(googlePriceDate)}. Check it against your store.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("google_price_${item.id}")
+                )
+            } else if (priceNotFromLowes != null) {
+                Text(
+                    text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. Tap Edit and put your store's price in Unit $.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("not_lowes_price_${item.id}")
+                )
             }
 
             if (duplicateFlag != null) {

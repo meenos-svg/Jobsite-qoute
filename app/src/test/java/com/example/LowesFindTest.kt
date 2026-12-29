@@ -89,4 +89,73 @@ class LowesFindTest {
         assertEquals(mapOf("CUSTOM-91BB" to "6005"), changes.renumbered)
         assertEquals(listOf(4.25 to "Read off Lowe's by Verax"), changes.save.map { it.unitCost to it.sourceNote })
     }
+
+    @Test
+    fun googlesOwnLinksAreFollowedToSeeWhosePageItWas() = kotlinx.coroutines.runBlocking {
+        val google = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+        val pages = listOf(PageRead(google + "A", true, "success"), PageRead(google + "B", true, "success"), PageRead(google + "C", true, "success"))
+        // The first product has its real address, the second only Google's link
+        val json = """{"products":[${product("6005")},${product("7001", google + "B")}],"note":""}"""
+        assertFalse("as it was: nothing ties it to Lowe's", LowesFind.parse(json, emptyList(), emptyList(), pages).candidates.any { it.confirmed })
+
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val links = com.example.data.GoogleLinks.follow(LowesFind.googleLinks(json, pages) + page) { link ->
+            asked += link
+            when (link.last()) {
+                'A' -> page
+                'B' -> "https://www.lowes.com/pd/Other-Stud/5015832099"
+                else -> error("no signal")
+            }
+        }
+        assertEquals("only Google is asked", setOf(google + "A", google + "B", google + "C"), asked.toSet())
+        val found = LowesFind.parse(json, emptyList(), emptyList(), pages, links)
+        assertEquals(listOf("6005" to true, "7001" to true), found.candidates.map { it.itemNumber to it.confirmed })
+        assertTrue("More than one" in found.why())
+        assertTrue(found.details().any { "lowes.com/pd/" in it })
+
+        val elsewhere = LowesFind.parse(json, emptyList(), emptyList(), pages, mapOf(google + "A" to "https://www.homedepot.com/p/1000074211"))
+        assertFalse("another store's page proves nothing", elsewhere.candidates.any { it.confirmed })
+    }
+
+    private val now = 1_800_000_000_000L
+    private val bead = com.example.data.EstimateLineItemEntity(
+        id = 7, estimateId = 1, category = "Drywall", itemName = "8-ft Vinyl or Metal Drywall Corner Bead", qty = 4.0, unit = "each", wastePct = 0.0, unitMaterialCost = 2.78,
+        laborHours = 0.75, needsVerification = true, verificationNote = "4 corner beads", matchedSkuCode = "CUSTOM-0001"
+    )
+    private val picked = com.example.domain.LowesCandidate("1-1/4-in x 8-ft Metal Corner Bead", "11822", 0.0, page, true)
+    private fun row(id: String, cost: Double, note: String, at: Long = now) = com.example.data.PriceBookItemEntity(id, bead.itemName, "Drywall", "each", cost, 0.2, at, note)
+
+    @Test
+    fun useThisPutsTheStoresNameOnAndSaysWhenThePriceIsNotTheirs() {
+        for (note in listOf("AI Estimate • local store price", "AI Estimate • AI price estimate")) {
+            val put = com.example.domain.StoreNumbers.putOnLine(bead, picked, null, listOf(row("CUSTOM-0001", 2.78, note)), now)
+            assertEquals("only the name and number change", bead.copy(itemName = picked.title, matchedSkuCode = "11822"), put.line)
+            assertEquals(com.example.domain.StoreNumbers.PriceFrom.BEFORE, put.priceFrom)
+            assertEquals(setOf(7L), com.example.domain.OldPrices.notFromLowes(listOf(put.line), put.save, now).keys)
+            assertTrue("typing a price clears it", com.example.domain.OldPrices.notFromLowes(listOf(put.line.copy(unitMaterialCost = 3.5)), put.save, now).isEmpty())
+        }
+        // Not in the Price Book at all
+        val loose = com.example.domain.StoreNumbers.putOnLine(bead.copy(matchedSkuCode = null), picked, null, emptyList(), now)
+        assertEquals(setOf(7L), com.example.domain.OldPrices.notFromLowes(listOf(loose.line), loose.save, now).keys)
+    }
+
+    @Test
+    fun aTypedPriceBeatsEveryOther() {
+        for (book in listOf(emptyList(), listOf(row("CUSTOM-0001", 2.78, "AI Estimate")), listOf(row("CUSTOM-0001", 2.78, "AI Estimate"), row("0011822", 3.10, "Manual Entry")))) {
+            val put = com.example.domain.StoreNumbers.putOnLine(bead, picked.copy(price = 9.0), 3.48, book, now)
+            assertEquals(3.48, put.line.unitMaterialCost, 0.0)
+            assertEquals(listOf(3.48 to "Manual Entry"), put.save.map { it.unitCost to it.sourceNote })
+            assertEquals(put.save.single().lowes_item_number, put.line.matchedSkuCode)
+            assertTrue(com.example.domain.OldPrices.notFromLowes(listOf(put.line), put.save, now).isEmpty())
+        }
+    }
+
+    @Test
+    fun theSearchsPriceGoesOnTheLine() {
+        val put = com.example.domain.StoreNumbers.putOnLine(bead, picked.copy(price = 3.98), null, listOf(row("CUSTOM-0001", 2.78, "AI Estimate • AI price estimate")), now)
+        assertEquals(3.98 to "11822", put.line.unitMaterialCost to put.line.matchedSkuCode)
+        assertEquals(mapOf("CUSTOM-0001" to "11822"), put.renumbered)
+        val known = com.example.domain.StoreNumbers.putOnLine(bead, picked, null, listOf(row("11822", 3.10, "Manual Entry")), now)
+        assertEquals(3.10 to com.example.domain.StoreNumbers.PriceFrom.PRICE_BOOK, known.line.unitMaterialCost to known.priceFrom)
+    }
 }

@@ -698,7 +698,7 @@ data class PriceBookItemEntity(
     /** Prices are trusted for [PRICE_FRESH_DAYS] days, then flagged for a refresh. */
     fun isStale(nowMs: Long = System.currentTimeMillis()): Boolean {
         val freshWindowMs = PRICE_FRESH_DAYS * 24L * 60L * 60L * 1000L
-        return unitCost <= 0.0 || StarterPriceBook.NEVER_CHECKED in sourceNote || (nowMs - lastUpdated) > freshWindowMs
+        return unitCost <= 0.0 || StarterPriceBook.NEVER_CHECKED in sourceNote || com.example.domain.OldPrices.NO_LOWES_PRICE in sourceNote || (nowMs - lastUpdated) > freshWindowMs
     }
 
     companion object {
