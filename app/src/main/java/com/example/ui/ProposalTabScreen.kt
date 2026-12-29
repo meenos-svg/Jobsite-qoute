@@ -946,7 +946,7 @@ fun ProposalTabScreen(
                 JobReceiptsCard(
                     estimateId = estimate.id,
                     receipts = state.activeJobReceipts,
-                    estimatedMaterialBudget = calc.materialSubtotal,
+                    balance = state.materialBalance,
                     isAdmin = state.cloudSyncState.isAdmin,
                     isOnline = state.priceBookSync.isOnline,
                     cloudSyncState = state.cloudSyncState,

@@ -584,6 +584,7 @@ internal object GeminiByokRestClient {
         properties = mapOf(
             "vendor_name" to stringSchema("Hardware store, lumberyard, or supplier name"),
             "receipt_date" to stringSchema("Date shown on the receipt or quote, or empty string if unreadable"),
+            "total_paid" to numberSchema("Final total paid for the whole purchase in USD, after every discount and including tax; 0 if not shown"),
             "items" to arraySchema(
                 items = objSchema(
                     properties = mapOf(

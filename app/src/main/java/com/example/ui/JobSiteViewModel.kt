@@ -86,6 +86,8 @@ import com.example.domain.EstimateTemplateSummary
 import com.example.domain.ExteriorScopeDetection
 import com.example.domain.ExteriorWeatherRiskAnalyzer
 import com.example.domain.JobChangeOrdersSummary
+import com.example.domain.MaterialBalance
+import com.example.domain.OverheadReceipts
 import com.example.domain.MarginHealthBand
 import com.example.domain.PendingScopeModification
 import com.example.domain.PendingScopeReviewSession
@@ -310,6 +312,11 @@ data class JobSiteUiState(
     val weatherUiState: WeatherUiState = WeatherUiState.Idle,
     val cloudSyncState: CloudSyncUiState = CloudSyncUiState()
 ) {
+    /** The open job's running material tab. */
+    val materialBalance: MaterialBalance by lazy {
+        MaterialBalance.of(calculation, changeOrdersSummary, activeJobReceipts, activeEstimate?.isTimeAndMaterials == true)
+    }
+
     /** Company settings with the open quote's own rates when it's closed out. */
     val quoteSettings: GlobalSettings
         get() = activeEstimate?.ratesFor(settings) ?: settings
@@ -4964,7 +4971,8 @@ class JobSiteViewModel(
         _pendingReceipt.value = current.copy(items = updated)
     }
 
-    fun logScannedReceiptAsJobExpense(targetEstimateId: Long?, notes: String = "") {
+    /** [paidAmount] is what was really paid for the ticked items; it's what comes off the job's material money. */
+    fun logScannedReceiptAsJobExpense(targetEstimateId: Long?, notes: String = "", paidAmount: Double? = null) {
         if (_receiptSyncStatus.value is ReceiptSyncStatus.Syncing) return
         val outcome = _pendingReceipt.value ?: return
         val selected = outcome.items.filter { it.selected }
@@ -4986,7 +4994,7 @@ class JobSiteViewModel(
             ?.estimate?.projectTitle?.ifBlank { "Estimate #$resolvedEstimateId" }
             ?: "Active Job"
         val vendorLabel = outcome.vendorName.trim().ifBlank { "Supply Receipt" }
-        val totalAmount = outcome.selectedTotalAmount
+        val totalAmount = paidAmount?.takeIf { it.isFinite() && it >= 0.0 } ?: outcome.selectedPaidAmount
 
         viewModelScope.launch {
             _receiptSyncStatus.value = ReceiptSyncStatus.Syncing(
@@ -5053,6 +5061,7 @@ class JobSiteViewModel(
             )
             val savedReceiptId = repository.addJobReceipt(newReceipt)
             val savedReceipt = newReceipt.copy(id = savedReceiptId)
+            val left = materialStatus(resolvedEstimateId)
 
             val coordinator = cloudSyncCoordinator
             val isOnline = uiState.value.priceBookSync.isOnline
@@ -5077,7 +5086,7 @@ class JobSiteViewModel(
                             syncedAtMs = System.currentTimeMillis()
                         )
                         _snackbarEvents.tryEmit(
-                            "Uploaded ${EstimateCalculator.formatCurrency(totalAmount)} receipt ($vendorLabel) to $companyLabel workspace & applied to cost basis."
+                            "Uploaded ${EstimateCalculator.formatCurrency(totalAmount)} receipt ($vendorLabel) to $companyLabel workspace & applied to cost basis.$left"
                         )
                     }
                     .onFailure { err ->
@@ -5117,7 +5126,7 @@ class JobSiteViewModel(
                     addedToEstimateQuote = false
                 )
                 _snackbarEvents.tryEmit(
-                    "Saved ${EstimateCalculator.formatCurrency(totalAmount)} receipt ($vendorLabel) to job cost basis — queued for cloud sync."
+                    "Saved ${EstimateCalculator.formatCurrency(totalAmount)} receipt ($vendorLabel) to job cost basis — queued for cloud sync.$left"
                 )
             }
         }
@@ -5209,8 +5218,66 @@ class JobSiteViewModel(
                 )
             )
             _snackbarEvents.tryEmit(
-                "Logged ${EstimateCalculator.formatCurrency(cleanAmount)} receipt ($cleanVendor) to job expenses."
+                "Logged ${EstimateCalculator.formatCurrency(cleanAmount)} receipt ($cleanVendor) to job expenses.${materialStatus(estimateId)}"
             )
+        }
+    }
+
+    /** " $312.40 left for materials." for the message after a receipt is saved. Empty for crew and jobs with no material money. */
+    private suspend fun materialStatus(estimateId: Long): String {
+        val state = uiState.value
+        if (!state.cloudSyncState.isAdmin) return ""
+        val estimate = repository.getEstimate(estimateId) ?: return ""
+        val rates = estimate.ratesFor(state.settings)
+        val calc = EstimateCalculator.calculate(repository.getLineItemsSnapshot(estimateId), rates)
+        val changeOrders = ChangeOrderCalculator.summarizeJob(calc, repository.getChangeOrdersForEstimate(estimateId), rates)
+        val receipts = repository.getAllReceiptsSnapshot().filter { it.estimateId == estimateId }
+        return MaterialBalance.of(calc, changeOrders, receipts, estimate.isTimeAndMaterials).shortStatus()?.let { " $it" }.orEmpty()
+    }
+
+    /** One at a time, so a second tap while it saves doesn't log the receipt twice. */
+    private var overheadSaving = false
+
+    /** A purchase for the business, not a job. It never touches a job's cost or its material money. */
+    fun logOverheadReceipt(vendorName: String, receiptDate: String, amount: Double, notes: String, onSaved: () -> Unit = {}) {
+        if (overheadSaving || !requireAdminPermission("log overhead")) return
+        val coordinator = cloudSyncCoordinator
+        if (coordinator == null || !uiState.value.priceBookSync.isOnline) {
+            _snackbarEvents.tryEmit("Overhead receipts need an internet connection. Try again when you're online.")
+            return
+        }
+        val record = OverheadReceipts.record(vendorName, receiptDate, amount.coerceAtLeast(0.0), notes, System.currentTimeMillis())
+        overheadSaving = true
+        viewModelScope.launch {
+            val result = try {
+                coordinator.addOverheadReceipt(record)
+            } finally {
+                overheadSaving = false
+            }
+            result
+                .onSuccess {
+                    onSaved()
+                    _snackbarEvents.tryEmit("Saved ${EstimateCalculator.formatCurrency(amount)} (${record.title}) to monthly overhead.")
+                }
+                .onFailure { _snackbarEvents.tryEmit("That overhead receipt didn't save: ${it.localizedMessage ?: "unknown error"}") }
+        }
+    }
+
+    fun logScannedReceiptAsOverhead(notes: String, paidAmount: Double) {
+        if (_receiptSyncStatus.value !is ReceiptSyncStatus.Ready) return
+        val outcome = _pendingReceipt.value ?: return
+        val items = outcome.items.filter { it.selected }.joinToString("\n") { "${EstimateCalculator.formatDecimal(it.qty)} × ${it.itemName}" }
+        val note = listOf(notes.trim(), items).filter { it.isNotBlank() }.joinToString("\n")
+        logOverheadReceipt(outcome.vendorName, outcome.receiptDate, paidAmount, note) { dismissReceiptReview() }
+    }
+
+    fun deleteOverheadReceipt(id: String) {
+        if (!requireAdminPermission("delete overhead receipts")) return
+        val coordinator = cloudSyncCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.deleteOverheadReceipt(id)
+                .onSuccess { _snackbarEvents.tryEmit("Removed that overhead receipt.") }
+                .onFailure { _snackbarEvents.tryEmit("Couldn't remove it: ${it.localizedMessage ?: "unknown error"}") }
         }
     }
 

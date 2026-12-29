@@ -1062,6 +1062,20 @@ class FirestoreCloudSyncRepository(
         }
     }
 
+    suspend fun deleteCompanyFinancialRecord(userId: String, companyId: String, docId: String): Result<Unit> {
+        val path = "companies/$companyId/financials/$docId"
+        return try {
+            requireUserId(userId)
+            financialsCol(companyId).document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun upsertPrivateAiConfig(
         userId: String,
         companyId: String,

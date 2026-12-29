@@ -1057,7 +1057,7 @@ fun EstimateTabScreen(
                                     JobReceiptsCard(
                                         estimateId = est.id,
                                         receipts = state.activeJobReceipts,
-                                        estimatedMaterialBudget = state.calculation.materialSubtotal,
+                                        balance = state.materialBalance,
                                         isAdmin = state.cloudSyncState.isAdmin,
                                         isOnline = state.priceBookSync.isOnline,
                                         cloudSyncState = state.cloudSyncState,
@@ -1373,7 +1373,7 @@ fun EstimateTabScreen(
                                 JobReceiptsCard(
                                     estimateId = activeEstimate.id,
                                     receipts = state.activeJobReceipts,
-                                    estimatedMaterialBudget = state.calculation.materialSubtotal,
+                                    balance = state.materialBalance,
                                     isAdmin = true,
                                     isOnline = state.priceBookSync.isOnline,
                                     cloudSyncState = state.cloudSyncState,
