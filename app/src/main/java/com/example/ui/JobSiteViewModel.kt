@@ -5326,8 +5326,10 @@ class JobSiteViewModel(
         rates = estimate.ratesFor(repository.settingsFlow.first()),
         priceBook = repository.getPriceBookSnapshot(),
         reasons = repository.laborReasons.first(),
-        crewCostPerHour = repository.crewCostPerHourFlow.first()
+        crewCostPerHour = repository.crewCostPerHourFlow.first(),
+        okayed = repository.hoursOkayed.keys()
     )?.copy(
+        rateIsThisQuotes = rateIsThisQuotes(estimate),
         past = com.example.domain.PastJobs.find(
             quoteId = estimate.id,
             quoteLines = lines,
@@ -5341,8 +5343,8 @@ class JobSiteViewModel(
         )
     )
 
-    /** "Use 5.1 hrs": puts the hours this work took on past jobs on one line, then looks the open check over again. */
-    fun usePastHours(line: EstimateLineItemEntity, hours: Double) {
+    /** "Use 5.1 hrs": puts past jobs' hours, the Price Book's or typed ones on one line, then looks the open check over again. */
+    fun useCheckHours(line: EstimateLineItemEntity, hours: Double) {
         if (!requireAdminPermission("edit scope line items")) return
         if (isQuoteLocked(line.estimateId)) return
         viewModelScope.launch {
@@ -5354,14 +5356,66 @@ class JobSiteViewModel(
             }
             repository.updateLineItem(now.copy(laborHours = hours))
             repository.touchEstimateAttribution(line.estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
-            _laborWarning.value?.takeIf { it.estimateId == line.estimateId }?.let { warning ->
-                val estimate = repository.getEstimateById(line.estimateId) ?: return@let
-                val fresh = laborCheck(estimate, repository.getLineItemsSnapshot(line.estimateId)) ?: return@let
-                _laborWarning.value = warning.copy(check = fresh, key = laborKey(fresh))
-            }
-            // Its fixes were worked out from the old hours, so the whole check runs again
-            _deckCheck.value?.let { runDeckCheck(line.estimateId, asKind = it.kind) }
+            lookOverAgain(line.estimateId)
         }
+    }
+
+    /** "Hours are right": the check stops asking about this line until its hours or amount change. */
+    fun okayHours(line: EstimateLineItemEntity) {
+        if (!requireAdminPermission("edit scope line items")) return
+        repository.hoursOkayed.add(line)
+        viewModelScope.launch { lookOverAgain(line.estimateId) }
+    }
+
+    /** Puts the dump's charge and the man-hours to load, haul and unload on the quote's dump line, or on a new one. */
+    fun addDump(estimateId: Long, dump: com.example.domain.QuoteLaborCheck.Dump, fee: Double, hours: Double) {
+        if (!requireAdminPermission("add scope line items")) return
+        if (isQuoteLocked(estimateId) || !fee.isFinite() || fee < 0.0 || !hours.isFinite() || hours < 0.0) return
+        viewModelScope.launch {
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            val existing = dump.line?.let { old -> lines.firstOrNull { it.id == old.id } }
+            if (dump.line != null && existing == null) {
+                _snackbarEvents.tryEmit("${dump.line.itemName} was removed. Run the check again.")
+                return@launch
+            }
+            val line = com.example.domain.QuoteLaborCheck.dumpLine(existing, estimateId, fee, hours, (lines.maxOfOrNull { it.sortOrder } ?: -1) + 1)
+            val id = if (existing != null) line.id.also { repository.updateLineItem(line) } else repository.addLineItem(line)
+            // A typed 0 is an answer: the hauling is in the tear-out hours
+            if (line.laborHours <= 0.0) repository.hoursOkayed.add(line.copy(id = id))
+            repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            lookOverAgain(estimateId)
+        }
+    }
+
+    /** The labor rate and markup typed in the check. Same reach as the Rates card: the quote's own rates if it has them, else the company's. */
+    fun setCheckRate(estimateId: Long, rate: Double, markupPct: Double) {
+        if (!requireAdminPermission("update company rates and settings")) return
+        if (isQuoteLocked(estimateId) || !rate.isFinite() || rate <= 0.0 || !markupPct.isFinite() || markupPct < 0.0) return
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val company = repository.settingsFlow.first()
+            if (rateIsThisQuotes(estimate)) {
+                repository.setQuoteOwnRates(estimateId, estimate.ratesFor(company).copy(hourlyLaborRate = rate, laborMarkupPct = markupPct))
+                pushQuoteRates(estimateId)
+            } else {
+                repository.updateSettings(company.copy(hourlyLaborRate = rate, laborMarkupPct = markupPct))
+            }
+            lookOverAgain(estimateId)
+        }
+    }
+
+    private fun rateIsThisQuotes(estimate: EstimateEntity): Boolean =
+        !estimate.isTimeAndMaterials && (estimate.hasOwnRates || estimate.isQuoteLocked)
+
+    /** After a fix from the check: whichever check window is open shows the quote as it is now. */
+    private suspend fun lookOverAgain(estimateId: Long) {
+        _laborWarning.value?.takeIf { it.estimateId == estimateId }?.let { warning ->
+            val estimate = repository.getEstimateById(estimateId) ?: return@let
+            val fresh = laborCheck(estimate, repository.getLineItemsSnapshot(estimateId)) ?: return@let
+            _laborWarning.value = warning.copy(check = fresh, key = laborKey(fresh))
+        }
+        // Its fixes were worked out from the old lines, so the whole check runs again
+        _deckCheck.value?.let { runDeckCheck(estimateId, asKind = it.kind) }
     }
 
     /** What was on the quote when its labor got a yes. Not the crew cost: saving that while the window is up must not make it ask again. */

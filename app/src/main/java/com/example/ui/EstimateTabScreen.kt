@@ -1514,12 +1514,15 @@ fun EstimateTabScreen(
     deckCheck?.let { result ->
         if (!showRefineQuote && blueprintAsk == null && !deckRulesEditing && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
             roofPlanEditing == null && floorPlanEditing == null && framePlanEditing == null && concretePlanEditing == null) {
+            val canFix = isAdmin && activeEstimate != null && (!activeEstimate.isQuoteLocked || viewModel.unlockedQuoteId.collectAsState().value == activeEstimate.id)
             DeckCheckDialog(
                 result = result.copy(labor = result.labor?.copy(crewCostPerHour = crewCostPerHour)),
                 showMoney = state.cloudSyncState.isAdmin,
                 onSetCrewCost = { viewModel.setCrewCostPerHour(it) },
-                onUseHours = if (isAdmin && activeEstimate != null && (!activeEstimate.isQuoteLocked || viewModel.unlockedQuoteId.collectAsState().value == activeEstimate.id))
-                    ({ line, hours -> viewModel.usePastHours(line, hours) }) else null,
+                onUseHours = { line: com.example.data.EstimateLineItemEntity, hours: Double -> viewModel.useCheckHours(line, hours) }.takeIf { canFix },
+                onOkayHours = { line: com.example.data.EstimateLineItemEntity -> viewModel.okayHours(line) }.takeIf { canFix },
+                onAddDump = { dump: com.example.domain.QuoteLaborCheck.Dump, fee: Double, hours: Double -> viewModel.addDump(activeEstimate!!.id, dump, fee, hours) }.takeIf { canFix },
+                onSetRate = { rate: Double, markup: Double -> viewModel.setCheckRate(activeEstimate!!.id, rate, markup) }.takeIf { canFix },
                 onApply = { viewModel.applyDeckCheck() },
                 onClose = { viewModel.dismissDeckCheck() },
                 onEditPlan = { deckPlanEditing = result },

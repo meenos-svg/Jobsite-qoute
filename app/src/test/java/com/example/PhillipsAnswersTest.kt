@@ -31,6 +31,7 @@ import com.example.data.pricesTogetherPrompt
 import com.example.ui.AiTaskState
 import com.example.ui.JobSiteViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.robolectric.Shadows.shadowOf
@@ -264,6 +265,36 @@ class PhillipsAnswersTest {
         settle { vm.laborWarning.value != null }
         vm.sendWithLabor()
         settle { status(2) == EstimateStatus.PROPOSAL_SENT }
+    }
+
+    @Test
+    fun fixesFromTheCheckChangeTheQuoteAndTheOpenWindow() = runBlocking {
+        val vm = JobSiteViewModel(repo, GeminiAiService(), userRole = com.example.data.CompanyRoles.ADMIN)
+        suspend fun settle(done: suspend () -> Boolean) = withTimeout(10_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(20) }
+        }
+        repo.updateLineItem(line(10, 1, cost = 0.0, sku = null).copy(itemName = "Tear out drywall", category = "Demo"))
+        vm.checkPricesThenSend(1) {}
+        settle { vm.laborWarning.value != null }
+        assertTrue(vm.laborWarning.value!!.check.dump != null)
+        settle { vm.uiState.value.cloudSyncState.isAdmin }
+        vm.addDump(1, vm.laborWarning.value!!.check.dump!!, 200.0, 0.0)
+        settle { vm.laborWarning.value!!.check.dump == null }
+        assertEquals(200.0, repo.getLineItemsSnapshot(1).single { it.id != 10L }.unitMaterialCost, 0.0)
+        vm.useCheckHours(repo.getLineItemsSnapshot(1).single { it.id == 10L }, 6.0)
+        settle { vm.laborWarning.value!!.check.hours == 6.0 }
+        assertNull("the 0 he typed for hauling is an answer", vm.laborWarning.value!!.check.dump)
+        vm.okayHours(repo.getLineItemsSnapshot(1).single { it.id == 10L })
+        settle { vm.laborWarning.value!!.check.lines.single { it.item.id == 10L }.okayed }
+        // No rates of its own: the company's change. With its own, only this quote's do
+        vm.setCheckRate(1, 65.0, 5.0)
+        settle { vm.laborWarning.value!!.check.rate == 65.0 }
+        assertEquals(65.0, repo.settingsFlow.first().hourlyLaborRate, 0.0)
+        repo.setQuoteOwnRates(1, repo.settingsFlow.first())
+        vm.setCheckRate(1, 80.0, 0.0)
+        settle { vm.laborWarning.value!!.check.rate == 80.0 }
+        assertTrue(vm.laborWarning.value!!.check.rateIsThisQuotes)
+        assertEquals(65.0, repo.settingsFlow.first().hourlyLaborRate, 0.0)
     }
 
     @Test
