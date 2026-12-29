@@ -544,7 +544,9 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
     }
     const revenue = calc.subtotalBeforeTax + co.approvedPreTaxDelta;
     const estMat = calc.materialSubtotal + co.approvedMaterialCostDelta;
-    const estLab = calc.laborSubtotal + co.approvedLaborCostDelta;
+    const quotedHours = calc.totalLaborHours + co.approvedLaborHoursDelta;
+    // The charge rate has profit in it, so it only stands in until a worker's cost is saved
+    const estLab = crewRate > 0n ? round(mul(crewRate, D(quotedHours)), 2) : calc.laborSubtotal + co.approvedLaborCostDelta;
     const cost = estMat + estLab;
     const profit = revenue - cost;
     const finished = !!j.closedOut || estimateStatus(j.est.status) === 'COMPLETED';
@@ -555,7 +557,7 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
       job: j, isTimeAndMaterials: false, revenue, contractTotal: co.revisedContractTotal, jobCost: cost, netProfit: profit,
       marginPct: marginPct(profit, revenue), actualJobCost, actualNetProfit: actualProfit,
       actualMarginPct: marginPct(actualProfit, revenue), estimatedMaterialCost: estMat, receiptSpend, receiptCount: j.receipts.length,
-      clockedHours: hours,
+      clockedHours: hours, quotedHours,
     };
   });
 
@@ -591,6 +593,6 @@ export function calculatePnl(jobs, settings, { statusFilter = 'ALL', timeframe =
     totalInvoiced: sum(tm, (r) => r.invoiced),
     totalCollected: sum(tm, (r) => r.collected),
     totalOutstanding: sum(tm, (r) => r.outstanding),
-    missingCrewCost: crewRate === 0n && inRange.some((r) => r.clockedHours > 0),
+    missingCrewCost: crewRate === 0n && inRange.some((r) => r.clockedHours > 0 || r.quotedHours > 0),
   };
 }

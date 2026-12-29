@@ -280,7 +280,7 @@ fun ActiveMarginHealthDashboard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MarginLegendPill(color = healthyColor, label = "≥${summary.targetMarginPct.toInt()}%")
-                    MarginLegendPill(color = watchColor, label = "15–${summary.targetMarginPct.toInt()}%")
+                    if (summary.targetMarginPct > 15.0) MarginLegendPill(color = watchColor, label = "15–${summary.targetMarginPct.toInt()}%")
                     MarginLegendPill(color = atRiskColor, label = "<15%")
                     MarginLegendLine(color = avgLineColor, label = "Target Line")
                 }
@@ -1005,7 +1005,7 @@ private fun ActiveMarginDonutSection(
                     onClick = { onToggleHealthBand(MarginHealthBand.HEALTHY) },
                     testTag = "donut_filter_healthy"
                 )
-                HealthBandFilterRow(
+                if (summary.targetMarginPct > 15.0) HealthBandFilterRow(
                     icon = Icons.Default.WarningAmber,
                     label = "Watch (15–${summary.targetMarginPct.toInt()}%)",
                     count = summary.watchCount,

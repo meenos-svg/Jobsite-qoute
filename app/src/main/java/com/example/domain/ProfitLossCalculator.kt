@@ -112,10 +112,13 @@ data class JobPnlRow(
     val collected: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val outstanding: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val clockedHours: Double = 0.0,
-    val clockedLaborCost: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+    val clockedLaborCost: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+    val quotedHours: Double = 0.0,
+    /** The margin the contractor is after; a job under it is flagged. */
+    val targetMarginPct: Double = 20.0
 ) {
     val isLowMargin: Boolean
-        get() = quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPct < 20.0
+        get() = quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPct < targetMarginPct
 
     val isCriticalMargin: Boolean
         get() = quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPct < 10.0
@@ -152,7 +155,7 @@ data class JobPnlRow(
         if (basis == PnlCostBasis.ACTUALS) actualMarginPct else marginPct
 
     fun isLowMarginFor(basis: PnlCostBasis): Boolean =
-        quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPctFor(basis) < 20.0
+        quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPctFor(basis) < targetMarginPct
 
     fun isCriticalMarginFor(basis: PnlCostBasis): Boolean =
         quotedRevenue.compareTo(BigDecimal.ZERO) > 0 && marginPctFor(basis) < 10.0
@@ -194,8 +197,9 @@ data class PnlDashboardSummary(
     val totalInvoiced: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val totalCollected: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
     val totalOutstanding: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-    /** True when a job has clocked hours but no crew cost per hour is set, so they can't count as a cost. */
-    val missingCrewCost: Boolean = false
+    /** True when a job has man-hours but no worker's cost is saved: quoted labor counts at the charge rate and clocked hours not at all. */
+    val missingCrewCost: Boolean = false,
+    val targetMarginPct: Double = 20.0
 ) {
     val hasActualReceipts: Boolean
         get() = totalReceiptsCount > 0
@@ -228,7 +232,7 @@ data class PnlDashboardSummary(
  *
  * Quoted Revenue uses pre-tax customer-facing quoted totals (`subtotalBeforeTax`) so pass-through
  * sales tax does not artificially inflate net profit or profit margin.
- * Estimated Job Costs = direct material subtotal + crew labor subtotal.
+ * Estimated Job Costs = direct material subtotal + man-hours × what a worker costs ([JobActuals.quotedLabor]).
  * Actual Job Costs come from receipts and clocked hours × crew cost, held against that budget ([JobActuals]),
  * enabling live Quoted vs. Actuals switching across KPIs, charts, and job breakdowns.
  */
@@ -248,7 +252,8 @@ object ProfitLossCalculator {
         costBasis: PnlCostBasis = PnlCostBasis.QUOTED,
         allInvoices: List<InvoiceEntity> = emptyList(),
         allLaborEntries: List<LaborEntryEntity> = emptyList(),
-        crewCostPerHour: Double = 0.0
+        crewCostPerHour: Double = 0.0,
+        targetMarginPct: Double = 20.0
     ): PnlDashboardSummary {
         val linesByEstimate = allLineItems.groupBy { it.estimateId }
         val invoicesByEstimate = allInvoices.groupBy { it.estimateId }
@@ -276,11 +281,12 @@ object ProfitLossCalculator {
             val coApprovedRevenue = coSummary.approvedPreTaxDelta.setScale(2, RoundingMode.HALF_UP)
             val coApprovedMat = coSummary.approvedMaterialCostDelta.setScale(2, RoundingMode.HALF_UP)
             val coApprovedLab = coSummary.approvedLaborCostDelta.setScale(2, RoundingMode.HALF_UP)
-            val coApprovedCost = coApprovedMat.add(coApprovedLab).setScale(2, RoundingMode.HALF_UP)
+            val coApprovedCost = coApprovedMat.add(JobActuals.quotedLabor(coApprovedLab, coSummary.approvedLaborHoursDelta, crewCostPerHour)).setScale(2, RoundingMode.HALF_UP)
 
             val revenue = calc.subtotalBeforeTax.add(coApprovedRevenue).setScale(2, RoundingMode.HALF_UP)
             val estMat = calc.materialSubtotal.add(coApprovedMat).setScale(2, RoundingMode.HALF_UP)
-            val estLab = calc.laborSubtotal.add(coApprovedLab).setScale(2, RoundingMode.HALF_UP)
+            val quotedHours = calc.totalLaborHours + coSummary.approvedLaborHoursDelta
+            val estLab = JobActuals.quotedLabor(calc.laborSubtotal.add(coApprovedLab), quotedHours, crewCostPerHour)
             val cost = estMat.add(estLab).setScale(2, RoundingMode.HALF_UP)
             val profit = revenue.subtract(cost).setScale(2, RoundingMode.HALF_UP)
             val margin = computeMarginPct(profit, revenue)
@@ -308,7 +314,7 @@ object ProfitLossCalculator {
                     approvedChangeOrderCount = coSummary.approvedCount,
                     approvedChangeOrderRevenue = coApprovedRevenue,
                     nowMs = nowMs
-                )
+                ).copy(targetMarginPct = targetMarginPct)
             }
 
             JobPnlRow(
@@ -331,7 +337,9 @@ object ProfitLossCalculator {
                 approvedChangeOrderRevenue = coApprovedRevenue,
                 approvedChangeOrderCost = coApprovedCost,
                 clockedHours = hours,
-                clockedLaborCost = clockedCost
+                clockedLaborCost = clockedCost,
+                quotedHours = quotedHours,
+                targetMarginPct = targetMarginPct
             )
         }.sortedByDescending { it.estimate.updatedAt }
 
@@ -378,7 +386,8 @@ object ProfitLossCalculator {
             totalInvoiced = sumOf(tmRows) { it.invoicedTotal },
             totalCollected = sumOf(tmRows) { it.collected },
             totalOutstanding = sumOf(tmRows) { it.outstanding },
-            missingCrewCost = !(crewCostPerHour > 0.0) && jobRows.any { it.clockedHours > 0.0 },
+            missingCrewCost = !JobActuals.knowsCrewCost(crewCostPerHour) && jobRows.any { it.clockedHours > 0.0 || it.quotedHours > 0.0 },
+            targetMarginPct = targetMarginPct,
             costBasis = costBasis,
             totalRevenue = totalRevenue,
             totalCosts = totalCosts,

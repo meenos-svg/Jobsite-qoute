@@ -1061,6 +1061,7 @@ fun EstimateTabScreen(
                                 isAdmin = isAdmin,
                                 isSyncedToCompanyJobs = activeEstimate?.id in state.cloudSyncState.syncedActiveJobEstimateIds,
                                 changeOrdersSummary = state.changeOrdersSummary,
+                                crewCostPerHour = crewCostPerHour,
                                 onUpdateScopeStatus = { newScopeStatus ->
                                     activeEstimate?.let {
                                         viewModel.updateEstimateScopeStatus(it.id, newScopeStatus)
@@ -1381,27 +1382,10 @@ fun EstimateTabScreen(
                             style = MonoNumberLarge,
                             color = MaterialTheme.colorScheme.primaryContainer
                         )
-                        val totalPreTaxWithCos = state.calculation.subtotalBeforeTax + coSummary.approvedPreTaxDelta
-                        val totalDirectCostWithCos = state.calculation.materialSubtotal + state.calculation.laborSubtotal +
-                            coSummary.approvedMaterialCostDelta + coSummary.approvedLaborCostDelta
-                        val totalProfitWithCos = totalPreTaxWithCos - totalDirectCostWithCos
-                        if (state.cloudSyncState.isAdmin && totalPreTaxWithCos > java.math.BigDecimal.ZERO) {
-                            val marginPct = (totalProfitWithCos.toDouble() / totalPreTaxWithCos.toDouble()) * 100.0
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.testTag("admin_estimate_margin_badge")
-                            ) {
-                                Text(
-                                    text = "Profit ${EstimateCalculator.formatCurrency(totalProfitWithCos)} (${String.format(java.util.Locale.US, "%.1f%%", marginPct)})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                    }
+                    val margin = com.example.domain.QuoteMargin.of(state.calculation, crewCostPerHour, coSummary)
+                    if (state.cloudSyncState.isAdmin && margin.price.signum() > 0) {
+                        QuoteMarginChip(margin, state.activeMarginHealth.targetMarginPct, onSaveWorkerCost = { viewModel.setCrewCostPerHour(it) })
                     }
                 }
                 Button(

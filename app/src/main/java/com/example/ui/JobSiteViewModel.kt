@@ -461,7 +461,7 @@ class JobSiteViewModel(
     private val _pnlTimeframeFilter = MutableStateFlow(PnlTimeframeFilter.ALL_TIME)
     private val _pnlCostBasis = MutableStateFlow(PnlCostBasis.QUOTED)
     private val _pnlHealthBandFilter = MutableStateFlow<MarginHealthBand?>(null)
-    private val _activeMarginTargetPct = MutableStateFlow(25.0)
+    private val _activeMarginTargetPct = MutableStateFlow(15.0)
     private val _activeMarginSort = MutableStateFlow(ActiveMarginSort.LOWEST_FIRST)
     private val _rawWeatherState = MutableStateFlow<RawWeatherState>(RawWeatherState.Idle)
     private var weatherFetchJob: Job? = null
@@ -510,6 +510,7 @@ class JobSiteViewModel(
         cloudSyncCoordinator?.syncState ?: MutableStateFlow(CloudSyncUiState(currentUserRole = userRole)).asStateFlow()
 
     init {
+        viewModelScope.launch { repository.targetMarginPctFlow.collect { _activeMarginTargetPct.value = it } }
         viewModelScope.launch {
             cloudSyncStateFlow.collect { syncState ->
                 if (!syncState.isAdmin && _selectedTab.value == AppTab.PROFIT_LOSS) {
@@ -995,7 +996,8 @@ class JobSiteViewModel(
             costBasis = prefs.costBasis,
             allInvoices = receiptsAndCos.invoices,
             allLaborEntries = receiptsAndCos.labor,
-            crewCostPerHour = receiptsAndCos.crewCostPerHour
+            crewCostPerHour = receiptsAndCos.crewCostPerHour,
+            targetMarginPct = prefs.targetMarginPct
         )
         val marginHealth = ActiveMarginHealthCalculator.calculate(
             estimates = estimates,
@@ -1240,7 +1242,9 @@ class JobSiteViewModel(
     }
 
     fun setActiveMarginTargetPct(targetPct: Double) {
-        _activeMarginTargetPct.value = targetPct.coerceIn(5.0, 75.0)
+        val target = targetPct.coerceIn(5.0, 75.0)
+        _activeMarginTargetPct.value = target
+        viewModelScope.launch { repository.setTargetMarginPct(target) }
     }
 
     fun setActiveMarginSort(sortMode: ActiveMarginSort) {
