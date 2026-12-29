@@ -227,7 +227,7 @@ internal suspend fun <T, R> executeFaultTolerantBatch(
     )
 }
 
-internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String, withChoices: Boolean = false, oneSearchEach: Boolean = false): String = buildString {
+internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String, withChoices: Boolean = false, oneSearchEach: Boolean = false, lowesOnly: Boolean = false): String = buildString {
     appendLine("Look up the current price at Lowe's (lowes.com) for each of these ${items.size} construction materials.")
     if (near.isNotBlank()) appendLine("Use the price at the Lowe's store closest to $near.")
     appendLine("Search for every material on its own, for example: site:lowes.com 2x4x8 stud. Turn contractor wording into the words a store uses, and don't stop after the first few materials.")
@@ -242,7 +242,8 @@ internal fun pricesTogetherPrompt(items: List<PriceLookupRequest>, near: String,
         appendLine("In `lowes_choices`, also list up to 3 lowes.com products of the same size and kind for each CUSTOM- material, best first, with the Item # you saw for each. If you aren't sure which one is meant, list them anyway: the contractor picks. Leave out any whose Item # you didn't see, and use price 0 when no price was shown.")
         appendLine("Left hand and right hand doors are different items. When the material doesn't say which hand, list both.")
     }
-    appendLine("Only if Lowe's doesn't carry it, use Home Depot or Menards and leave discovered_lowes_item_number empty.")
+    if (lowesOnly) appendLine("A Lowe's price shown in the Google results counts, even when the product page hides it. Only use Lowe's own price and Item #, never another store's. If Lowe's doesn't carry a material, leave it out.")
+    else appendLine("Only if Lowe's doesn't carry it, use Home Depot or Menards and leave discovered_lowes_item_number empty.")
     appendLine()
     appendLine("Materials:")
     items.forEach { appendLine(JSONObject().put("lowes_item_number", it.lowesItemNumber).put("item_name", it.itemName).put("category", it.category).put("unit", it.unit)) }
@@ -1337,6 +1338,7 @@ class GeminiAiService {
         localRegionHint: String = "",
         withChoices: Boolean = false,
         oneSearchEach: Boolean = false,
+        lowesOnly: Boolean = false,
         onPage: suspend (results: List<PriceLookupResult>, queries: List<String>, sources: List<GroundingSource>) -> Unit,
         onSkipped: (BatchRefreshSkippedItem) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
@@ -1345,7 +1347,7 @@ class GeminiAiService {
             fun skip(req: PriceLookupRequest, reason: String) =
                 onSkipped(BatchRefreshSkippedItem(lowesItemNumber = req.lowesItemNumber, itemName = req.itemName, reason = reason))
             try {
-                val page = askForPrices(pricesTogetherPrompt(batch, near, withChoices, oneSearchEach), batch, PRICE_CALL_TIMEOUT_MS, withChoices)
+                val page = askForPrices(pricesTogetherPrompt(batch, near, withChoices, oneSearchEach, lowesOnly), batch, PRICE_CALL_TIMEOUT_MS, withChoices)
                 onPage(page.results, page.queries, page.sources)
                 val priced = page.results.filter { it.unitCost > 0.0 }.map { it.lowesItemNumber }.toSet()
                 batch.filter { PriceBookIdNormalizer.normalize(it.lowesItemNumber) !in priced }.forEach { skip(it, "No price found") }

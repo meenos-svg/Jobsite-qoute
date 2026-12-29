@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.data.EstimateLineItemEntity
+import com.example.data.GooglePrices
 import com.example.data.PriceBookItemEntity
 import com.example.data.StarterPriceBook
 import kotlin.math.abs
@@ -42,12 +43,16 @@ object OldPrices {
     /**
      * Lines with a [missing] price, and lines still carrying a Price Book price older than its 14 days.
      * A price typed on the line itself isn't the Price Book's, so the age of the Price Book item doesn't matter for it.
+     * [googleMarks] says which prices came from Google and when; those get old after the same 14 days.
      */
-    fun find(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long): List<Flag> {
+    fun find(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long, googleMarks: Map<String, Long> = emptyMap()): List<Flag> {
         val old = priceBook.filter { it.unitCost > 0.0 && it.isStale(nowMs) }.associateBy { it.lowes_item_number }
         return lines.mapNotNull { line ->
             if (line.unitMaterialCost <= 0.0) {
                 missing(line)
+            } else if (GooglePrices.dateOf(line, googleMarks) != null) {
+                val age = nowMs - GooglePrices.dateOf(line, googleMarks)!!
+                if (age > FRESH_MS) Flag(line, "price from Google is ${age / 86_400_000L} days old") else null
             } else {
                 old[line.matchedSkuCode]?.takeIf { abs(it.unitCost - line.unitMaterialCost) < 0.005 }?.let { Flag(line, why(it, nowMs)) }
             }
@@ -59,6 +64,25 @@ object OldPrices {
         else if (NO_LOWES_PRICE in item.sourceNote) "Lowe's didn't show a price, so it's still the one from before"
         else if (StarterPriceBook.NEVER_CHECKED in item.sourceNote) "came with the app, never checked"
         else "price is ${(nowMs - item.lastUpdated) / 86_400_000L} days old"
+
+    private const val FRESH_MS = PriceBookItemEntity.PRICE_FRESH_DAYS * 86_400_000L
+
+    /**
+     * Lines whose price is more than 14 days old, and the day it's from. For the quote card, never the client's copy. A
+     * price somebody typed on just this line has no date, so it isn't here.
+     */
+    fun datesOfOld(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long, googleMarks: Map<String, Long>): Map<Long, Long> {
+        // These carry a date that isn't the day anybody checked the price
+        val noRealDate = listOf(AI_GUESS_NOTE, NO_LOWES_PRICE, StarterPriceBook.NEVER_CHECKED)
+        val old = priceBook.filter { b -> b.unitCost > 0.0 && b.lastUpdated > 0L && nowMs - b.lastUpdated > FRESH_MS && noRealDate.none { it in b.sourceNote } }
+            .associateBy { it.lowes_item_number }
+        return lines.mapNotNull { line ->
+            val google = GooglePrices.dateOf(line, googleMarks)
+            val date = if (google != null) google.takeIf { nowMs - it > FRESH_MS }
+            else old[line.matchedSkuCode]?.takeIf { abs(it.unitCost - line.unitMaterialCost) < 0.005 }?.lastUpdated
+            date?.let { line.id to it }
+        }.toMap()
+    }
 
     /** Lines with a Lowe's Item # whose price never came from Lowe's, and why. For the quote card, never the client's copy. */
     fun notFromLowes(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, nowMs: Long): Map<Long, String> {

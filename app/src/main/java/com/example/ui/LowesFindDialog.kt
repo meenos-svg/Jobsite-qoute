@@ -40,6 +40,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+internal fun shortDate(ms: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(ms))
+
 /** Shows a "Find at Lowe's" search while it runs, and if it didn't settle on a number, why not and what to do next. */
 @Composable
 internal fun LowesFindDialog(
@@ -112,7 +114,7 @@ private fun LowesFindCard(item: LowesCandidate, unit: String, book: PriceBookIte
     val price = typed.trim().removePrefix("$").replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 && it <= 100_000.0 }
     LowesProductCard(item, { onUse(it, price) }, onOpen, canUse = typed.isBlank() || price != null) {
         if (book != null && book.unitCost > 0.0) {
-            val day = if (book.lastUpdated > 0L) SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(book.lastUpdated)) else "no date"
+            val day = if (book.lastUpdated > 0L) shortDate(book.lastUpdated) else "no date"
             Text(
                 "Your Price Book: ${EstimateCalculator.formatCurrency(book.unitCost)} per ${book.unit} ($day)" + if (book.isStale()) ". May be old." else "",
                 style = MaterialTheme.typography.bodySmall

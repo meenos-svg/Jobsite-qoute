@@ -7,6 +7,7 @@ import com.example.domain.CalendarPlanner
 import com.example.data.CalendarEventEntity
 import com.example.data.UniqueIds
 import com.example.domain.OldPrices
+import com.example.domain.QuoteLookup
 import com.example.domain.StoreNumbers
 import com.example.domain.TmInvoice
 import com.example.data.InvoiceEntity
@@ -451,6 +452,23 @@ class JobSiteViewModel(
     private val _lowesFind = MutableStateFlow<LowesFindUi?>(null)
     val lowesFind: StateFlow<LowesFindUi?> = _lowesFind.asStateFlow()
     private var lowesFindJob: Job? = null
+
+    /** A whole-quote lookup: still running while [rows] is null, then waiting to be looked over. */
+    data class QuoteLookupUi(
+        val estimateId: Long,
+        val total: Int,
+        val rows: List<QuoteLookup.Row>? = null,
+        /** Items nothing was found for, and why. */
+        val missed: List<Pair<String, String>> = emptyList(),
+        val searches: List<String> = emptyList()
+    )
+
+    private val _quoteLookup = MutableStateFlow<QuoteLookupUi?>(null)
+    val quoteLookup: StateFlow<QuoteLookupUi?> = _quoteLookup.asStateFlow()
+    private var quoteLookupJob: Job? = null
+
+    /** Which quote prices came from Google, and when. */
+    val googlePriceMarks: StateFlow<Map<String, Long>> = repository.googlePrices.marks
     private val _pendingReceipt = MutableStateFlow<ReceiptScanOutcome?>(null)
     private val _receiptSyncStatus = MutableStateFlow<ReceiptSyncStatus>(ReceiptSyncStatus.Ready)
     private val _pendingCsvImport = MutableStateFlow<PendingCsvImportState?>(null)
@@ -1093,7 +1111,7 @@ class JobSiteViewModel(
             priceBook = core.priceBook,
             oldOnQuote = if (core.activeEstimate?.takesPriceBookUpdates == true) {
                 val now = System.currentTimeMillis()
-                (OldPrices.find(core.lineItems, core.priceBook, now).filter { it.canLookUp }.map { it.line.id } +
+                (OldPrices.find(core.lineItems, core.priceBook, now, repository.googlePrices.marks.value).filter { it.canLookUp }.map { it.line.id } +
                     StoreNumbers.missing(core.lineItems, core.priceBook, now).map { it.id }).distinct().size
             } else {
                 0
@@ -5372,7 +5390,7 @@ class JobSiteViewModel(
             val estimate = repository.getEstimateById(estimateId)
             val flags = when (estimate?.estimateStatus()) {
                 EstimateStatus.DRAFT ->
-                    OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis())
+                    OldPrices.find(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), System.currentTimeMillis(), repository.googlePrices.marks.value)
                 EstimateStatus.PROPOSAL_SENT -> repository.getLineItemsSnapshot(estimateId).mapNotNull(OldPrices::missing)
                 else -> emptyList()
             }
@@ -5657,6 +5675,102 @@ class JobSiteViewModel(
         _lowesFind.value = null
     }
 
+    /** Finds the Lowe's Item # and price of every line on a draft that needs one. The answers wait to be looked over. */
+    fun lookUpQuote(estimateId: Long) {
+        if (batchRefreshJob?.isActive == true || _quoteLookup.value != null || _lowesFind.value != null) {
+            _snackbarEvents.tryEmit("Already looking up prices. Try again when it's done.")
+            return
+        }
+        if (isQuoteLocked(estimateId)) return
+        if (!uiState.value.priceBookSync.isOnline) {
+            _snackbarEvents.tryEmit("No signal. Try again when you have one.")
+            return
+        }
+        _quoteLookup.value = QuoteLookupUi(estimateId, 0)
+        quoteLookupJob = viewModelScope.launch {
+            val results = CopyOnWriteArrayList<PriceLookupResult>()
+            val searches = CopyOnWriteArrayList<String>()
+            val skipped = java.util.concurrent.ConcurrentHashMap<String, String>()
+            var ask = QuoteLookup.Ask(emptyList(), emptyMap())
+            suspend fun show(stopped: Boolean) {
+                val book = repository.getPriceBookSnapshot()
+                val rows = withContext(Dispatchers.Default) { QuoteLookup.rows(ask, results.toList(), book, System.currentTimeMillis()) }
+                val shown = rows.map { it.id }.toSet()
+                val missed = ask.requests.filter { it.lowesItemNumber !in shown }.map {
+                    it.itemName to (skipped[it.lowesItemNumber] ?: if (stopped) "Stopped before it was looked up" else "Nothing found")
+                }
+                _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, rows, missed, searches.distinct())
+            }
+            try {
+                val wanted = QuoteLookup.wanted(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), googlePriceMarks.value, System.currentTimeMillis())
+                ask = QuoteLookup.ask(wanted)
+                if (ask.requests.isEmpty()) {
+                    _quoteLookup.value = null
+                    _snackbarEvents.tryEmit("Every item on this quote has a number and a current price.")
+                    return@launch
+                }
+                _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size)
+                val settings = uiState.value.settings
+                aiService.lookUpPricesTogether(
+                    requests = ask.requests,
+                    localZipCode = settings.cleanZipCode,
+                    localRegionHint = settings.formattedCityStateZip,
+                    withChoices = true,
+                    oneSearchEach = true,
+                    lowesOnly = true,
+                    onPage = { found, queries, _ ->
+                        results.addAll(found)
+                        searches.addAll(queries)
+                    },
+                    onSkipped = { skipped[it.lowesItemNumber] = it.reason }
+                )
+                show(stopped = false)
+            } catch (ce: CancellationException) {
+                // Searches that already came back were used up, so they're still worth showing
+                if (results.isEmpty()) _quoteLookup.value = null else withContext(NonCancellable) { show(stopped = true) }
+                throw ce
+            } catch (e: Exception) {
+                Log.e(TAG, "Whole-quote lookup failed", e)
+                _quoteLookup.value = null
+                _snackbarEvents.tryEmit("The lookup didn't work: ${e.message ?: "no answer"}")
+            }
+        }
+    }
+
+    fun stopQuoteLookup() {
+        quoteLookupJob?.cancel()
+    }
+
+    fun changeQuoteLookupRow(row: QuoteLookup.Row) {
+        _quoteLookup.value = _quoteLookup.value?.let { ui -> ui.copy(rows = ui.rows?.map { if (it.id == row.id) row else it }) }
+    }
+
+    fun closeQuoteLookup() {
+        _quoteLookup.value = null
+    }
+
+    /** Puts the ticked items on the quote in one save. */
+    fun useQuoteLookup() {
+        val ui = _quoteLookup.value ?: return
+        val rows = ui.rows ?: return
+        _quoteLookup.value = null
+        viewModelScope.launch {
+            val changes = withContext(Dispatchers.Default) { repository.putLookupOnQuote(ui.estimateId, rows, System.currentTimeMillis()) }
+            if (changes == null) {
+                _snackbarEvents.tryEmit("This quote is locked, so nothing was changed.")
+                return@launch
+            }
+            val noPrice = changes.lines.count { it.unitMaterialCost <= 0.0 }
+            val left = rows.filter { it.use }.sumOf { it.lines.size } - changes.lines.size
+            _snackbarEvents.tryEmit(
+                "Updated ${changes.lines.size} line(s)." +
+                    (if (noPrice > 0) " $noPrice still need a price." else "") +
+                    if (left > 0) " $left changed during the search, so they were left alone." else ""
+            )
+            if (changes.save.isNotEmpty()) runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(changes.save) }
+        }
+    }
+
     /** Looks up the old and missing prices on one draft, and the Lowe's numbers the app couldn't get before. Prices still inside their 14 days are left alone. */
     fun refreshQuotePrices(estimateId: Long, doneMessage: String? = null) {
         if (batchRefreshJob?.isActive == true) {
@@ -5672,7 +5786,7 @@ class JobSiteViewModel(
             val lines = repository.getLineItemsSnapshot(estimateId)
             val priceBook = repository.getPriceBookSnapshot()
             val now = System.currentTimeMillis()
-            val (old, typeIn) = OldPrices.find(lines, priceBook, now).partition { it.canLookUp }
+            val (old, typeIn) = OldPrices.find(lines, priceBook, now, repository.googlePrices.marks.value).partition { it.canLookUp }
             val toLookUp = (old.map { it.line } + StoreNumbers.missing(lines, priceBook, now)).distinctBy { it.id }
             if (toLookUp.isEmpty()) {
                 _snackbarEvents.tryEmit(
