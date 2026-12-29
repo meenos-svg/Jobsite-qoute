@@ -3016,7 +3016,7 @@ class JobSiteViewModel(
         items.forEach { item ->
             val pb = item.matchedSkuCode?.let { byId[PriceBookIdNormalizer.normalize(it)] } ?: return@forEach
             if (pb.defaultLaborHrs <= 0.0 && item.laborHours > 0.0 && item.qty > 0.0 && toSave.none { it.lowes_item_number == pb.lowes_item_number }) {
-                toSave += pb.copy(defaultLaborHrs = item.laborHours / item.qty)
+                toSave += pb.copy(defaultLaborHrs = item.laborHours / item.qty, sourceNote = LaborDefaults.tagNote(pb.sourceNote))
             }
         }
         if (toSave.isNotEmpty()) {
@@ -5401,7 +5401,10 @@ class JobSiteViewModel(
         priceBook = repository.getPriceBookSnapshot(),
         reasons = repository.laborReasons.first(),
         crewCostPerHour = repository.crewCostPerHourFlow.first(),
-        okayed = repository.hoursOkayed.keys()
+        okayed = repository.hoursOkayed.keys(),
+        spots = com.example.domain.RoomPace.spots(lines, estimate.projectTitle, estimate.scopeNotes, repository.roomPace.picks()),
+        picks = repository.roomPace.picks(),
+        pace = repository.roomPace.numbers()
     )?.copy(
         rateIsThisQuotes = rateIsThisQuotes(estimate),
         usualCushionPct = if (estimate.isTimeAndMaterials) null else repository.hoursCushionPctFlow.first(),
@@ -5414,7 +5417,8 @@ class JobSiteViewModel(
             punches = repository.getAllLaborEntriesSnapshot(),
             receipts = repository.getAllReceiptsSnapshot(),
             nowMs = System.currentTimeMillis(),
-            taskOf = ::laborTaskOf
+            taskOf = ::laborTaskOf,
+            picks = repository.roomPace.picks()
         )
     )?.withAi(aiHours[estimate.id] ?: com.example.domain.AiHours.State())
 
@@ -5494,6 +5498,36 @@ class JobSiteViewModel(
             repository.setHoursCushion(estimateId) { it.copy(pct = pct, handSet = right + it.handSet) }
             if (forNewQuotes) repository.setHoursCushionPct(pct)
             pushQuoteRates(estimateId)
+            lookOverAgain(estimateId)
+        }
+    }
+
+    /** The room, the coats or the tear-out answer tapped on a line. It changes what the check offers, never the line itself. */
+    fun pickRoom(line: EstimateLineItemEntity, pick: com.example.domain.RoomPace.Pick) {
+        if (!requireAdminPermission("edit scope line items")) return
+        repository.roomPace.pick(line.id, pick)
+        viewModelScope.launch { lookOverAgain(line.estimateId) }
+    }
+
+    fun setRoomNumbers(estimateId: Long, numbers: com.example.domain.RoomPace.Numbers) {
+        if (!requireAdminPermission("update company rates and settings")) return
+        repository.roomPace.save(numbers)
+        viewModelScope.launch { lookOverAgain(estimateId) }
+    }
+
+    /** Puts tearing out the old floor on the quote. The check then asks for the dump, as for any tear-out. */
+    fun addTearOut(estimateId: Long, hours: Double) {
+        if (!requireAdminPermission("add scope line items")) return
+        if (isQuoteLocked(estimateId) || !hours.isFinite() || hours <= 0.0) return
+        viewModelScope.launch {
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            // Somebody added demolition since the check was made
+            if (com.example.domain.RoomPace.tearOutFloor(lines, emptyMap()) != null) {
+                val line = com.example.domain.RoomPace.tearOutLine(lines, estimateId, hours, (lines.maxOfOrNull { it.sortOrder } ?: -1) + 1)
+                val id = repository.addLineItem(line)
+                keepHoursAsSet(estimateId, id, hours)
+                repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            } else _snackbarEvents.tryEmit("Demolition is already on this quote.")
             lookOverAgain(estimateId)
         }
     }

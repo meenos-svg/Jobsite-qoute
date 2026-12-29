@@ -43,7 +43,8 @@ fun DeckCheckDialog(
     onOkayHours: ((com.example.data.EstimateLineItemEntity) -> Unit)? = null,
     onTypeHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null,
     onSetCushion: ((Double, Boolean) -> Unit)? = null,
-    onAskAi: (() -> Unit)? = null
+    onAskAi: (() -> Unit)? = null,
+    rooms: RoomActions? = null
 ) {
     val trade = result.kind.title.removeSuffix(" check").lowercase(java.util.Locale.US)
     AlertDialog(
@@ -55,7 +56,7 @@ fun DeckCheckDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 result.labor?.let {
-                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours, onTypeHours, onSetCushion, onAskAi)
+                    LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours, onTypeHours, onSetCushion, onAskAi, rooms)
                     androidx.compose.material3.HorizontalDivider()
                 }
                 if (onCheckAs != null) {
@@ -63,11 +64,15 @@ fun DeckCheckDialog(
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (k in com.example.domain.CheckKind.entries) androidx.compose.material3.FilterChip(
                             selected = k == result.kind, onClick = { if (k != result.kind) onCheckAs(k) },
-                            label = { Text(k.title.removeSuffix(" check")) })
+                            label = {
+                                val asks = if (rooms == null) 0 else result.labor?.questions?.count { it.trade == k } ?: 0
+                                Text(k.title.removeSuffix(" check") + if (asks > 0) " ($asks to answer)" else "")
+                            })
                     }
                 }
                 // The labor above is for the whole job; from here down it is only this trade
                 if (result.labor != null) Text(result.kind.title, style = MaterialTheme.typography.titleMedium)
+                if (rooms != null) result.labor?.let { labor -> RoomQuestions(labor, labor.questions.filter { it.trade == result.kind }, rooms) }
                 if (!result.hasFixes) {
                     Text("Nothing for the app to fix.", style = MaterialTheme.typography.bodyMedium)
                 }

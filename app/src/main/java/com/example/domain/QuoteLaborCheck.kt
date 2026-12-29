@@ -15,9 +15,13 @@ import java.util.Locale
  */
 object QuoteLaborCheck {
 
-    /** One line's man-hours. [price] is what the client pays for its labor, markup included. [bookHours] = the Price Book's, when the line
-     * is short of them: a baseline to look at again, not a mistake. [okayed] = the contractor said these hours are right. */
-    data class Line(val item: EstimateLineItemEntity, val price: BigDecimal, val flags: List<String>, val bookHours: Double? = null, val okayed: Boolean = false) {
+    /** One line's man-hours. [price] is what the client pays for its labor, markup included. [bookHours] = the Price Book's, raised for the
+     * room and coats, when the line is short of them: a baseline to look at again, not a mistake. [bookWhy] = how they came out, when the room
+     * or coats changed them. [okayed] = the contractor said these hours are right. [spot] = the room it's in, null when rooms don't matter to it. */
+    data class Line(val item: EstimateLineItemEntity, val price: BigDecimal, val flags: List<String>, val bookHours: Double? = null, val okayed: Boolean = false,
+        val spot: RoomPace.Spot? = null, val bookWhy: String? = null,
+        /** The Price Book item's hours may be an old AI guess, not a number the contractor set. */
+        val bookUnsure: Boolean = false) {
         val hours: Double get() = item.laborHours
 
         /** How fast the work has to go to fit the hours: "72 sq ft per man-hour" or "15 min per board". */
@@ -58,8 +62,15 @@ object QuoteLaborCheck {
         val rateIsThisQuotes: Boolean = false,
         /** The cushion a new quote starts with; null when this one can't have a cushion (time and material). */
         val usualCushionPct: Double? = null,
-        val ai: AiHours.State = AiHours.State()
+        val ai: AiHours.State = AiHours.State(),
+        /** The contractor's numbers for tight rooms, plank floors and coats. */
+        val pace: RoomPace.Numbers = RoomPace.Numbers(),
+        /** Only what would change the hours or find missing work, and only when the quote doesn't say. */
+        val questions: List<RoomPace.Question> = emptyList()
     ) {
+        /** Two or more finished jobs beat the room and coat numbers, so those aren't shown next to them. */
+        fun bookHours(line: Line): Double? = line.bookHours?.takeUnless { line.bookWhy != null && (past?.lines?.get(line.item.id)?.jobs?.size ?: 0) >= 2 }
+
         /** Puts in what the AI said, and shows the lines without hours that it thinks have work in them. */
         fun withAi(state: AiHours.State): Result {
             val shown = lines.map { it.item.id }.toSet()
@@ -95,6 +106,9 @@ object QuoteLaborCheck {
         fun totalWithHours(lineId: Long, hours: Double): BigDecimal = totalOf(items.map { if (it.id == lineId) it.copy(laborHours = hours) else it })
         fun totalWithDump(dump: Dump, fee: Double, hours: Double): BigDecimal =
             totalOf(items.filter { it.id != dump.line?.id } + dumpLine(dump.line, 0, fee, hours))
+        fun totalWithTearOut(hours: Double): BigDecimal = totalOf(
+            items + RoomPace.tearOutLine(items, 0, hours), rates.copy(hoursCushion = rates.hoursCushion.copy(handSet = rates.hoursCushion.handSet + (0L to hours)))
+        )
         fun totalWithRate(rate: Double, markupPct: Double): BigDecimal = totalOf(items, rates.copy(hourlyLaborRate = rate, laborMarkupPct = markupPct))
         private fun totalOf(items: List<EstimateLineItemEntity>, rates: GlobalSettings = this.rates) = EstimateCalculator.calculate(items, rates).grandTotal
 
@@ -112,7 +126,7 @@ object QuoteLaborCheck {
         fun ranLong(line: Line): Boolean = !line.okayed && past?.lines?.get(line.item.id)?.provesShort(line.hours) == true
 
         /** Something about this line's hours to say yes to or change. */
-        fun asksAbout(line: Line): Boolean = line.flags.isNotEmpty() || line.bookHours != null || ranLong(line) || underAi(line)
+        fun asksAbout(line: Line): Boolean = line.flags.isNotEmpty() || bookHours(line) != null || ranLong(line) || underAi(line)
 
         /** The man-hours a labor price pays for at the crew cost. Past this the work costs more than it brings in. */
         fun paysFor(price: BigDecimal): Double? =
@@ -156,7 +170,10 @@ object QuoteLaborCheck {
         priceBook: List<PriceBookItemEntity>,
         reasons: Map<Long, LaborReason>,
         crewCostPerHour: Double,
-        okayed: Set<String> = emptySet()
+        okayed: Set<String> = emptySet(),
+        spots: Map<Long, RoomPace.Spot> = emptyMap(),
+        picks: Map<Long, RoomPace.Pick> = emptyMap(),
+        pace: RoomPace.Numbers = RoomPace.Numbers()
     ): Result? {
         if (items.isEmpty()) return null
         val calc = EstimateCalculator.calculate(items, rates)
@@ -164,20 +181,33 @@ object QuoteLaborCheck {
         // "Labor: framing, 12 hrs" pays for hanging the studs next to it, so those aren't missing labor
         val laborLineFor = items.filter { it.laborHours > 0.0 && OldPrices.readsLikeLabor(it.itemName, it.unit) }.map { it.category.trim().lowercase(Locale.US) }.toSet()
 
+        val questions = mutableListOf<RoomPace.Question>()
         val lines = calc.lines.map { line ->
             val item = line.item.let { if (it.laborHours.isFinite() && it.laborHours > 0.0) it else it.copy(laborHours = 0.0) }
-            val usual = bookHours(item, book[item.matchedSkuCode])
+            val spot = spots[item.id]
+            val own = bookHours(item, book[item.matchedSkuCode])
+            // The room and coats don't second-guess hours the contractor typed
+            val typed = rates.hoursCushion.skips(item.id, item.laborHours)
+            val base = if (typed) own?.let { RoomPace.Baseline(it, "", false) } else RoomPace.baseline(item, own, spot, pace)
+            val usual = base?.hours
             val none = noLabor(item, priceBook, laborLineFor)
             val short = usual?.takeIf { if (item.laborHours > 0.0) item.laborHours < it * SHORT else none != null }
             val flags = listOfNotNull(
                 none,
                 reasons[item.id]?.takeIf { item.laborHours > 0.0 }?.explain(item.laborHours, item.qty)?.takeIf { it.check }?.text
             )
-            if (okayKey(item) in okayed) Line(item, line.clientLaborTotal, emptyList(), okayed = true)
-            else Line(item, line.clientLaborTotal, flags, short)
+            if (spot != null && item.laborHours > 0.0 && !typed && okayKey(item) !in okayed) {
+                fun changes(answer: RoomPace.Spot) = RoomPace.baseline(item, own, answer, pace)?.let { item.laborHours < it.hours * SHORT && it.hours > (base?.hours ?: 0.0) } == true
+                if (spot.kind == null && changes(spot.copy(kind = RoomPace.Kind.TIGHT))) questions += RoomPace.Question(RoomPace.Ask.ROOM, item, RoomPace.trade(item))
+                if (!spot.coatsSure && changes(spot.copy(coats = 3))) questions += RoomPace.Question(RoomPace.Ask.COATS, item, RoomPace.trade(item))
+            }
+            if (okayKey(item) in okayed) Line(item, line.clientLaborTotal, emptyList(), okayed = true, spot = spot)
+            else Line(item, line.clientLaborTotal, flags, short, spot = spot, bookWhy = base?.why?.takeIf { short != null && base.adjusted },
+                bookUnsure = short != null && own != null && StoreNumbers.mayBeAppsOwn(book.getValue(item.matchedSkuCode!!)))
         }
+        RoomPace.tearOutFloor(items, picks)?.let { questions += RoomPace.Question(RoomPace.Ask.TEAR_OUT, it, CheckKind.FLOOR) }
         return Result(lines.filter { it.hours > 0.0 || it.flags.isNotEmpty() || it.okayed }, calc.clientLaborTotal, crewCostPerHour, dump(items, okayed),
-            rates.effectiveHourlyLaborRate, rates.laborMarkupPct.coerceAtLeast(0.0), items = items, rates = rates)
+            rates.effectiveHourlyLaborRate, rates.laborMarkupPct.coerceAtLeast(0.0), items = items, rates = rates, pace = pace, questions = questions)
     }
 
     private fun noLabor(item: EstimateLineItemEntity, priceBook: List<PriceBookItemEntity>, laborLineFor: Set<String>): String? {

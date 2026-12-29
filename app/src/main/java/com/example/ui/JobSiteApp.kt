@@ -251,6 +251,7 @@ fun JobSiteApp(
             onUseHours = { line, hours -> viewModel.useCheckHours(line, hours) },
             onTypeHours = { line, hours -> viewModel.useCheckHours(line, hours, typed = true) },
             onAskAi = { viewModel.askAiAboutHours(warning.estimateId) },
+            rooms = roomActions(viewModel, warning.estimateId),
             onSetCushion = { pct, forNewQuotes -> viewModel.setHoursCushion(warning.estimateId, pct, forNewQuotes) },
             onOkayHours = { viewModel.okayHours(it) },
             onAddDump = { dump, fee, hours -> viewModel.addDump(warning.estimateId, dump, fee, hours) },
