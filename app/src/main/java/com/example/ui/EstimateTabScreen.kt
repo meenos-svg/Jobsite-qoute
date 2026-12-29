@@ -235,6 +235,10 @@ fun EstimateTabScreen(
     var editingLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
     var showAddLineDialog by remember { mutableStateOf(false) }
     var pendingDuplicateAdd by remember { mutableStateOf<PendingDuplicateAdd?>(null) }
+    val notDuplicatePairs by viewModel.notDuplicatePairs.collectAsState()
+    val duplicateFlags = remember(state.lineItems, notDuplicatePairs) {
+        DuplicateLineItemChecker.flags(state.lineItems, notDuplicatePairs)
+    }
     var showClientPickerMenu by remember { mutableStateOf(false) }
     var showTemplatesLibrary by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
@@ -599,6 +603,14 @@ fun EstimateTabScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        if (!isSentLocked && duplicateFlags.isNotEmpty()) {
+                                            Text(
+                                                text = "${duplicateFlags.size} items may be duplicates. Look for the Duplicate? tag.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.testTag("duplicate_flags_summary")
+                                            )
+                                        }
                                         TextButton(
                                             onClick = { showFieldGuide = !showFieldGuide },
                                             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
@@ -851,6 +863,8 @@ fun EstimateTabScreen(
                                     hourlyRate = state.calculation.effectiveHourlyRate.toDouble(),
                                     isAdmin = isAdmin,
                                     laborReason = laborReasons[calcLine.item.id],
+                                    duplicateFlag = duplicateFlags[calcLine.item.id],
+                                    onNotDuplicate = { others -> viewModel.markNotDuplicate(calcLine.item, others) },
                                     attachedPhotos = itemPhotos,
                                     onAddPhoto = {
                                         addPhotoTarget = PhotoAttachmentTarget(
@@ -1019,6 +1033,7 @@ fun EstimateTabScreen(
                                         estimateId = activeEstimate?.id,
                                         scopeModifyAiState = state.scopeModifyAiState,
                                         pendingModification = state.pendingScopeModification,
+                                        existingLines = state.lineItems,
                                         onRequestModification = { instruction ->
                                             viewModel.requestScopeModification(instruction)
                                         },
@@ -1672,6 +1687,7 @@ fun EstimateTabScreen(
         RefineQuoteDialog(
             aiState = state.scopeModifyAiState,
             pending = state.pendingScopeModification?.takeIf { it.estimateId == activeEstimate?.id },
+            existingLines = state.lineItems,
             scopeWriterState = state.proposalScopeAiState,
             onApply = {
                 viewModel.applyPendingScopeModification()
@@ -2589,12 +2605,49 @@ private fun JobExtrasToggleHeader(
     }
 }
 
+/** Shows both names in full, since the card cuts them off right where two close lines differ. */
+@Composable
+internal fun DuplicateWarning(
+    item: EstimateLineItemEntity,
+    flag: DuplicateLineItemChecker.Flag,
+    onNotDuplicate: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().testTag("duplicate_warning_${item.id}")) {
+        Text(
+            text = "This line: ${item.itemName}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        flag.others.take(3).forEach { other ->
+            Text(
+                text = "${if (flag.kind == DuplicateLineItemChecker.Kind.SAME) "Same as" else "Close to"}: " +
+                    "${other.itemName} (${EstimateCalculator.formatDecimal(other.qty)} ${other.unit})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        if (flag.others.size > 3) {
+            Text(
+                text = "and ${flag.others.size - 3} more",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        TextButton(
+            onClick = onNotDuplicate,
+            modifier = Modifier.testTag("not_duplicate_${item.id}")
+        ) { Text("Not a duplicate") }
+    }
+}
+
 @Composable
 private fun EditableLineItemCard(
     calcLine: CalculatedLineItem,
     hourlyRate: Double,
     isAdmin: Boolean = true,
     laborReason: LaborReason? = null,
+    duplicateFlag: DuplicateLineItemChecker.Flag? = null,
+    onNotDuplicate: (List<EstimateLineItemEntity>) -> Unit = {},
     attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
     onAddPhoto: () -> Unit = {},
     onOpenPhoto: (ProjectPhotoEntity) -> Unit = {},
@@ -2674,6 +2727,14 @@ private fun EditableLineItemCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // First, so a long row of tags can't push it off the card
+                        if (duplicateFlag != null) {
+                            StatusChip(
+                                text = "Duplicate?",
+                                container = MaterialTheme.colorScheme.errorContainer,
+                                content = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                         StatusChip(
                             text = item.category,
                             container = MaterialTheme.colorScheme.secondaryContainer,
@@ -2747,6 +2808,10 @@ private fun EditableLineItemCard(
                         )
                     }
                 }
+            }
+
+            if (duplicateFlag != null) {
+                DuplicateWarning(item = item, flag = duplicateFlag, onNotDuplicate = { onNotDuplicate(duplicateFlag.others) })
             }
 
             // Inline Photo Attachments Strip + "+ Add Photo" CTA (Always Visible)

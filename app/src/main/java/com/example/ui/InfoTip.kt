@@ -102,7 +102,7 @@ object HelpTopics {
     )
     val LineItems = HelpTopic(
         "line_items", "Scope line items",
-        "Every material and task on the job. Each line's cost is quantity (plus waste) × unit cost, plus labor hours × your hourly rate. Markup and tax are added on top."
+        "Every material and task on the job. Each line's cost is quantity (plus waste) × unit cost, plus labor hours × your hourly rate. Markup and tax are added on top. A Duplicate? tag means the line may repeat another one. Delete one of them, or tap Not a duplicate if both belong."
     )
     val RatesMarkupsTax = HelpTopic(
         "rates_markups_tax", "Rates, markups & tax",

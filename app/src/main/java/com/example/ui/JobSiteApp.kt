@@ -158,6 +158,7 @@ fun JobSiteApp(
     if (pendingScopeReview != null) {
         AiScopeSummaryReviewScreen(
             session = pendingScopeReview,
+            existingLines = state.lineItems,
             settings = state.settings,
             priceBook = state.priceBook,
             snackbarHostState = snackbarHostState,

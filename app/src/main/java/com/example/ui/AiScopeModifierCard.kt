@@ -57,8 +57,19 @@ import com.example.R
 import com.example.domain.EstimateCalculator
 import com.example.domain.PendingScopeModification
 import com.example.ui.theme.MonoNumberSmall
+import com.example.data.EstimateLineItemEntity
+import com.example.domain.DuplicateLineItemChecker
+import androidx.compose.runtime.remember
 import java.util.Locale
 import kotlin.math.abs
+
+private fun additionWarnings(pending: PendingScopeModification?, existingLines: List<EstimateLineItemEntity>): Map<Int, String> =
+    DuplicateLineItemChecker.incomingWarnings(
+        incoming = pending?.additions.orEmpty().map {
+            DuplicateLineItemChecker.Candidate(it.itemName, it.unit, it.category, it.matchedSkuCode)
+        },
+        existing = existingLines.filter { it.estimateId == pending?.estimateId }.map { DuplicateLineItemChecker.Candidate(it) }
+    )
 
 @Composable
 fun AiScopeModifierCard(
@@ -70,8 +81,10 @@ fun AiScopeModifierCard(
     onCancelModification: () -> Unit,
     onDismissError: () -> Unit,
     onNotify: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    existingLines: List<EstimateLineItemEntity> = emptyList()
 ) {
+    val duplicateWarnings = remember(pendingModification, existingLines) { additionWarnings(pendingModification, existingLines) }
     var instruction by rememberSaveable(estimateId) { mutableStateOf("") }
     val isUpdating = scopeModifyAiState is AiTaskState.Loading
 
@@ -354,7 +367,7 @@ fun AiScopeModifierCard(
                                         )
                                     }
 
-                                    preview.additions.forEach { add ->
+                                    preview.additions.forEachIndexed { index, add ->
                                         Surface(
                                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
                                             shape = MaterialTheme.shapes.small,
@@ -385,6 +398,9 @@ fun AiScopeModifierCard(
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                                     )
+                                                    duplicateWarnings[index]?.let {
+                                                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                                    }
                                                 }
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(
@@ -541,8 +557,10 @@ fun RefineQuoteDialog(
     pending: PendingScopeModification?,
     onApply: () -> Unit,
     onCancel: () -> Unit,
-    scopeWriterState: AiTaskState = AiTaskState.Idle
+    scopeWriterState: AiTaskState = AiTaskState.Idle,
+    existingLines: List<EstimateLineItemEntity> = emptyList()
 ) {
+    val duplicateWarnings = remember(pending, existingLines) { additionWarnings(pending, existingLines) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { if (aiState !is AiTaskState.Loading) onCancel() },
         title = { Text("Refine quote with AI") },
@@ -580,13 +598,16 @@ fun RefineQuoteDialog(
                     else -> {
                         if (pending.additions.isNotEmpty()) {
                             Text("Add (${pending.additions.size})", style = MaterialTheme.typography.titleSmall)
-                            pending.additions.forEach { a ->
+                            pending.additions.forEachIndexed { index, a ->
                                 Text(
                                     "+ ${a.itemName} — ${formatDeltaNum(a.qty)} ${a.unit}" +
                                         (if (a.unitMaterialCost > 0.0) " @ ${EstimateCalculator.formatCurrency(a.unitMaterialCost)}" else "") +
                                         (if (a.laborHours > 0.0) " • ${formatDeltaNum(a.laborHours)} labor hrs" else ""),
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                                duplicateWarnings[index]?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                         if (pending.updates.isNotEmpty()) {

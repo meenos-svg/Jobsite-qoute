@@ -31,6 +31,7 @@ class JobSiteRepository(
 ) {
     /** Line edits the cloud hasn't confirmed; cloud sync keeps these over its own older copy. */
     val unsentLines = UnsentLines(context)
+    val notDuplicates = NotDuplicates(context)
 
     private val estimateDao = database.estimateDao()
     private val priceBookDao = database.priceBookDao()
@@ -166,6 +167,7 @@ class JobSiteRepository(
         templateDao.deleteAllTemplates()
         settingsStore.clearActiveEstimateId()
         unsentLines.clearAll()
+        notDuplicates.clearAll()
     }
 
     suspend fun getAllLineItemsSnapshot(): List<EstimateLineItemEntity> =

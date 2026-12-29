@@ -77,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.GlobalSettings
 import com.example.data.PriceBookItemEntity
+import com.example.data.EstimateLineItemEntity
+import com.example.domain.DuplicateLineItemChecker
 import com.example.domain.EstimateCalculator
 import com.example.domain.LowesCandidate
 import com.example.domain.PendingScopeReviewSession
@@ -115,12 +117,26 @@ fun AiScopeSummaryReviewScreen(
     onAnswerQuestions: (List<Pair<String, String>>) -> Unit = {},
     onAddSuggestion: (Int) -> Unit = {},
     onToggleSaveToPriceBook: (Boolean) -> Unit = {},
-    onPickLowes: (draftId: String, choice: LowesCandidate) -> Unit = { _, _ -> }
+    onPickLowes: (draftId: String, choice: LowesCandidate) -> Unit = { _, _ -> },
+    existingLines: List<EstimateLineItemEntity> = emptyList()
 ) {
     BackHandler(onBack = onDismiss)
 
     val summary = remember(session.items, settings) {
         ScopeReviewAggregator.summarize(session.items, settings)
+    }
+
+    // Only what will really be added: unchecked items and ones that fill in a line already there can't be duplicates
+    val duplicateWarnings = remember(session.items, session.commitMode, existingLines) {
+        val adding = session.items.filter { it.isIncluded && it.fillsLineId == null }
+        val keeps = if (session.commitMode == ScopeCommitMode.REPLACE) emptyList()
+        else existingLines.filter { it.estimateId == session.targetEstimateId }
+        DuplicateLineItemChecker.incomingWarnings(
+            incoming = adding.map {
+                DuplicateLineItemChecker.Candidate(it.itemName, it.unit, it.category, it.matchedSkuCode ?: it.lowesItemNumber)
+            },
+            existing = keeps.map { DuplicateLineItemChecker.Candidate(it) }
+        ).mapKeys { (i, _) -> adding[i].draftId }
     }
 
     var selectedCategory by remember { mutableStateOf<String?>(null) }
@@ -392,7 +408,8 @@ fun AiScopeSummaryReviewScreen(
                                 onUpdateFields(stagedItem.draftId, cost, waste, labor)
                             },
                             onOpenPriceBookSwap = { swapTargetItem = stagedItem },
-                            onOpenLowesChoices = { pickTargetItem = stagedItem }
+                            onOpenLowesChoices = { pickTargetItem = stagedItem },
+                            duplicateWarning = duplicateWarnings[stagedItem.draftId]
                         )
                     }
                 }

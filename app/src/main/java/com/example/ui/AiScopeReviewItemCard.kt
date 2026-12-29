@@ -79,7 +79,8 @@ internal fun AiScopeReviewItemCard(
     onUpdateFields: (unitCost: Double?, wastePct: Double?, laborHours: Double?) -> Unit,
     onOpenPriceBookSwap: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenLowesChoices: () -> Unit = {}
+    onOpenLowesChoices: () -> Unit = {},
+    duplicateWarning: String? = null
 ) {
     val billedQty = calculated?.billedQty ?: EstimateCalculator.computeBilledQty(item.qty, item.wastePct)
     val lineMatCost = calculated?.lineMaterialCost
@@ -221,6 +222,15 @@ internal fun AiScopeReviewItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            if (duplicateWarning != null) {
+                Text(
+                    text = "$duplicateWarning. Uncheck it if it's the same work.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("scope_review_duplicate_${item.draftId}")
+                )
             }
 
             // Price Book Match / Swap Pill + Expand Toggle
