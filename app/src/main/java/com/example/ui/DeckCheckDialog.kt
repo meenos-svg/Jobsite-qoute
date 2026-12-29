@@ -44,7 +44,8 @@ fun DeckCheckDialog(
     onTypeHours: ((com.example.data.EstimateLineItemEntity, Double) -> Unit)? = null,
     onSetCushion: ((Double, Boolean) -> Unit)? = null,
     onAskAi: (() -> Unit)? = null,
-    rooms: RoomActions? = null
+    rooms: RoomActions? = null,
+    fit: FitActions? = null
 ) {
     val trade = result.kind.title.removeSuffix(" check").lowercase(java.util.Locale.US)
     AlertDialog(
@@ -55,6 +56,7 @@ fun DeckCheckDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                result.labor?.let { FitCheckPart(it.fit, fit) }
                 result.labor?.let {
                     LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours, onTypeHours, onSetCushion, onAskAi, rooms)
                     androidx.compose.material3.HorizontalDivider()

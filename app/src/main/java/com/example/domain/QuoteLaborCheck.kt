@@ -66,7 +66,9 @@ object QuoteLaborCheck {
         /** The contractor's numbers for tight rooms, plank floors and coats. */
         val pace: RoomPace.Numbers = RoomPace.Numbers(),
         /** Only what would change the hours or find missing work, and only when the quote doesn't say. */
-        val questions: List<RoomPace.Question> = emptyList()
+        val questions: List<RoomPace.Question> = emptyList(),
+        /** Lines that may not belong on this quote. */
+        val fit: FitCheck.Result = FitCheck.Result()
     ) {
         /** Two or more finished jobs beat the room and coat numbers, so those aren't shown next to them. */
         fun bookHours(line: Line): Double? = line.bookHours?.takeUnless { line.bookWhy != null && (past?.lines?.get(line.item.id)?.jobs?.size ?: 0) >= 2 }

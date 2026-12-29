@@ -4302,7 +4302,7 @@ class JobSiteViewModel(
         repository.notDuplicates.add(line, others)
     }
 
-    fun deleteLineItem(itemId: Long) {
+    fun deleteLineItem(itemId: Long, then: suspend () -> Unit = {}) {
         if (!requireAdminPermission("delete scope line items")) return
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
@@ -4322,6 +4322,7 @@ class JobSiteViewModel(
                     UndoSnackbarEvent(message = "Deleted \"$label\"") { restoreLineItem(removedItem) }
                 )
             }
+            then()
         }
     }
 
@@ -5406,6 +5407,7 @@ class JobSiteViewModel(
         picks = repository.roomPace.picks(),
         pace = repository.roomPace.numbers()
     )?.copy(
+        fit = com.example.domain.FitCheck.check(lines, estimate.projectTitle, estimate.scopeNotes, estimate.id, repository.keptLines.keys(), repository.notDuplicates.pairs.value),
         rateIsThisQuotes = rateIsThisQuotes(estimate),
         usualCushionPct = if (estimate.isTimeAndMaterials) null else repository.hoursCushionPctFlow.first(),
         past = com.example.domain.PastJobs.find(
@@ -5508,6 +5510,19 @@ class JobSiteViewModel(
         repository.roomPace.pick(line.id, pick)
         viewModelScope.launch { lookOverAgain(line.estimateId) }
     }
+
+    /** "Keep it" and "It's right": the check stops asking about that line or title until it's renamed. */
+    fun keepAsIs(estimateId: Long, key: String) {
+        if (!requireAdminPermission("edit scope line items")) return
+        repository.keptLines.add(key)
+        lookOver(estimateId)
+    }
+
+    fun lookOver(estimateId: Long) {
+        viewModelScope.launch { lookOverAgain(estimateId) }
+    }
+
+    fun removeOddLine(line: EstimateLineItemEntity) = deleteLineItem(line.id) { lookOverAgain(line.estimateId) }
 
     fun setRoomNumbers(estimateId: Long, numbers: com.example.domain.RoomPace.Numbers) {
         if (!requireAdminPermission("update company rates and settings")) return

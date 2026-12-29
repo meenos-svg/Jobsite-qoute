@@ -78,6 +78,19 @@ class RoomPaceUiTest {
     }
 
     @Test
+    fun aLineThatDoesntBelongTakesTwoTapsToRemove() {
+        val removed = mutableListOf<Long>(); val kept = mutableListOf<String>()
+        val c = check("Bedroom").let { it.copy(fit = com.example.domain.FitCheck.Result(odd = listOf(com.example.domain.FitCheck.Odd(floor, "No tile here.")))) }
+        rule.setContent { LaborCheckDialog("Bed", c, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, fit = com.example.ui.FitActions({ removed += it.id }, { kept += it }, { _, _ -> })) }
+        rule.onNodeWithTag("remove_1").performScrollTo().performClick()
+        assertTrue(removed.isEmpty())
+        rule.onNodeWithTag("remove_1").performClick()
+        assertEquals(listOf(1L), removed)
+        rule.onNodeWithTag("keep_1").performClick()
+        assertEquals(1, kept.size)
+    }
+
+    @Test
     fun crewCantAnswerForTheOffice() {
         rule.setContent { LaborCheckDialog("Bath", check("Smith job"), showMoney = false, onSetCrewCost = {}, onSend = {}, onGoBack = {}, rooms = actions) }
         rule.onAllNodesWithTag("room_questions").assertCountEquals(0)
