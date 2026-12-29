@@ -203,7 +203,7 @@ object HelpTopics {
     )
     val TmBilling = HelpTopic(
         "tm_billing", "Time & Materials job",
-        "Turn this on for jobs you bill by the hour. The P&L then counts what you invoiced (before tax) as revenue, your logged receipts as material cost, and clocked hours times your crew cost per hour as labor cost, instead of the quoted price. Saving a T&M invoice turns it on automatically."
+        "Turn this on for jobs you bill by the hour. The P&L then counts what you invoiced (before tax) as revenue, your logged receipts as material cost, and clocked hours times your crew cost per hour as labor cost, instead of the quoted price. Saving a T&M invoice turns it on by itself when nothing is quoted on the job. A quoted job keeps its bid as the limit unless you turn this on."
     )
     val TmInvoice = HelpTopic(
         "tm_invoice", "Time & Materials invoice",

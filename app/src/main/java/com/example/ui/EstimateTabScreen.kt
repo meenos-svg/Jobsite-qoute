@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
+import com.example.domain.BidGuard
 import com.example.domain.InvoicePdfExporter
 import com.example.domain.DuplicateLineItemChecker
 import android.content.Intent
@@ -250,6 +251,7 @@ fun EstimateTabScreen(
     val laborReasons by viewModel.laborReasons.collectAsState()
     val changeOrders by viewModel.changeOrders.collectAsState()
     val savedInvoices by viewModel.invoices.collectAsState()
+    val fieldHoursAlert = rememberHoursAlerts(remember(state.activeEstimate) { listOfNotNull(state.activeEstimate) }, viewModel).firstOrNull()
     var laborWrapUpEntry by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var showRefineQuote by rememberSaveable { mutableStateOf(false) }
     val deckCheck by viewModel.deckCheck.collectAsState()
@@ -1173,6 +1175,16 @@ fun EstimateTabScreen(
                             )
                         }
 
+                        fieldHoursAlert?.let { alert ->
+                            item(key = "field_hours_alert") {
+                                HoursAlertCard(
+                                    alert,
+                                    onExtraWork = { title, reason -> viewModel.createChangeOrder(alert.estimateId, title, reason, items = emptyList()) },
+                                    onNoExtraWork = { viewModel.saveNoExtraWork(alert) }
+                                )
+                            }
+                        }
+
                         // Actual hours on this job (start/stop clock); kept last so jump-pill positions don't shift
                         if (activeEstimate != null) {
                             item(key = "field_labor_time") {
@@ -1266,6 +1278,7 @@ fun EstimateTabScreen(
                                     laborEntries = laborEntries.filter { it.estimateId == activeEstimate.id },
                                     receipts = state.activeJobReceipts.filter { it.estimateId == activeEstimate.id },
                                     onScanReceipt = { requestCameraForReceiptScan() },
+                                    overBid = { BidGuard.overBid(activeEstimate, it, savedInvoices, state.changeOrdersSummary) },
                                     onGeneratePdf = { draft ->
                                         val recorded = savedInvoices.firstOrNull {
                                             it.estimateId == activeEstimate.id &&

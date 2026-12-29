@@ -2,6 +2,7 @@ package com.example.ui
 
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
+import com.example.domain.BidGuard
 import com.example.domain.CalendarPlanner
 import com.example.data.CalendarEventEntity
 import com.example.data.UniqueIds
@@ -5652,6 +5653,11 @@ class JobSiteViewModel(
     fun fileChangeOrderAndClockIn(estimateId: Long, title: String, reason: String) =
         createChangeOrder(estimateId, title, reason, items = emptyList(), onSaved = { co -> clockIn(estimateId, ChangeOrderClock.taskFor(co)) })
 
+    /** By job: how many tenths of the bid's hours were used when somebody last said there's no extra work. */
+    val noExtraWork: StateFlow<Map<Long, Int>> = repository.noExtraWork.answers
+
+    fun saveNoExtraWork(alert: BidGuard.HoursAlert) = repository.noExtraWork.save(alert.estimateId, alert.tenthsUsed)
+
     val laborEntries: StateFlow<List<LaborEntryEntity>> = repository.observeLaborEntries()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -6148,14 +6154,17 @@ class JobSiteViewModel(
             )
             repository.upsertInvoice(entity)
             cloudSyncCoordinator?.pushInvoiceNow(entity)
-            // An invoice from the T&M builder means this job is billed Time & Materials
+            // With nothing quoted, an invoice from the T&M builder means the job is billed Time & Materials. A quoted job
+            // keeps its bid: turning it into T&M here would drop the limit on what the client can be billed.
             val est = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }?.estimate
-            if (est != null && !est.isTimeAndMaterials) {
+            val quoted = est != null && BidGuard.hasBid(est) && repository.getLineItemsSnapshot(estimateId).isNotEmpty()
+            if (est != null && !est.isTimeAndMaterials && !quoted) {
                 repository.setEstimateTimeAndMaterials(estimateId, true)
                 cloudSyncCoordinator?.pushJobBillingNow(estimateId)
             }
             _snackbarEvents.tryEmit(
-                if (existing != null) "Invoice $number updated — P&L refreshed." else "Invoice $number saved — now counted on the P&L."
+                if (quoted) "Invoice $number ${if (existing != null) "updated" else "saved"}. The P&L keeps using this job's quoted price."
+                else if (existing != null) "Invoice $number updated — P&L refreshed." else "Invoice $number saved — now counted on the P&L."
             )
             onSaved(entity)
         }

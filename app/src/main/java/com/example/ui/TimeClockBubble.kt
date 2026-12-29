@@ -500,9 +500,14 @@ private fun PickRow(title: String, subtitle: String, onClick: () -> Unit) {
 
 // ---------------- Clock-out wrap-up: what was done, what was used, photos ----------------
 
-/** The short change order form that has to be filed before anyone clocks into extra work. */
+/** The short change order form for extra work. From the clock, it has to be filed before anyone clocks into it. */
 @Composable
-private fun FileChangeOrderDialog(onFile: (title: String, reason: String) -> Unit, onDismiss: () -> Unit) {
+internal fun FileChangeOrderDialog(
+    onFile: (title: String, reason: String) -> Unit,
+    onDismiss: () -> Unit,
+    note: String = "It goes in as pending. Your hours fill in the labor, and you can add photos and items on the job.",
+    confirm: String = "File it and clock in"
+) {
     var title by rememberSaveable { mutableStateOf("") }
     var reason by rememberSaveable { mutableStateOf("") }
     AlertDialog(
@@ -519,14 +524,14 @@ private fun FileChangeOrderDialog(onFile: (title: String, reason: String) -> Uni
                     minLines = 2, modifier = Modifier.fillMaxWidth().testTag("clock_co_reason")
                 )
                 Text(
-                    "It goes in as pending. Your hours fill in the labor, and you can add photos and items on the job.",
+                    note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            Button(enabled = title.isNotBlank() && reason.isNotBlank(), onClick = { onFile(title, reason) }) { Text("File it and clock in") }
+            Button(enabled = title.isNotBlank() && reason.isNotBlank(), onClick = { onFile(title, reason) }) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
