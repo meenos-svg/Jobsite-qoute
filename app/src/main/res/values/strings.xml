@@ -4,6 +4,11 @@
     <!-- Home screen widget -->
     <string name="clock_widget_name">Time clock</string>
     <string name="clock_widget_about">See if you\'re on the clock, and clock in, out or to lunch.</string>
+    <string name="clock_widget_preview_title">On the clock</string>
+    <string name="clock_widget_preview_job">Back deck</string>
+    <string name="clock_widget_preview_time" translatable="false">2:34:12</string>
+    <string name="clock_widget_preview_lunch">Start lunch</string>
+    <string name="clock_widget_preview_out">Clock out</string>
 
     <!-- Navigation -->
     <string name="nav_hub">Hub</string>
