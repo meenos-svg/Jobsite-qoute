@@ -2,7 +2,7 @@
 process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob } from '../js/hours.js';
+import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, jobCheck } from '../js/hours.js';
 
 const HOUR = 3600000;
 const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
@@ -99,4 +99,22 @@ test('a one-off job someone already started is used again', () => {
   assert.equal(sameTmJob(jobs, 'Ann Lee', '12 high st')?.localId, 1);
   assert.equal(sameTmJob(jobs, 'Ann Lee', '9 Elm St'), null);
   assert.equal(sameTmJob(jobs, 'Bob', ''), null);
+});
+
+test('a typed address finds the job already there, with or without the town', () => {
+  const jobs = [{ localId: 1, jobAddress: '12 High St, Morgantown, WV' }, { localId: 2, jobAddress: '12 High Street' }, { localId: 3, jobAddress: '120 High St' }, { localId: 4, jobAddress: '' }, { localId: 5, jobAddress: '12' }];
+  const ids = (a) => jobsAtAddress(jobs, a).map((j) => j.localId);
+  assert.deepEqual(ids('12 high street'), [1, 2]);
+  assert.deepEqual(ids('12 High St., Fairmont'), [2]);
+  assert.deepEqual(ids('High St'), []);
+  assert.deepEqual(ids(''), []);
+  assert.equal(streetOf('12 High St, Morgantown, WV'), '12 High St');
+});
+
+test('an address with no town isn\'t checked against the same street in another state', () => {
+  const here = { lat: 39.63, lng: -79.95, accuracyM: 20 };
+  const far = { lat: 45, lng: -100, exact: true };
+  assert.deepEqual(jobCheck(here, far, '12 High St'), { miles: null, away: false });
+  assert.equal(jobCheck(here, far, '12 High St, Morgantown').away, true);
+  assert.equal(jobCheck(here, { lat: 39.7, lng: -79.95, exact: true }, '12 High St').away, true);
 });

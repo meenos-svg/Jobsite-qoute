@@ -21,6 +21,25 @@ export function sameTmJob(jobs, name, address) {
     && (!plain(address) || !plain(j.jobAddress) || plain(address) === plain(j.jobAddress))) || null;
 }
 
+const SHORT = { street: 'st', road: 'rd', avenue: 'ave', drive: 'dr', lane: 'ln', court: 'ct', circle: 'cir', boulevard: 'blvd', highway: 'hwy', place: 'pl', north: 'n', south: 's', east: 'e', west: 'w' };
+const addressWords = (v) => String(v || '').toLowerCase().replace(/[.']/g, '').split(/[^a-z0-9]+/).filter(Boolean).map((w) => SHORT[w] || w);
+
+/** Jobs already at a typed address. "12 High Street" finds "12 High St, Morgantown", since people leave the town off. */
+export function jobsAtAddress(jobs, address) {
+  const typed = addressWords(address);
+  // Without a house number, half a road would match
+  const numbered = typed.length > 2 && /^\d/.test(typed[0]);
+  return jobs.filter((j) => {
+    const theirs = addressWords(j.jobAddress);
+    if (!typed.length || !theirs.length) return false;
+    const n = numbered && theirs.length > 2 ? Math.min(typed.length, theirs.length) : Math.max(typed.length, theirs.length);
+    return typed.slice(0, n).join(' ') === theirs.slice(0, n).join(' ');
+  });
+}
+
+/** What to call a job nobody named: the street part of its address. */
+export const streetOf = (address) => (String(address).split(',')[0].trim() || String(address).trim()).slice(0, 120);
+
 /** Midnight on the Sunday `weeks` away from the week holding ms. */
 export function weekStart(ms, weeks = 0) {
   const d = new Date(ms);
@@ -133,6 +152,19 @@ export function siteCheck(here, site) {
   const miles = milesBetween(here, site);
   return { miles, away: miles - (here.accuracyM || 0) / METERS_PER_MILE > (site.exact ? 0.25 : 1) };
 }
+
+/**
+ * siteCheck for a job's address as it was typed. With no town in it the map may have picked the same street in another
+ * state, so a match that far off says nothing about where the worker is.
+ */
+export function jobCheck(here, site, address) {
+  const check = siteCheck(here, site);
+  const noTown = !/,\s*[a-z]|\d{5}\s*$/i.test(String(address || ''));
+  return noTown && check.miles > 100 ? { miles: null, away: false } : check;
+}
+
+/** Past this much GPS error the street address is only a guess. */
+export const isRough = (here) => (here.accuracyM || 0) > 100;
 
 export const formatMiles = (m) => (m < 0.1 ? 'under 0.1 mi' : `${m < 10 ? m.toFixed(1) : Math.round(m)} mi`);
 
