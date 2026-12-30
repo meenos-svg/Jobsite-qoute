@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the phone shows when picking the widget: clock_widget.xml with something in it. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/clock_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/clock_widget_background"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/clock_widget_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/clock_widget_text"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:text="@string/clock_widget_preview_title" />
+
+        <TextView
+            android:id="@+id/clock_widget_timer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:textColor="@color/clock_widget_text"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:text="@string/clock_widget_preview_time" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/clock_widget_detail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/clock_widget_muted"
+        android:textSize="14sp"
+        android:text="@string/clock_widget_preview_job" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/clock_widget_first"
+            style="@style/ClockWidgetButton"
+            android:layout_marginEnd="4dp"
+            android:text="@string/clock_widget_preview_lunch"
+            android:background="@drawable/clock_widget_main_button"
+            android:textColor="@color/clock_widget_on_main" />
+
+        <TextView
+            android:id="@+id/clock_widget_second"
+            style="@style/ClockWidgetButton"
+            android:layout_marginStart="4dp"
+            android:text="@string/clock_widget_preview_out"
+            android:background="@drawable/clock_widget_stop_button"
+            android:textColor="@color/white" />
+    </LinearLayout>
+</LinearLayout>
