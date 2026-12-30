@@ -7,8 +7,8 @@ import java.util.Locale
 
 /**
  * Materials that take real time to put in: paint, floors, tile, doors, windows, concrete, siding, insulation, cabinets,
- * tubs and the like. With no man-hours on one, the quote asks before it goes out. It never makes up the hours: there's
- * no general number for these, so it's the contractor's Price Book or what he types.
+ * tubs and the like. With no man-hours on one, the quote asks before it goes out. The hours come from
+ * the contractor's Price Book or what they type; [StartingHours] is offered when there's neither.
  */
 object NeedsHours {
     private fun r(s: String) = Regex(s)
@@ -22,6 +22,10 @@ object NeedsHours {
 
     /** Priced as a whole by somebody else, so the hours are theirs. */
     private val SUB = r("""\b(sub|subs|subcontract\w*|allowance|by others)\b""")
+    private val COUNTED_ELSEWHERE = r("""\b((?:joint|drywall|drywall paper) (?:joint )?tape|thin-?\s?set|(?:un)?sanded grout|tile (?:grout|mortar|adhesive))\b""")
+    /** Its time is in setting the tile, or in the mud. */
+    fun countedElsewhere(itemName: String): Boolean = COUNTED_ELSEWHERE.containsMatchIn(low(itemName))
+    fun isSub(itemName: String): Boolean = SUB.containsMatchIn(low(itemName))
     /** Used up or put on along with something else. */
     private val SMALL_PARTS = r(
         """\b(screws?|nails?|staples?|brads?|bolts?|washers?|anchors?|blades?|bits?|adhesive|glue|caulk|sealant|sealer tape|tape|foam|shims?|spacers?|""" +
@@ -83,14 +87,20 @@ object NeedsHours {
     /** Lines whose hours in a check cover more than the board: digging, plumbing up, bolting, cutting. */
     private val MORE_THAN_THE_BOARD = r("""\b(posts?|stringers?|headers?)\b""")
 
-    /** The parts a check wants to add, at the Price Book's hours when it has its own. A hired-out dig and the rest of an egress keep theirs. */
+    /**
+     * The parts a check wants to add, at the Price Book's hours when it has its own, and a starting number for work that
+     * would go on at zero. A hired-out dig and the rest of an egress keep theirs.
+     */
     fun withBookHours(result: DeckCheckResult, priceBook: List<PriceBookItemEntity>): DeckCheckResult =
         if (result.kind == CheckKind.EGRESS || result.additions.isEmpty()) result
         else result.copy(additions = result.additions.map { a ->
-            val book = bookItem(a.itemName, a.unit, a.matchedSkuCode, priceBook) ?: return@map a
-            val hours = Math.round(book.defaultLaborHrs * a.qty * 100) / 100.0
-            if (hours < a.laborHours && MORE_THAN_THE_BOARD.containsMatchIn(low(a.itemName))) a
-            else a.copy(laborHours = hours, verificationNote = "${a.verificationNote} Hours from your Price Book.".trim())
+            fun at(each: Double, note: String) = a.copy(laborHours = Math.round(each * a.qty * 100) / 100.0, verificationNote = "${a.verificationNote} $note".trim())
+            val book = bookItem(a.itemName, a.unit, a.matchedSkuCode, priceBook)
+            when {
+                book != null -> at(book.defaultLaborHrs, "Hours from your Price Book.").takeUnless { it.laborHours < a.laborHours && MORE_THAN_THE_BOARD.containsMatchIn(low(a.itemName)) } ?: a
+                a.laborHours > 0.0 || !(takesTime(a.category, a.unit, a.itemName) || "joint compound" in low(a.itemName)) -> a
+                else -> StartingHours.perUnit(a.unit, a.itemName)?.let { at(it, StartingHours.NOTE) } ?: a
+            }
         })
 
     /** Hours the contractor set, not the app's own general number. */

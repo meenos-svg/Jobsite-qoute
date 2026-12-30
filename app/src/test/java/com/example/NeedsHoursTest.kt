@@ -9,6 +9,7 @@ import com.example.domain.NeedsHours
 import com.example.domain.QuoteLaborCheck
 import com.example.domain.RoomChecker
 import com.example.domain.RoomPlan
+import com.example.domain.StartingHours
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,8 +60,8 @@ class NeedsHoursTest {
     fun aLineWithNoHoursIsOfferedThePriceBooks() {
         val paint = line("Painting", "gallon", "Interior Wall Paint Eggshell (1-gal)")
         assertEquals("no number on the line, gal and gallon are the same", 7.5, check(paint, listOf(book(paint.itemName, "gal", 2.5))).lines.single().bookHours!!, 0.001)
-        assertEquals(null, check(paint, listOf(book("Exterior Wall Paint (1-gal)", "gal", 2.5))).lines.single().bookHours)
-        assertEquals(null, check(paint, listOf(book(paint.itemName, "gal", 2.5, LaborDefaults.ESTIMATE_TAG))).lines.single().bookHours)
+        assertEquals("a starting number instead", 6.0, check(paint, listOf(book("Exterior Wall Paint (1-gal)", "gal", 2.5))).lines.single().bookHours!!, 0.001)
+        assertEquals("a starting number instead", 6.0, check(paint, listOf(book(paint.itemName, "gal", 2.5, LaborDefaults.ESTIMATE_TAG))).lines.single().bookHours!!, 0.001)
     }
 
     @Test
@@ -71,7 +72,11 @@ class NeedsHoursTest {
         assertEquals(0.0, wall.laborHours, 0.0)
         val filled = NeedsHours.withBookHours(result, listOf(book(wall.itemName, "gal", 2.0)))
         assertEquals(wall.qty * 2.0, filled.additions.first { it.itemName == wall.itemName }.laborHours, 0.001)
-        assertEquals(result.additions.filter { it.itemName != wall.itemName }, filled.additions.filter { it.itemName != wall.itemName })
-        assertEquals(result, NeedsHours.withBookHours(result, emptyList()))
+        // Nothing in the Price Book for the rest, so work that would go on at zero gets a starting number that says so
+        val started = NeedsHours.withBookHours(result, emptyList()).additions
+        assertEquals(wall.qty * 2.0, started.first { it.itemName == wall.itemName }.laborHours, 0.001)
+        assertTrue(started.first { it.itemName.contains("Joint Compound") }.let { it.laborHours == it.qty * 8.0 && StartingHours.NOTE in it.verificationNote })
+        assertEquals(0.0, started.first { it.itemName.contains("Screws") }.laborHours, 0.0)
+        assertEquals("hours a check has stay", result.additions.first { it.itemName.contains("Panel") }, started.first { it.itemName.contains("Panel") })
     }
 }

@@ -54,6 +54,11 @@ fun RoofPlanDialog(start: RoofPlan?, onSave: (RoofPlan) -> Unit, onUseQuote: () 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IntBox("Pipe boots", p.pipeBoots) { p = p.copy(pipeBoots = it) }
                     IntBox("Layers off", p.layersOff) { p = p.copy(layersOff = it.coerceIn(0, 3)) }
+                    IntBox("Stories up", p.stories) { p = p.copy(stories = it.coerceIn(1, 4)) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Dec("Along a wall ft", p.wallFlashingFt) { p = p.copy(wallFlashingFt = it) }
+                    IntBox("Chimneys", p.chimneys) { p = p.copy(chimneys = it.coerceIn(0, 6)) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(p.hip, { p = p.copy(hip = it) }); Text("Hip roof", style = MaterialTheme.typography.bodySmall)

@@ -18,6 +18,10 @@ data class SidingPlan(
     /** Eave and rake length to trim along the top of the walls (J-channel or frieze), ft; 0 = the wall lengths. */
     val topTrimFt: Double = 0.0,
     val wrap: Boolean = true,
+    /** Old siding comes off first. */
+    val tearOff: Boolean = true,
+    /** Where the siding meets a lower roof, a porch or a deck, ft. */
+    val flashingFt: Double = 0.0,
     val fromQuote: Boolean = false
 ) {
     enum class Type(val word: String, val label: String) {
@@ -48,10 +52,11 @@ data class SidingPlan(
     fun summary(): String = "${type.label} siding. " + walls.joinToString("; ") { w ->
         "${w.name} ${DeckPlan.n(w.lengthFt)}x${DeckPlan.n(w.heightFt)} ft" + (if (w.gableRiseFt > 0) " + ${DeckPlan.n(w.gableRiseFt)} ft gable" else "") +
             (if (w.doors + w.windows > 0) " (${w.doors} doors, ${w.windows} windows)" else "")
-    } + ". $outsideCorners outside, $insideCorners inside corners."
+    } + ". $outsideCorners outside, $insideCorners inside corners. " +
+        (if (tearOff) "Old siding comes off." else "No old siding to take off.") + if (flashingFt > 0) " ${DeckPlan.n(flashingFt)} ft of wall flashing." else ""
 
     fun encode(): String = buildString {
-        appendLine("siding|${type.word}|$outsideCorners|$insideCorners|$topTrimFt|$wrap")
+        appendLine("siding|${type.word}|$outsideCorners|$insideCorners|$topTrimFt|$wrap|$tearOff|$flashingFt")
         walls.forEach { appendLine("wall|${it.name.replace("|", " ")}|${it.lengthFt}|${it.heightFt}|${it.gableRiseFt}|${it.doors}|${it.windows}") }
     }
 
@@ -62,7 +67,8 @@ data class SidingPlan(
             text.lines().map { it.split("|") }.forEach { p ->
                 when (p[0]) {
                     "siding" -> plan = plan.copy(type = Type.of(p.getOrNull(1)), outsideCorners = p.getOrNull(2)?.toIntOrNull() ?: 4,
-                        insideCorners = p.getOrNull(3)?.toIntOrNull() ?: 0, topTrimFt = p.getOrNull(4)?.toDoubleOrNull() ?: 0.0, wrap = p.getOrNull(5) != "false")
+                        insideCorners = p.getOrNull(3)?.toIntOrNull() ?: 0, topTrimFt = p.getOrNull(4)?.toDoubleOrNull() ?: 0.0, wrap = p.getOrNull(5) != "false",
+                        tearOff = p.getOrNull(6) != "false", flashingFt = p.getOrNull(7)?.toDoubleOrNull() ?: 0.0)
                     "wall" -> {
                         val l = p.getOrNull(2)?.toDoubleOrNull()
                         val h = p.getOrNull(3)?.toDoubleOrNull()
@@ -78,6 +84,8 @@ data class SidingPlan(
 
 /** Reads walls from the quote's words ("house 40x30, 9 ft walls", "two gables 30 ft wide 8 ft rise", "12 windows, 2 doors"). */
 object SidingPlanReader {
+    private val OVER_OLD = Regex("""\b(?:over|leave|leaving|keep)\s+(?:the\s+)?(?:old|existing)\s+siding\b|\bno tear[- ]?off\b""")
+
     fun read(lines: List<EstimateLineItemEntity>, scopeText: String = ""): SidingPlan? {
         val text = (scopeText + "\n" + lines.joinToString("\n") { it.itemName + ". " + it.verificationNote }).lowercase(Locale.US)
         if (!SidingChecker.isSidingJob(text)) return null
@@ -109,7 +117,9 @@ object SidingPlanReader {
                 ?: return null
             listOf(SidingPlan.Wall("Walls (stated area)", area / height, height, 0.0, doors, windows))
         }
-        return SidingPlan(walls, type, outsideCorners = if (foot != null) 4 else 0, fromQuote = true).takeIf { it.isUsable }
+        val flashing = Regex("""\b(\d{1,3})\s*(?:ft|feet|lf|')\s+(?:of\s+)?(?:wall\s+|step\s+)?flashing\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        return SidingPlan(walls, type, outsideCorners = if (foot != null) 4 else 0, tearOff = !JobGaps.nothingOldThere(text) && !OVER_OLD.containsMatchIn(text),
+            flashingFt = flashing, fromQuote = true).takeIf { it.isUsable }
     }
 }
 
@@ -128,6 +138,11 @@ object SidingTakeoff {
         const val TRIM_BOARD_FT = 12.0
         const val NAIL_BOX_SQ = 10.0      // one box of siding nails or screws per ~10 squares
         const val CAULK_PER_OPENINGS = 3
+        const val TAPE_ROLL_FT = 75.0
+        // Hours below are starting numbers, not measured from any crew
+        const val TEAR_OFF_HOURS = 2.0    // a square, one layer, down to the sheathing
+        const val HIGH_FROM_FT = 10.0     // above this it's ladders, jacks or staging
+        const val HIGH_EXTRA = 0.30       // more time on the part of the wall up there
     }
 
     data class Takeoff(
@@ -141,8 +156,19 @@ object SidingTakeoff {
         val outsideCornerPosts: Int,
         val insideCornerPosts: Int,
         val nailBoxes: Int,
-        val caulkTubes: Int
+        val caulkTubes: Int,
+        /** Wall past reach from the ground, gables included. */
+        val highSqFt: Double = 0.0
     )
+
+    /** The part of a wall over [Rules.HIGH_FROM_FT], openings left in. */
+    private fun high(w: SidingPlan.Wall): Double {
+        val h = Rules.HIGH_FROM_FT
+        val rise = w.gableRiseFt
+        val belowInGable = (h - w.heightFt).coerceIn(0.0, rise)
+        val gable = if (rise <= 0) 0.0 else w.lengthFt * (rise - belowInGable) * (rise - belowInGable) / rise / 2
+        return w.lengthFt * (w.heightFt - h).coerceAtLeast(0.0) + gable
+    }
 
     fun compute(plan: SidingPlan): Takeoff {
         val net = plan.walls.sumOf { it.netSqFt }
@@ -168,7 +194,8 @@ object SidingTakeoff {
             outsideCornerPosts = plan.outsideCorners * postsEach,
             insideCornerPosts = plan.insideCorners * postsEach,
             nailBoxes = ceil(squares / Rules.NAIL_BOX_SQ - 1e-9).toInt().coerceAtLeast(1),
-            caulkTubes = ceil((plan.windows + plan.doors).toDouble() / Rules.CAULK_PER_OPENINGS - 1e-9).toInt() + plan.outsideCorners / 2
+            caulkTubes = ceil((plan.windows + plan.doors).toDouble() / Rules.CAULK_PER_OPENINGS - 1e-9).toInt() + plan.outsideCorners / 2,
+            highSqFt = plan.walls.sumOf(::high)
         )
     }
 }
@@ -249,12 +276,30 @@ object SidingChecker {
             "Siding Nails 1-1/4-in to 2-in Galvanized (5-lb box)", "Fasteners", "box", 28.0, 0.0, "One box per ~10 squares.")
         ensure({ l -> lc(l).contains("caulk") || lc(l).contains("sealant") }, t.caulkTubes.toDouble(),
             "Exterior Siding and Trim Sealant 10.1-oz", "Exterior", "tube", 8.0, 0.1, "Sealant at openings and trim joints: ${t.caulkTubes} tubes.")
-        if (plan.wrap && lines.none { lc(it).contains("tape") || lc(it).contains("flashing") }) {
-            warnings += "No seam tape or window flashing tape for the house wrap."
+        val openings = plan.windows + plan.doors
+        val around = plan.windows * SidingTakeoff.Rules.J_PER_WINDOW_FT + plan.doors * SidingTakeoff.Rules.J_PER_DOOR_FT
+        if (openings > 0) {
+            ensure({ l -> Regex("""\b(flash\w*|window|seam|wrap)\b.*\btape\b""").containsMatchIn(lc(l)) }, ceil(around * SidingTakeoff.Rules.WASTE / SidingTakeoff.Rules.TAPE_ROLL_FT - 1e-9),
+                "Window and Door Flashing Tape 4-in x 75-ft", "Exterior", "roll", 30.0, 1.5, "Tape around $openings windows and doors: ${n(around)} ft.")
+            ensure({ l -> Regex("""\b(drip caps?|head flashing|z-?flashing|z-?bar)\b""").containsMatchIn(lc(l)) }, openings.toDouble(),
+                "Drip Cap Head Flashing (window or door)", "Exterior", "each", 9.0, 0.25, "One over each window and door.")
+        } else if (plan.wrap && lines.none { lc(it).contains("tape") || lc(it).contains("flashing") }) warnings += "No seam tape or window flashing tape for the house wrap."
+        val isWallFlashing = { l: EstimateLineItemEntity -> Regex("""\b(wall|step|ledger|kick-?out|roof)\b.*\bflashing\b""").containsMatchIn(lc(l)) }
+        if (plan.flashingFt > 0) ensure(isWallFlashing, plan.flashingFt, "Wall Flashing where siding meets a roof or deck (ln ft)", "Exterior", "ln ft", 3.5, 0.15,
+            "${n(plan.flashingFt)} ft where the siding meets a roof or deck.",
+            perUnit = { l -> if (l.unit.lowercase(Locale.US) in listOf("ft", "lf", "ln ft")) 1.0 else DeckChecker.stockLengthFt(l.itemName) ?: 10.0 })
+        else if (lines.none(isWallFlashing)) warnings += "Does the siding meet a lower roof, a porch or a deck? If so, tap Change the walls and put in the feet of wall flashing."
+        val old = plan.walls.sumOf { it.netSqFt } / 100.0
+        if (plan.tearOff) {
+            val off = lines.filter { JobGaps.isTearOff(it, "siding") }
+            if (off.isEmpty()) ensure({ false }, old, JobGaps.SIDING_TEAR_OFF, "Demo", "square", 0.0, SidingTakeoff.Rules.TEAR_OFF_HOURS,
+                "${n(old)} squares of old siding to take off. Dump fees go on their own line.")
+            else JobGaps.shortTearOff(off, old * SidingTakeoff.Rules.TEAR_OFF_HOURS)?.let { warnings += it }
         }
-        if (lines.none { Regex("""\b(tear|remov|demo|strip)\w*""").containsMatchIn(lc(it)) }) {
-            warnings += "No tear-off line. If old siding comes off, add removal and disposal."
-        }
+        val hang = (if (plan.type == SidingPlan.Type.VINYL) t.squares * 3.0 else t.boards * 0.4) + if (plan.tearOff) old * SidingTakeoff.Rules.TEAR_OFF_HOURS else 0.0
+        val extra = Math.round(hang * SidingTakeoff.Rules.HIGH_EXTRA * (t.highSqFt / plan.walls.sumOf { it.grossSqFt }).coerceIn(0.0, 1.0) * 2) / 2.0
+        if (extra >= 0.5) ensure({ l -> JobGaps.isHighWork(l.itemName) }, 1.0, "Labor: extra time for high siding work", "Exterior", "each", 0.0, extra,
+            "${n(t.highSqFt)} sq ft of the wall is over ${n(SidingTakeoff.Rules.HIGH_FROM_FT)} ft up, so ladders and staging add about ${(SidingTakeoff.Rules.HIGH_EXTRA * 100).toInt()}% there. Rent for staging isn't in it.")
         return DeckCheckResult(additions = additions, updates = updates, warnings = warnings, sidingPlan = plan, kind = CheckKind.SIDING)
     }
 }

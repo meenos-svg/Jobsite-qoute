@@ -54,6 +54,11 @@ fun SidingPlanDialog(
                     Checkbox(plan.wrap, { plan = plan.copy(wrap = it) })
                     Text("House wrap", style = MaterialTheme.typography.bodySmall)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FtBox("Flashing ft", plan.flashingFt) { plan = plan.copy(flashingFt = it) }
+                    Checkbox(plan.tearOff, { plan = plan.copy(tearOff = it) })
+                    Text("Old siding comes off", style = MaterialTheme.typography.bodySmall)
+                }
                 plan.walls.forEachIndexed { i, w ->
                     Text(w.name, style = MaterialTheme.typography.titleSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
