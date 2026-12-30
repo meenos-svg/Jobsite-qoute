@@ -196,18 +196,6 @@ object HelpTopics {
     )
 
     // --- Proposal ---
-    val ProposalHeader = HelpTopic(
-        "proposal_header", "Proposal header",
-        "Your company name, licenses, phone and email as they appear at the top of every proposal you send."
-    )
-    val LineVisibility = HelpTopic(
-        "line_visibility", "What the client sees",
-        "Choose which line items show on the proposal one by one. Hidden items are rolled into a category total, so the price stays the same."
-    )
-    val AiProposalWriter = HelpTopic(
-        "ai_proposal_writer", "AI scope writer",
-        "Turns your line items and notes into a clear, professional description of the work for the client to read."
-    )
     val CompanyLogo = HelpTopic(
         "company_logo", "Company logo",
         "Shown at the top of your proposals. A square or wide image on a white background works best."

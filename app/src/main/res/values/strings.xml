@@ -41,19 +41,11 @@
     <string name="pricebook_add_item">Add</string>
 
     <!-- Tab 3: Client Proposal -->
-    <string name="proposal_title">Client Proposal</string>
-    <string name="proposal_rates_settings">Contractor Info &amp; Proposal Header</string>
-    <string name="proposal_view_summary">Summary Total</string>
-    <string name="proposal_view_itemized">Itemized Scope</string>
-    <string name="proposal_view_grouped">Summary Total</string>
-    <string name="proposal_print_pdf">Print / Save PDF</string>
-    <string name="proposal_share_pdf">Share PDF</string>
-    <string name="proposal_client_preview">Client View</string>
-    <string name="proposal_download_csv">Export CSV</string>
+    <string name="proposal_view_summary">Totals only</string>
+    <string name="proposal_view_itemized">Every item</string>
     <string name="proposal_payment_schedule_title">Payment Schedule &amp; Terms</string>
     <string name="proposal_exclusions_title">Site Verification &amp; Exclusions</string>
     <string name="proposal_signature_title">Client Acceptance &amp; Authorization</string>
-    <string name="proposal_internal_controls_header">Internal Quote Controls (Hidden from Client PDF &amp; Share)</string>
 
     <!-- Tab 4: Profit & Loss Analytics -->
     <string name="pnl_chart_title">Monthly Revenue vs. Costs</string>
@@ -87,12 +79,6 @@
     <string name="voice_memos_empty">Nothing recorded yet.</string>
 
     <!-- Proposal Line-Item Visibility -->
-    <string name="proposal_visibility_title">Client Line-Item Visibility</string>
-    <string name="proposal_visibility_subtitle">Hide specific internal details so clients only see grouped category totals</string>
-    <string name="proposal_visibility_shown">Shown</string>
-    <string name="proposal_visibility_hidden">Hidden</string>
-    <string name="proposal_visibility_show_all">Show All</string>
-    <string name="proposal_visibility_hide_all">Hide All</string>
 
     <!-- Barcode & QR Material Scanner -->
     <string name="fab_scan_barcode_qr">Scan Label / QR</string>

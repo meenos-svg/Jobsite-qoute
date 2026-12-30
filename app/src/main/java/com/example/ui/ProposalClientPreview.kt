@@ -13,38 +13,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -56,10 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
@@ -78,194 +54,6 @@ import com.example.ui.theme.MonoNumberLarge
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
 import java.io.File
-
-/**
- * Top-of-proposal 2-option toggle ("Summary Total" vs. "Itemized Scope") and clean
- * Print / Share PDF / Client View / CSV action controls.
- */
-@Composable
-fun ProposalPreviewToolbarCard(
-    summaryTotalMode: Boolean,
-    hasEstimate: Boolean,
-    onSelectSummaryTotal: () -> Unit,
-    onSelectItemizedScope: () -> Unit,
-    onPrintPdf: () -> Unit,
-    onSharePdf: () -> Unit,
-    onOpenClientPreview: () -> Unit,
-    onExportCsv: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = MaterialTheme.shapes.large,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("proposal_view_mode_toolbar")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Client Proposal Format",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = if (summaryTotalMode) {
-                            "Shows scope narrative, grouped category subtotals, payment schedule & grand total — hides unit prices & quantities."
-                        } else {
-                            "Shows each section's cost, item numbers, quantities & approved Change Orders. Labor is one lump per section; hourly rates & markups stay hidden."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("proposal_mode_segmented_row")
-            ) {
-                SegmentedButton(
-                    selected = summaryTotalMode,
-                    onClick = onSelectSummaryTotal,
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    icon = {
-                        SegmentedButtonDefaults.Icon(active = summaryTotalMode) {
-                            Icon(
-                                imageVector = Icons.Default.Summarize,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("proposal_grouped_toggle")
-                ) {
-                    Text(
-                        text = stringResource(R.string.proposal_view_summary),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                SegmentedButton(
-                    selected = !summaryTotalMode,
-                    onClick = onSelectItemizedScope,
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    icon = {
-                        SegmentedButtonDefaults.Icon(active = !summaryTotalMode) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("proposal_itemized_toggle")
-                ) {
-                    Text(
-                        text = stringResource(R.string.proposal_view_itemized),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onPrintPdf,
-                    enabled = hasEstimate,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("print_pdf_button")
-                ) {
-                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.proposal_print_pdf),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onSharePdf,
-                    enabled = hasEstimate,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("share_pdf_button")
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.proposal_share_pdf),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenClientPreview,
-                    enabled = hasEstimate,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("client_clean_preview_button")
-                ) {
-                    Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.proposal_client_preview),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = onExportCsv,
-                    enabled = hasEstimate,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("download_csv_button")
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.proposal_download_csv),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
 
 /**
  * Pure, spotless client-facing proposal document card.
@@ -373,33 +161,22 @@ fun ClientProposalDocumentCard(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Text(
-                            text = "PROPOSAL #JSQ-${(estimate?.id ?: 0L).toString().padStart(4, '0')} • $todayFormatted",
-                            style = MonoNumberSmall,
-                            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f)
-                        )
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = if (changeOrdersSummary.hasApprovedChangeOrders) {
-                                    "REVISED CONTRACT TOTAL"
-                                } else {
-                                    "PROPOSAL TOTAL"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f)
-                            )
-                            Text(
-                                text = EstimateCalculator.formatCurrency(activeGrandTotal),
-                                style = MonoNumberLarge,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        }
-                    }
+                    Text(
+                        text = if (changeOrdersSummary.hasApprovedChangeOrders) "REVISED CONTRACT TOTAL" else "PROPOSAL TOTAL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f)
+                    )
+                    Text(
+                        text = EstimateCalculator.formatCurrency(activeGrandTotal),
+                        style = MonoNumberLarge,
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    )
+                    Text(
+                        text = "PROPOSAL #JSQ-${(estimate?.id ?: 0L).toString().padStart(4, '0')} • $todayFormatted",
+                        style = MonoNumberSmall,
+                        color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f)
+                    )
                 }
             }
 
@@ -1037,126 +814,6 @@ fun CompanyLogoImage(
                 contentScale = ContentScale.Fit,
                 modifier = modifier
             )
-        }
-    }
-}
-
-/**
- * Full-screen distraction-free Client Presentation & Print Preview dialog.
- * Safe to hand directly to a homeowner on site: contains zero admin controls, edit buttons, or margin data.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ClientPresentationPreviewDialog(
-    estimate: EstimateEntity?,
-    calculation: EstimateCalculation,
-    settings: GlobalSettings,
-    changeOrdersSummary: JobChangeOrdersSummary,
-    summaryTotalMode: Boolean,
-    todayFormatted: String,
-    hasValidLogo: Boolean,
-    onSelectSummaryTotal: () -> Unit,
-    onSelectItemizedScope: () -> Unit,
-    onPrintPdf: () -> Unit,
-    onSharePdf: () -> Unit,
-    onDismiss: () -> Unit,
-    contact: ProposalContact = ProposalContact(),
-    scopeWriterState: AiTaskState = AiTaskState.Idle
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "Client Proposal Preview",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("close_client_preview_button")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close client preview")
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = onSharePdf,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("client_preview_share_pdf_button")
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "Share client proposal PDF")
-                        }
-                        IconButton(
-                            onClick = onPrintPdf,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("client_preview_print_pdf_button")
-                        ) {
-                            Icon(Icons.Default.Print, contentDescription = "Print or save client proposal PDF")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                )
-            }
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                (scopeWriterState as? AiTaskState.Loading)?.let { writing ->
-                    AiProgressPanel(
-                        label = "Writing client scope",
-                        state = writing,
-                        expectedSeconds = com.example.domain.AiProgress.SCOPE_WRITER_SECONDS
-                    )
-                }
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = summaryTotalMode,
-                        onClick = onSelectSummaryTotal,
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        modifier = Modifier.testTag("client_preview_summary_toggle")
-                    ) {
-                        Text(stringResource(R.string.proposal_view_summary), maxLines = 1)
-                    }
-                    SegmentedButton(
-                        selected = !summaryTotalMode,
-                        onClick = onSelectItemizedScope,
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        modifier = Modifier.testTag("client_preview_itemized_toggle")
-                    ) {
-                        Text(stringResource(R.string.proposal_view_itemized), maxLines = 1)
-                    }
-                }
-
-                ClientProposalDocumentCard(
-                    estimate = estimate,
-                    calculation = calculation,
-                    settings = settings,
-                    changeOrdersSummary = changeOrdersSummary,
-                    summaryTotalMode = summaryTotalMode,
-                    todayFormatted = todayFormatted,
-                    hasValidLogo = hasValidLogo,
-                    contact = contact
-                )
-                Spacer(Modifier.height(16.dp))
-            }
         }
     }
 }

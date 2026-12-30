@@ -688,8 +688,52 @@ class EstimateScreenTest {
         rule.waitForIdle()
         rule.onNodeWithTag("header_title").assertTextContains("Preview & Send")
         picture("preview")
+        // The quote comes first. Company settings, receipts and change orders have their own places
+        rule.onNodeWithTag("client_proposal_document_card").assertIsDisplayed()
+        rule.onNodeWithTag("share_pdf_button").assertIsDisplayed()
+        val rare = listOf("client_clean_preview_button", "print_pdf_button", "download_csv_button", "proposal_hide_items", "edit_proposal_scope_button", "arrange_proposal_scope_ai_button", "proposal_company_info")
+        (rare + "proposal_mark_sent").forEach(::gone)
+        rule.onNodeWithTag("proposal_more").performClick()
+        rare.forEach { rule.onNodeWithTag(it).assertExists() }
+        popupPicture("preview-dots")
+        rule.onNodeWithTag("proposal_hide_items").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("proposal_visibility_toggle_2").performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.lineItems.first { it.id == 2L }.hiddenInClientProposal }
+        rule.waitForIdle()
+        popupPicture("preview-hide")
+        rule.onNodeWithTag("quote_tool_close").performClick()
+        rule.onNodeWithTag("proposal_more").performClick()
+        rule.onNodeWithTag("edit_proposal_scope_button").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("edit_proposal_scope_text_field").performTextReplacement("Tear out the ceiling and hang new drywall.")
+        popupPicture("preview-scope")
+        rule.onNodeWithTag("edit_proposal_scope_save_button").performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.activeEstimate?.proposalScopeNarrative?.startsWith("Tear out the ceiling") == true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("proposal_more").performClick()
+        rule.onNodeWithTag("proposal_company_info").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("business_settings_back_button").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("share_pdf_button").assertIsDisplayed()
+        // Each check asks once, then it offers to mark the quote sent. Printing, because the PDF maker behind Send doesn't run in these tests
+        rule.onNodeWithTag("proposal_more").performClick()
+        rule.onNodeWithTag("print_pdf_button").performClick()
+        rule.waitUntil(15_000) {
+            idle()
+            listOf("old_prices_send_anyway", "labor_check_send").forEach { tag ->
+                if (rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithTag(tag).performClick()
+            }
+            rule.onAllNodesWithTag("proposal_mark_sent").fetchSemanticsNodes().isNotEmpty()
+        }
+        picture("preview-sent")
+        rule.onNodeWithTag("proposal_mark_sent").performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.activeEstimate?.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
+        rule.waitForIdle()
+        gone("proposal_mark_sent")
         rule.onNodeWithTag("header_back").performClick()
-        rule.onNodeWithTag("room_box_text").assertExists()
+        rule.onNodeWithTag("quote_total").assertExists()
     }
 
     @Test
