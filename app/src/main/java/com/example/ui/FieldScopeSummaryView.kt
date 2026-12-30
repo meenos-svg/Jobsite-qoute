@@ -1102,8 +1102,9 @@ private fun buildMaterialPullListText(
                 ?.let { " | $it" }
                 .orEmpty()
             appendLine("- [ ] $orderQty ${item.unit} — ${item.itemName}$badgeSuffix")
-            if (item.needsVerification) {
-                val note = item.verificationNote.trim().ifBlank { "Verify on site" }
+            // This text gets sent around, so notes for the estimator stay out of it
+            if (com.example.domain.ClientNotes.shows(item)) {
+                val note = com.example.domain.ClientNotes.forClient(item.verificationNote, "Verify on site")
                 appendLine("      * VERIFY: $note")
             }
         }

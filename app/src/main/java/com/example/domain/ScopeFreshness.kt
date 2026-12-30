@@ -16,6 +16,8 @@ object ScopeFreshness {
     private val markerRegex = Regex("""\n?⟦items:([0-9a-f]{8})⟧\s*$""")
     private val totalDaysRegex = Regex("""^(\s*• Total: about )(\d+)( working days?)\s*$""")
 
+    private val phaseDaysRegex = Regex("""^(\s*• .+: )(\d+(?:\.\d+)?) working days?\s*$""")
+
     /** Fingerprint of what the scope depends on: each line's name, quantity, unit, labor and price. */
     fun fingerprint(items: List<EstimateLineItemEntity>): String {
         val text = items.sortedBy { it.id }.joinToString("\n") {
@@ -57,19 +59,22 @@ object ScopeFreshness {
     }
 
     /**
-     * Scope text ready to show or print: fingerprint removed, and the timeline total raised if
-     * the labor on the quote now needs more days than the scope says.
+     * Scope text ready to show or print: fingerprint removed, the timeline total raised if the labor on the quote now
+     * needs more days than the scope says, and the phases above it made to add up to that total.
      */
     fun forDisplay(narrative: String, totalLaborHours: Double): String {
         val minDays = ProposalTimeline.minimumWorkingDays(totalLaborHours)
-        return strip(narrative).lines().joinToString("\n") { line ->
-            val m = totalDaysRegex.find(line) ?: return@joinToString line
-            val shown = m.groupValues[2].toIntOrNull() ?: return@joinToString line
-            if (minDays > shown) {
-                "${m.groupValues[1]}${ProposalTimeline.formatDays(minDays.toDouble())}"
-            } else {
-                line
+        val lines = strip(narrative).lines().toMutableList()
+        lines.indices.forEach { at ->
+            val m = totalDaysRegex.find(lines[at]) ?: return@forEach
+            val total = maxOf(m.groupValues[2].toIntOrNull() ?: return@forEach, minDays)
+            lines[at] = "${m.groupValues[1]}${ProposalTimeline.formatDays(total.toDouble())}"
+            val phases = (at - 1 downTo 0).takeWhile { phaseDaysRegex.matches(lines[it]) }.reversed()
+            val found = phases.map { phaseDaysRegex.find(lines[it])!! }
+            ProposalTimeline.spread(found.map { it.groupValues[2].toDouble() }, total).forEachIndexed { i, days ->
+                lines[phases[i]] = found[i].groupValues[1] + ProposalTimeline.formatDays(days)
             }
         }
+        return lines.joinToString("\n")
     }
 }

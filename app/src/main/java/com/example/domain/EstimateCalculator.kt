@@ -59,6 +59,7 @@ data class EstimateCalculation(
     val clientSections: List<ClientSection> = emptyList(),
     val hiddenLineCount: Int = 0,
     val visibleLineCount: Int = 0,
+    /** What the proposal lists for the client to know about; see [ClientNotes]. */
     val verificationItems: List<EstimateLineItemEntity>,
     /** The man-hours the client pays for, cushion included. */
     val totalLaborHours: Double,
@@ -268,7 +269,7 @@ object EstimateCalculator {
         }
         val hiddenCount = calculatedLines.count { it.item.hiddenInClientProposal }
 
-        val verifications = items.filter { it.needsVerification }
+        val verifications = items.filter(ClientNotes::shows)
 
         return EstimateCalculation(
             lines = calculatedLines,

@@ -33,6 +33,19 @@ class ProposalTimelineTest {
     }
 
     @Test
+    fun phasesAddUpToTheTotalWhenTheLaborNeedsMoreDays() {
+        // Phillip's basement bedroom: the phases came to 7 days, 120 hours of labor to 8
+        assertEquals(listOf(1.0, 1.5, 3.0, 2.5), ProposalTimeline.spread(listOf(1.0, 1.5, 2.5, 2.0), 8))
+        assertEquals(20.0, ProposalTimeline.spread(listOf(0.5, 1.0, 3.0), 20).sum(), 0.0)
+        assertEquals(listOf(1.5, 2.0), ProposalTimeline.spread(listOf(1.5, 2.0), 4))
+        assertEquals(emptyList<Double>(), ProposalTimeline.spread(emptyList(), 4))
+        assertEquals(listOf("• A: 4 working days", "• B: 6 working days", "• Total: about 10 working days"), ProposalTimeline.lines(listOf(phase("A", 2.0), phase("B", 3.0)), 10))
+        // A scope already saved shows it right too
+        val saved = "ESTIMATED TIMELINE\n• Phase 1: Demo: 1 working day\n• Phase 2: Framing: 1.5 working days\n• Phase 3: Drywall: 2.5 working days\n• Phase 4: Paint: 2 working days\n• Total: about 8 working days\nDates can move."
+        assertEquals(saved.replace("2.5 working", "3 working").replace("Paint: 2 working", "Paint: 2.5 working"), com.example.domain.ScopeFreshness.forDisplay(saved, 120.0))
+    }
+
+    @Test
     fun linesListEachPhaseAndTheTotal() {
         val phases = listOf(phase("Phase 1: Demo", 1.0), phase("Phase 2: Framing", 2.5))
         val lines = ProposalTimeline.lines(phases, minimumDays = 0)

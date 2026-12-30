@@ -41,6 +41,7 @@ class JobGapsTest {
         "trim" to listOf(line("Primed Baseboard", 200.0, "ln ft")),
         "drywall" to listOf(line("1/2-in x 4-ft x 8-ft Drywall Panel", 40.0, "sheet"), line("Interior Wall Paint (1-gal)", 5.0, "gallon")),
         "doors" to listOf(line("Prehung Interior Door", 4.0), line("Vinyl Double-Hung Window", 6.0)),
+        "framing" to listOf(line("2x4x8 Stud", 40.0, "board"), line("Concrete slab patch")),
         "siding" to listOf(line("Vinyl Siding", 15.0, "square")), "roof" to listOf(line("Architectural Shingles", 60.0, "bundle")),
         "concrete" to listOf(line("Ready-Mix Concrete", 5.0, "cu yd"))
     )
@@ -55,7 +56,7 @@ class JobGapsTest {
         assertEquals(setOf("gutter-hangers", "downspouts", "elbows", "gutter-ends", "out-gutters"), of("gutters"))
         assertEquals(setOf("trim-nails", "trim-filler", "trim-paint"), of("trim"))
         assertEquals(setOf("finish", "tape", "drywall-screws", "paint-prep", "paint-supplies"), of("drywall"))
-        assertEquals(setOf("out-doors", "out-windows"), of("doors"))
+        assertEquals(setOf("knobs", "out-doors", "out-windows"), of("doors"))
         assertEquals(setOf("out-siding"), of("siding"))
         assertEquals(setOf("out-shingles"), of("roof"))
         assertEquals(setOf("dig"), of("concrete"))
@@ -92,6 +93,25 @@ class JobGapsTest {
         // A part by itself doesn't call for the rest
         assertEquals(emptySet<String>(), ids(line("Toilet seat"), line("Fence post caps"), line("Window blinds"), line("Cabinet knobs")))
         assertEquals(emptySet<String>(), ids(line("Set egress window")))
+    }
+
+    /** Phillip's basement bedroom went out without these (30 Dec 2026). */
+    @Test fun aWallInABasementNeedsMoreThanStuds() {
+        val quote = listOf(line("2x4x8 SPF Framing Studs", 30.0, "board"), line("2x4x10 SPF Framing Studs", 10.0, "board"), line("3.5 in x 50 ft sill seal", unit = "roll"),
+            line("36-in x 80-in Hollow Core Prehung Interior Door"), line("Heavy Duty Composite Door Shim Pack (12-pack)"),
+            line("GRK R4 #8 x 1 1/2-in Wood to wood Polymer Exterior Multi-material screws 110 -Per Box", unit = "box"), line("18 Gauge 1 1/4-in Brad Nails (1000 Count Box)", unit = "box"),
+            line("#6 x 1 1/4-in Coarse Thread Drywall Screws (5-lb Box)", unit = "box"), line("6-mil Polyethylene Underlayment Moisture Vapor Barrier for Concrete Slab", 370.0, "sq ft"))
+        val asked = ids(*quote.toTypedArray(), notes = "adding a bedroom to a basement")
+        assertTrue(asked.toString(), asked.containsAll(setOf("framing-nails", "treated-plate", "concrete-anchors", "knobs")))
+        val had = quote + listOf(line("2x4x16 Pressure-Treated Plate"), line("Paslode 3-in x 0.120 Framing Nails"), line("Tapcon 1/4 x 2-3/4"), line("Schlage Bed and Bath Privacy Lever"))
+        assertEquals(emptySet<String>(), ids(*had.toTypedArray(), notes = "basement").intersect(setOf("framing-nails", "treated-plate", "concrete-anchors", "knobs")))
+        // Upstairs there's no slab to bolt to
+        val up = ids(line("2x4x8 Stud", 20.0, "board"), notes = "Bedroom upstairs")
+        assertTrue("framing-nails" in up && "treated-plate" !in up && "concrete-anchors" !in up)
+        listOf("3-1/4 in. 16d Sinker Nails", "GRK #9 x 2-1/2 in. Construction Screws", "Deck Screws 3-in").forEach { assertFalse(it, "framing-nails" in ids(line("2x4x8 Stud"), line(it))) }
+        listOf("1 5/8-in Drywall Screws", "Cabinet Screws 3-in", "2-1/2-in 15 Gauge Finish Nails").forEach { assertTrue(it, "framing-nails" in ids(line("2x4x8 Stud"), line(it))) }
+        assertEquals(setOf("entry-sets", "out-doors"), ids(line("Steel Exterior Prehung Door")))
+        assertEquals(setOf("out-doors"), ids(line("Bifold Closet Door")))
     }
 
     @Test fun setupDrivingAndPermits() {
