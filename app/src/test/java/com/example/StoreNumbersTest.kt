@@ -91,14 +91,14 @@ class StoreNumbersTest {
     }
 
     @Test
-    fun anOddPriceIsFlaggedAndTheNumberStays() {
+    fun anOddPriceIsFlaggedAndTheNumberIsOnlyOffered() {
         val far = StoreNumbers.apply(staged("Screws", cost = 5.0), result("CUSTOM-1", 40.0, "777"))
-        assertEquals("777", far.lowesItemNumber)
+        assertEquals(null to listOf("777"), far.lowesItemNumber to far.lowesChoices.map { it.itemNumber })
         assertEquals(40.0, far.unitMaterialCost, 0.0)
         assertTrue(far.needsVerification && "pack size" in far.verificationNote)
         val noPrice = StoreNumbers.apply(staged("Screws", cost = 5.0), result("CUSTOM-1", 0.0, "777"))
-        assertEquals("777" to 5.0, noPrice.lowesItemNumber to noPrice.unitMaterialCost)
-        assertTrue(noPrice.needsVerification)
+        assertEquals(null to 5.0, noPrice.lowesItemNumber to noPrice.unitMaterialCost)
+        assertEquals(listOf("777"), noPrice.lowesChoices.map { it.itemNumber })
         assertFalse(StoreNumbers.apply(staged("Screws", cost = 5.0), result("CUSTOM-1", 6.0, "777")).needsVerification)
         assertNull(StoreNumbers.apply(staged("Screws"), result("CUSTOM-1", 6.0, "")).lowesItemNumber)
     }
@@ -121,11 +121,12 @@ class StoreNumbersTest {
     }
 
     @Test
-    fun aRefreshKeepsTheNumberItFinds() {
+    fun aRefreshOnlyPutsOnANumberAPersonPicked() {
         val priceBook = listOf(book("CUSTOM-0001", "Joist tape", guess, age = 20), book("CUSTOM-0002", "Custom door", "Manual Entry", 900.0, 20), book("CUSTOM-0003", "Shim", guess, age = 20))
-        val changes = StoreNumbers.refreshed(
-            listOf(result("CUSTOM-0001", 9.0, "555"), result("CUSTOM-0002", 200.0, "666"), result("CUSTOM-0003", 0.0, "777")), emptyMap(), priceBook, now
-        )
+        val results = listOf(result("CUSTOM-0001", 9.0, "555"), result("CUSTOM-0002", 200.0, "666"), result("CUSTOM-0003", 0.0, "777"))
+        val searched = StoreNumbers.refreshed(results, emptyMap(), priceBook, now)
+        assertTrue(searched.renumbered.isEmpty() && searched.save.all { it.isCustomItemId })
+        val changes = StoreNumbers.refreshed(results, emptyMap(), priceBook, now, picked = true)
         assertEquals(mapOf("CUSTOM-0001" to "555", "CUSTOM-0003" to "777"), changes.renumbered)
         assertEquals(listOf("555" to 9.0, "CUSTOM-0002" to 200.0, "777" to 5.0), changes.save.map { it.lowes_item_number to it.unitCost })
         assertTrue("no new price, so still old", changes.save.last().isStale(now))

@@ -86,12 +86,11 @@ object StoreNumbers {
      * Puts what the lookup found on a staged item. The number stays even when the price is missing or looks off; the
      * price then gets flagged for the contractor to check.
      */
-    fun apply(item: StagedScopeReviewItem, answer: PriceLookupResult, priceBook: List<PriceBookItemEntity> = emptyList(), nowMs: Long = 0L): StagedScopeReviewItem {
+    fun apply(item: StagedScopeReviewItem, answer: PriceLookupResult, priceBook: List<PriceBookItemEntity> = emptyList(), nowMs: Long = 0L, picked: Boolean = false): StagedScopeReviewItem {
         val found = if (UnitPrice.fits(answer.unitCost, item.unit, item.unitMaterialCost)) answer else answer.copy(unitCost = 0.0)
-        // A number nothing ties to Lowe's waits for a tap
+        // A search only shows that it ran, not that this number was on a page, so its number waits for a tap
         val number = found.discoveredLowesItemNumber.ifBlank { null }
-            ?.takeUnless { n -> ProductKind.either(item.itemName) || found.choices.any { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) && !it.confirmed } }
-        // "Composite / Wood" is two products, so what was found is only offered
+            ?.takeIf { picked }
         val left = found.discoveredLowesItemNumber.takeIf { n -> number == null && n.isNotBlank() && found.choices.none { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) } }
         val choices = listOfNotNull(left?.let { LowesCandidate(found.standardSpec.ifBlank { found.itemName }, it, found.unitCost, "", false) }) + found.choices
         if (number == null && found.unitCost <= 0.0) return item.copy(lowesChoices = choices)
@@ -130,7 +129,7 @@ object StoreNumbers {
             // Only the last pick's price was in question
             needsVerification = item.needsVerification && (note.isNotBlank() || item.verificationNote.isBlank())
         )
-        val picked = apply(clean, PriceLookupResult("", clean.itemName, choice.price, choice.title, clean.unit, null, choice.itemNumber))
+        val picked = apply(clean, PriceLookupResult("", clean.itemName, choice.price, choice.title, clean.unit, null, choice.itemNumber), picked = true)
             .copy(lowesChoices = item.lowesChoices, pickedAtLowes = true)
         return withBookPrice(clean, picked, priceBook, nowMs)
     }
@@ -200,7 +199,7 @@ object StoreNumbers {
                 sourceNote = when (item.priceSource) {
                     ScopePriceSource.LOCAL_WEB -> "AI Estimate • local store price" + if (number.isBlank()) " • $NOT_FOUND" else ""
                     ScopePriceSource.SUPPLIER_LIST -> "Supplier list PDF"
-                    else -> "AI Estimate • ${OldPrices.AI_GUESS_NOTE}"
+                    else -> "AI Estimate • ${if (number.isBlank()) OldPrices.AI_GUESS_NOTE else OldPrices.NO_LOWES_PRICE}"
                     // Hours from one quote's estimate aren't the contractor's own number until he says so in the Price Book
                 }.let { note -> if ((upgrade?.defaultLaborHrs ?: 0.0) <= 0.0 && item.laborHours > 0.0) LaborDefaults.tagNote(note) else note }
             )
@@ -277,7 +276,7 @@ object StoreNumbers {
             number = lineNumber(picked, changes.links) ?: number
             if (changes.renumbered.isEmpty()) save = changes.save.filter { it.unitCost > 0.0 }
         } else if (ownId.isNotBlank() && priceBook.any { it.lowes_item_number == ownId }) {
-            val changes = refreshed(listOf(PriceLookupResult(ownId, productName(line.itemName), newPrice, found.title, line.unit, null, found.itemNumber)), emptyMap(), priceBook, nowMs)
+            val changes = refreshed(listOf(PriceLookupResult(ownId, productName(line.itemName), newPrice, found.title, line.unit, null, found.itemNumber)), emptyMap(), priceBook, nowMs, picked = true)
             number = changes.renumbered[ownId] ?: number
             save = changes.save
             renumbered = changes.renumbered
@@ -309,8 +308,8 @@ object StoreNumbers {
     /** The Price Book after a price refresh. */
     data class RefreshChanges(val save: List<PriceBookItemEntity>, val renumbered: Map<String, String>)
 
-    /** Puts refreshed prices and newly found numbers on the Price Book items they were looked up for. */
-    fun refreshed(results: List<PriceLookupResult>, asked: Map<String, com.example.data.PriceLookupRequest>, priceBook: List<PriceBookItemEntity>, nowMs: Long): RefreshChanges {
+    /** Puts refreshed prices on the Price Book items they were looked up for. A newly found number only goes on when a person [picked] it. */
+    fun refreshed(results: List<PriceLookupResult>, asked: Map<String, com.example.data.PriceLookupRequest>, priceBook: List<PriceBookItemEntity>, nowMs: Long, picked: Boolean = false): RefreshChanges {
         val renumbered = mutableMapOf<String, String>()
         val save = linkedMapOf<String, PriceBookItemEntity>()
         results.forEach { res ->
@@ -319,7 +318,7 @@ object StoreNumbers {
             val req = asked[askedId]
             val own = priceBook.firstOrNull { PriceBookIdNormalizer.normalize(it.lowes_item_number) == askedId }
             val name = own?.itemName ?: req?.itemName ?: res.itemName
-            val number = res.discoveredLowesItemNumber.takeIf { PriceBookIdNormalizer.isCustomId(askedId) && !isMadeToOrder(name) }.orEmpty()
+            val number = res.discoveredLowesItemNumber.takeIf { picked && PriceBookIdNormalizer.isCustomId(askedId) && !isMadeToOrder(name) }.orEmpty()
             val inBook = PriceBookMatcher.findByNumber(number, priceBook)
             val existing = inBook ?: own
             val id = inBook?.lowes_item_number ?: number.ifBlank { own?.lowes_item_number ?: askedId }

@@ -41,7 +41,7 @@ object OldPrices {
     }
 
     /**
-     * Lines with a [missing] price, and lines still carrying a Price Book price older than its 14 days.
+     * Lines with a [missing] price, ones by the foot at what looks like a whole piece's price, and lines still carrying a Price Book price older than its 14 days.
      * A price typed on the line itself isn't the Price Book's, so the age of the Price Book item doesn't matter for it.
      * [googleMarks] says which prices came from Google and when; those get old after the same 14 days.
      */
@@ -50,6 +50,8 @@ object OldPrices {
         return lines.mapNotNull { line ->
             if (line.unitMaterialCost <= 0.0) {
                 missing(line)
+            } else if (UnitPrice.wholePieceOn(line) != null) {
+                Flag(line, "looks like the price of a whole ${UnitPrice.wholePieceOn(line)}, charged for every ${line.unit}", canLookUp = false)
             } else if (GooglePrices.dateOf(line, googleMarks) != null) {
                 val age = nowMs - GooglePrices.dateOf(line, googleMarks)!!
                 if (age > FRESH_MS) Flag(line, "price from Google is ${age / 86_400_000L} days old") else null

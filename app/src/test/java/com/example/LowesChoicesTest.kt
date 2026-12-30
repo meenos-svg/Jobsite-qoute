@@ -55,7 +55,7 @@ class LowesChoicesTest {
 
     @Test
     fun aDoorWithAHandOnlyGetsThatHand() {
-        assertEquals("957426", look("$door, Left Hand", "957426", left, 0.0, bothHands).lowesItemNumber)
+        assertEquals(listOf("957426"), look("$door, Left Hand", "957426", left, 0.0, bothHands).lowesChoices.map { it.itemNumber })
         val wrong = look("$door, Left Hand", "17630", right, 129.0, bothHands)
         assertNull(wrong.lowesItemNumber)
         assertEquals(listOf("957426"), wrong.lowesChoices.map { it.itemNumber })
@@ -65,7 +65,9 @@ class LowesChoicesTest {
     @Test
     fun aNumberWithNoLowesProofWaitsForATap() {
         val stud = "2-in x 4-in x 96-in Stud"
-        assertEquals("6005", look("2x4x8 stud", "6005", stud, 4.25).lowesItemNumber)
+        val searched = look("2x4x8 stud", "6005", stud, 4.25)
+        assertNull("a search that ran doesn't show the number is real", searched.lowesItemNumber)
+        assertEquals(listOf("6005"), searched.lowesChoices.map { it.itemNumber })
         val unproven = look("2x4x8 stud", "6005", stud, 4.25, sources = emptyList())
         assertNull(unproven.lowesItemNumber)
         assertEquals(listOf("6005" to false), unproven.lowesChoices.map { it.itemNumber to it.confirmed })

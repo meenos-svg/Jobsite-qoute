@@ -581,6 +581,7 @@ fun EstimateTabScreen(
                                     checkNumber = uncheckedNumbers[calcLine.item.id],
                                     onNumberWrong = { viewModel.itemNumberIsWrong(calcLine.item) },
                                     onStillGood = { viewModel.priceStillGood(calcLine.item) },
+                                    onCountByPiece = { viewModel.countByPiece(calcLine.item, it) },
                                     onNumberRight = { viewModel.confirmItemNumber(calcLine.item) },
                                     googlePriceDate = GooglePrices.dateOf(calcLine.item, googlePriceMarks),
                                     onNotDuplicate = { others -> viewModel.markNotDuplicate(calcLine.item, others) },
@@ -2203,6 +2204,7 @@ internal fun EditableLineItemCard(
     onNumberRight: () -> Unit = {},
     onNumberWrong: () -> Unit = {},
     onStillGood: () -> Unit = {},
+    onCountByPiece: (com.example.domain.UnitPrice.Pieces) -> Unit = {},
     onNotDuplicate: (List<EstimateLineItemEntity>) -> Unit = {},
     attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
     onAddPhoto: () -> Unit = {},
@@ -2302,7 +2304,20 @@ internal fun EditableLineItemCard(
 
                     if (isAdmin && item.clientItemNumber != null) CheckNumberRow(item.clientItemNumber.orEmpty(), checkNumber, onNumberRight, onNumberWrong)
 
-                    if (oldPriceDate != null) {
+                    val wholePiece = com.example.domain.UnitPrice.wholePieceOn(item)
+                    if (wholePiece != null) {
+                        Text(
+                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} looks like the price of a whole $wholePiece, but it's charged for every ${item.unit}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("whole_piece_${item.id}")
+                        )
+                        if (isAdmin) com.example.domain.UnitPrice.pieces(item).forEach { p ->
+                            OutlinedButton(onClick = { onCountByPiece(p) }, modifier = Modifier.testTag("by_piece_${p.size}_${item.id}")) {
+                                Text("Make it ${p.count} ${p.unit}s, ${p.size}: ${EstimateCalculator.formatCurrency(p.count * item.unitMaterialCost)}")
+                            }
+                        }
+                    } else if (oldPriceDate != null) {
                         Text(
                             text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from ${if (googlePriceDate != null) "Google, " else ""}${shortDate(oldPriceDate)}, more than 14 days ago. Check it again.",
                             style = MaterialTheme.typography.bodySmall,
@@ -2325,7 +2340,7 @@ internal fun EditableLineItemCard(
                             modifier = Modifier.testTag("not_lowes_price_${item.id}")
                         )
                     }
-                    if (isAdmin && item.unitMaterialCost > 0.0 && (oldPriceDate != null || googlePriceDate != null || priceNotFromLowes != null)) {
+                    if (isAdmin && wholePiece == null && item.unitMaterialCost > 0.0 && (oldPriceDate != null || googlePriceDate != null || priceNotFromLowes != null)) {
                         OutlinedButton(onClick = onStillGood, modifier = Modifier.testTag("price_still_good_${item.id}")) {
                             Text("${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is still good")
                         }

@@ -180,6 +180,21 @@ class EstimateScreenTest {
         rule.onNodeWithTag("whole_price_2").assertDoesNotExist()
     }
 
+    @Test
+    fun aBoardsPriceByTheFootTurnsIntoBoardsWithATap() {
+        start()
+        runBlocking { repo.updateLineItem(repo.getLineItemsSnapshot(1).first { it.id == 2L }.copy(itemName = "MDF Baseboard", unit = "ln ft", qty = 77.0, unitMaterialCost = 8.48)) }
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.lineItems.any { it.unitMaterialCost == 8.48 } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("line_needs_2", useUnmergedTree = true).performScrollTo().assertTextContains("whole board's price", substring = true)
+        rule.onNodeWithText("MDF Baseboard").performClick()
+        picture("quote-whole-board")
+        rule.onNodeWithTag("by_piece_12-ft_2").performScrollTo().performClick()
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.lineItems.any { it.unit == "board" && it.qty == 7.0 } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("whole_piece_2").assertDoesNotExist()
+    }
+
     /** Menus and pages open in their own window, so they get their own picture. */
     private fun popupPicture(name: String) {
         val dir = System.getenv("SCREEN_DIR") ?: return
