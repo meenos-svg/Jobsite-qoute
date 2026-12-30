@@ -1332,6 +1332,13 @@ data class CloudLaborEntry(
         updatedAt = clientUpdatedAtMs.takeIf { it > 0L } ?: updatedAt?.toDate()?.time ?: startedAtMs
     )
 
+    /**
+     * Whether this replaces what's on the phone. Nothing puts a finished punch back on the clock, so a clock-out always
+     * counts, even when the phone it came from has its time set behind this one.
+     */
+    fun replaces(local: LaborEntryEntity?): Boolean =
+        local == null || clientUpdatedAtMs > local.updatedAt || (local.isRunning && endedAtMs > 0L)
+
     companion object {
         private fun common(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> = mapOf(
             "updatedByUid" to updatedByUid.clampStr(128),
@@ -1354,8 +1361,10 @@ data class CloudLaborEntry(
                 "createdAt" to FieldValue.serverTimestamp()
             ) + (if (e.breakMinutes > 0) mapOf("breakMinutes" to e.breakMinutes.coerceIn(0, 720).toLong()) else emptyMap())
 
+        // A punch still running here says nothing about its end. The worker may have clocked out on their own phone a
+        // moment ago, and sending 0 would put them back on the clock.
         fun updateMap(updatedByUid: String, e: LaborEntryEntity): Map<String, Any> =
-            common(updatedByUid, e) + mapOf(
+            (if (e.isRunning) common(updatedByUid, e) - "endedAtMs" else common(updatedByUid, e)) + mapOf(
                 "breakMinutes" to (if (e.breakMinutes > 0) e.breakMinutes.coerceIn(0, 720).toLong() else FieldValue.delete())
             )
     }

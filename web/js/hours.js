@@ -54,6 +54,39 @@ export function weekHours(entries, startMs, jobTitle) {
   }).sort((a, b) => byText(a.name, b.name));
 }
 
+/** Midnight `days` away from the day holding ms. */
+export function dayStart(ms, days = 0) {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+}
+
+/**
+ * Who worked a day, whoever is on the clock first, with a running clock counted up to now. Punches go with the day they
+ * started, and today also has any clock left running from before, since somebody has to fix it.
+ */
+export function dayHours(entries, startMs, nowMs) {
+  const next = dayStart(startMs, 1);
+  const isToday = nowMs >= startMs && nowMs < next;
+  const open = (l) => !(l.endedAtMs > 0);
+  const mine = entries.filter((l) => (l.startedAtMs >= startMs && l.startedAtMs < next) || (isToday && open(l) && l.startedAtMs < startMs));
+  return [...groupBy(mine, (l) => l.workerUid)].map(([uid, list]) => {
+    const sorted = [...list].sort((a, b) => a.startedAtMs - b.startedAtMs);
+    return {
+      uid, name: sorted[sorted.length - 1].workerName || 'Crew', entries: sorted, running: sorted.filter(open).pop() || null,
+      total: sorted.reduce((a, l) => a + laborHours(l, nowMs), 0),
+    };
+  }).sort((a, b) => !a.running - !b.running || byText(a.name, b.name));
+}
+
+/** What the day chart covers: 6 AM to 6 PM, or wider on the hour when somebody worked outside that. */
+export function dayWindow(day, startMs, nowMs) {
+  const next = dayStart(startMs, 1);
+  const all = day.flatMap((w) => w.entries);
+  const first = Math.max(startMs, Math.min(startMs + 6 * HOUR_MS, ...all.map((l) => l.startedAtMs)));
+  const last = Math.min(next, Math.max(startMs + 18 * HOUR_MS, ...all.map((l) => (l.endedAtMs > 0 ? l.endedAtMs : nowMs))));
+  return { from: startMs + Math.floor((first - startMs) / HOUR_MS) * HOUR_MS, to: Math.min(next, startMs + Math.ceil((last - startMs) / HOUR_MS) * HOUR_MS) };
+}
+
 /** A leading = + - @ would run as a formula in Excel, so it gets an apostrophe. */
 function csvCell(raw) {
   const v = /^[=+\-@]/.test(String(raw)) ? `'${raw}` : String(raw);

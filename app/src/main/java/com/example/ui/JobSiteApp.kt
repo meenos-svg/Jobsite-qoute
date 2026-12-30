@@ -659,6 +659,7 @@ fun JobSiteApp(
                                     onEditPunch = { punchEditing = it },
                                     clockPunches = state.cloudSyncState.clockPunches,
                                     quotedHours = quotedHours,
+                                    isOnline = state.priceBookSync.isOnline,
                                     onNotify = { viewModel.notifyMessage(it) },
                                     onDismiss = { showWorkerHours = false }
                                 )

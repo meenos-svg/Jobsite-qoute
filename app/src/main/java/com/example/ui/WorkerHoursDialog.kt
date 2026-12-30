@@ -69,7 +69,7 @@ data class HoursWorker(val uid: String, val name: String)
 
 private fun EstimateEntity.hoursTitle() = projectTitle.ifBlank { jobAddress.ifBlank { "Job" } }
 
-/** Everyone's hours for a week by worker and job (crew see only their own). Admins can add hours for someone else. */
+/** Everyone's hours, as a live chart of the day or a week by worker and job (crew see only their own). Admins can add hours for someone else. */
 @Composable
 fun WorkerHoursDialog(
     entries: List<LaborEntryEntity>,
@@ -84,10 +84,12 @@ fun WorkerHoursDialog(
     clockPunches: List<CloudClockPunch>,
     /** Labor hours in each job's quote, approved change orders included. */
     quotedHours: Map<Long, Double>,
+    isOnline: Boolean,
     onNotify: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var byWeek by rememberSaveable { mutableStateOf(false) }
     var weeksAway by rememberSaveable { mutableIntStateOf(0) }
     var adding by rememberSaveable { mutableStateOf(false) }
     val now = remember { System.currentTimeMillis() }
@@ -97,6 +99,12 @@ fun WorkerHoursDialog(
     val week = remember(visible, weekStart, titles) { WorkerHours.week(visible, weekStart, { titles[it] ?: "Job" }) }
     val dayFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
     val label = "${dayFmt.format(Date(weekStart))} to ${dayFmt.format(Date(WorkerHours.dayStarts(weekStart)[6]))}"
+
+    // Nothing is said about a punch older than the records on the phone
+    val notesFor = { e: LaborEntryEntity ->
+        val oldest = clockPunches.lastOrNull()?.atMs.takeIf { clockPunches.size >= CloudClockPunch.LIMIT } ?: 0L
+        if (clockPunches.isEmpty() || e.startedAt < oldest) emptyList() else WorkerHours.punchNotes(e, clockPunches)
+    }
 
     if (adding) {
         AddWorkerHoursDialog(
@@ -120,61 +128,70 @@ fun WorkerHoursDialog(
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if (isAdmin) "Worker hours" else "My hours", style = MaterialTheme.typography.titleLarge)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { weeksAway-- }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Week before")
-                    }
-                    Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { weeksAway++ }, enabled = weeksAway < 0) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Week after")
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !byWeek, onClick = { byWeek = false }, label = { Text("Day") }, modifier = Modifier.testTag("hours_by_day"))
+                    FilterChip(selected = byWeek, onClick = { byWeek = true }, label = { Text("Week") }, modifier = Modifier.testTag("hours_by_week"))
                 }
-                if (isAdmin) {
-                    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
-                        Text("Add hours for a worker")
-                    }
-                }
-                if (week.isEmpty()) Text("No hours this week.", style = MaterialTheme.typography.bodyMedium)
-                week.forEach {
-                    WorkerSection(
-                        it, canEdit = { e -> isAdmin || e.workerUid == myUid }, onEditPunch = onEditPunch,
-                        // Nothing is said about a punch older than the records on the phone
-                        notesFor = { e ->
-                            val oldest = clockPunches.lastOrNull()?.atMs.takeIf { clockPunches.size >= CloudClockPunch.LIMIT } ?: 0L
-                            if (clockPunches.isEmpty() || e.startedAt < oldest) emptyList() else WorkerHours.punchNotes(e, clockPunches)
-                        },
-                        onMap = { lat, lng ->
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng"))) }
-                                .onFailure { onNotify("No app available to open the map.") }
-                        }
-                    )
-                }
-                if (week.any { it.jobs.isNotEmpty() }) {
-                    HorizontalDivider()
-                    HoursRow("All hours", week.sumOf { it.total }, bold = true)
+                if (!byWeek) {
+                    DayHours(visible, { titles[it] ?: "Job" }, isOnline, { e -> notesFor(e).filter { it.warn }.map { it.text } }, onEditPunch)
                     if (isAdmin) {
-                        Text("By job, against the quote", style = MaterialTheme.typography.titleSmall)
-                        WorkerHours.byJob(week, entries, quotedHours, estimates.filter(WorkerHours::isTimeAndMaterial).map { it.id }.toSet()).forEach { j ->
-                            HoursRow(j.jobTitle, j.thisWeek)
-                            val over = j.soFar - j.quoted
-                            Text(
-                                when {
-                                    j.timeAndMaterial -> "${formatHours(j.soFar)} h so far, time and material"
-                                    j.quoted <= 0.0 -> "${formatHours(j.soFar)} h so far, no hours in the quote"
-                                    over > 0.0 -> "${formatHours(j.soFar)} h so far, ${formatHours(over)} over the ${formatHours(j.quoted)} quoted"
-                                    else -> "${formatHours(j.soFar)} h so far of ${formatHours(j.quoted)} quoted"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (j.quoted > 0.0 && over > 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
+                            Text("Add hours for a worker")
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            shareHours(context, WorkerHours.csv(week, weekStart), label, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(weekStart)), onNotify)
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("share_worker_hours")
-                    ) { Text("Share as a spreadsheet") }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { weeksAway-- }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Week before")
+                        }
+                        Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { weeksAway++ }, enabled = weeksAway < 0) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Week after")
+                        }
+                    }
+                    if (isAdmin) {
+                        Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
+                            Text("Add hours for a worker")
+                        }
+                    }
+                    if (week.isEmpty()) Text("No hours this week.", style = MaterialTheme.typography.bodyMedium)
+                    week.forEach {
+                        WorkerSection(
+                            it, canEdit = { e -> isAdmin || e.workerUid == myUid }, onEditPunch = onEditPunch,
+                            notesFor = notesFor,
+                            onMap = { lat, lng ->
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng"))) }
+                                    .onFailure { onNotify("No app available to open the map.") }
+                            }
+                        )
+                    }
+                    if (week.any { it.jobs.isNotEmpty() }) {
+                        HorizontalDivider()
+                        HoursRow("All hours", week.sumOf { it.total }, bold = true)
+                        if (isAdmin) {
+                            Text("By job, against the quote", style = MaterialTheme.typography.titleSmall)
+                            WorkerHours.byJob(week, entries, quotedHours, estimates.filter(WorkerHours::isTimeAndMaterial).map { it.id }.toSet()).forEach { j ->
+                                HoursRow(j.jobTitle, j.thisWeek)
+                                val over = j.soFar - j.quoted
+                                Text(
+                                    when {
+                                        j.timeAndMaterial -> "${formatHours(j.soFar)} h so far, time and material"
+                                        j.quoted <= 0.0 -> "${formatHours(j.soFar)} h so far, no hours in the quote"
+                                        over > 0.0 -> "${formatHours(j.soFar)} h so far, ${formatHours(over)} over the ${formatHours(j.quoted)} quoted"
+                                        else -> "${formatHours(j.soFar)} h so far of ${formatHours(j.quoted)} quoted"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (j.quoted > 0.0 && over > 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                shareHours(context, WorkerHours.csv(week, weekStart), label, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(weekStart)), onNotify)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("share_worker_hours")
+                        ) { Text("Share as a spreadsheet") }
+                    }
                 }
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }
             }

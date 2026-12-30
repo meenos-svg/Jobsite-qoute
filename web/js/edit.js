@@ -218,6 +218,8 @@ export function makeWriter(db, ctx) {
 
     async saveLabor(entry, fields) {
       const patch = { ...fields, note: fields.note.slice(0, 500), clientUpdatedAtMs: Date.now() };
+      // Still running: leave the end alone, or a clock-out that just came in from their phone would be undone
+      if (!(patch.endedAtMs > 0)) delete patch.endedAtMs;
       await updateDoc(doc(db, ...companyPath(), 'laborEntries', entry._id), {
         ...patch, breakMinutes: patch.breakMinutes > 0 ? patch.breakMinutes : deleteField(), ...actor(),
       });

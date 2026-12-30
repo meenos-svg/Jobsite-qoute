@@ -35,6 +35,24 @@ class WorkerHoursTest {
         assertEquals(week, WorkerHours.weekStart(at(1, 5, 9, year = 2027), weeks = -1, zone = zone))
     }
 
+    /** Same numbers as the web copy's test in web/test/hours.test.mjs. */
+    @Test
+    fun aDayHasWhoIsOnTheClockFirstAndClocksLeftRunningFromBefore() {
+        val day = at(12, 29, 0)
+        val now = at(12, 29, 13)
+        fun open(uid: String, name: String, start: Long) = LaborEntryEntity(estimateId = 1, workerUid = uid, workerName = name, startedAt = start)
+        val all = listOf(
+            punch("a", "Ann", 1, at(12, 29, 7), 3.0), punch("m", "Mike", 1, at(12, 29, 5, 30), 4.0, lunch = 30), open("m", "Mike", at(12, 29, 10)),
+            open("z", "Zed", at(12, 28, 7)), punch("a", "Ann", 1, at(12, 28, 7), 8.0)
+        )
+        val today = WorkerHours.day(all, day, now, zone)
+        assertEquals(listOf(Triple("Mike", 6.5, true), Triple("Zed", 24.0, true), Triple("Ann", 3.0, false)), today.map { Triple(it.name, it.total, it.running != null) })
+        assertEquals(day..at(12, 29, 18), WorkerHours.dayWindow(today, day, now, zone))
+        assertEquals(at(12, 29, 5)..at(12, 29, 18), WorkerHours.dayWindow(today.filter { it.name != "Zed" }, day, now, zone))
+        // Yesterday has the clock that started then, and not today's
+        assertEquals(listOf("Zed" to 1, "Ann" to 1), WorkerHours.day(all, WorkerHours.dayStart(day, -1, zone), now, zone).map { it.name to it.entries.size })
+    }
+
     @Test
     fun addsUpByWorkerJobAndDay() {
         val entries = listOf(

@@ -4,7 +4,7 @@ import {
   getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
-  getFirestore, doc, getDoc, collection, getDocs,
+  getFirestore, doc, getDoc, collection, getDocs, onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig, FIRESTORE_DB_ID } from './config.js';
 import { makeWriter, WEB_STATUSES, joinCompanyWithInvite } from './edit.js';
@@ -12,7 +12,7 @@ import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, materialBalance, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
   D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice, itemNumberToSave,
 } from './calc.js';
-import { weekStart, dayStarts, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, isTimeAndMaterial, ADDED_NOTE } from './hours.js';
+import { weekStart, dayStart, dayStarts, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, isTimeAndMaterial, ADDED_NOTE } from './hours.js';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -65,6 +65,48 @@ async function safeList(path, label, adminOnly = false) {
   }
 }
 
+// ---------------- live hours ----------------
+let liveStops = [];
+let liveRun = 0;
+function stopLive() { liveRun += 1; liveStops.forEach((stop) => stop()); liveStops = []; }
+const onHoursPage = () => S.loaded && !!S.companyId && location.hash.startsWith('#/hours');
+
+/** Like safeList, but it keeps S[key] current: clock-ins and fixes show up without a refresh. */
+function liveList(key, name, label, adminOnly = false) {
+  const run = liveRun;
+  return new Promise((done) => {
+    liveStops.push(onSnapshot(collection(db, 'companies', S.companyId, name), async (snap) => {
+      if (run !== liveRun) return;
+      S[key] = snap.docs.map((d) => ({ _id: d.id, ...d.data() }));
+      done();
+      if (!S.loaded) return;
+      if (key === 'labor') await loadNewJobs(run);
+      if (run === liveRun && onHoursPage()) render();
+    }, (err) => {
+      if (run !== liveRun) return;
+      const text = `${label}: ${friendlyError(err)}`;
+      if (!adminOnly && !S.warnings.includes(text)) S.warnings.push(text);
+      done();
+      if (onHoursPage()) render();
+    }));
+  });
+}
+
+/** The crew can start a job from the clock page. Get it when their punch shows up, so it has a name here. */
+const askedJobs = new Set();
+async function loadNewJobs(run) {
+  const ids = [...new Set(S.labor.map((l) => l.estimateLocalId))].filter((id) => !askedJobs.has(id) && !S.estimates.some((e) => e.localId === id));
+  await Promise.all(ids.map(async (id) => {
+    askedJobs.add(id);
+    try {
+      const snap = await getDoc(doc(db, 'companies', S.companyId, 'estimates', `est_${id}`));
+      if (run !== liveRun || !snap.exists() || S.estimates.some((e) => e.localId === id)) return;
+      S.lineItems[id] = S.lineItems[id] || [];
+      S.estimates = [...S.estimates, { _id: snap.id, ...snap.data() }];
+    } catch (err) { askedJobs.delete(id); console.warn(err); }
+  }));
+}
+
 function friendlyError(err) {
   const code = err?.code || '';
   if (code.includes('permission-denied')) {
@@ -77,6 +119,7 @@ function friendlyError(err) {
 // ---------------- data ----------------
 async function loadAll() {
   S.loaded = false; S.loadError = ''; S.warnings = []; S.needsJoin = false;
+  stopLive(); askedJobs.clear(); S.labor = []; S.punches = [];
   render();
   try {
     const profSnap = await getDoc(doc(db, 'users', S.user.uid));
@@ -92,22 +135,22 @@ async function loadAll() {
     S.company = compSnap.exists() ? compSnap.data() : {};
     S.settings = settingsFromCompany(S.company);
 
-    const [members, clients, estimates, receipts, changeOrders, labor, invoices, billing, events, punches] = await Promise.all([
+    const [members, clients, estimates, receipts, changeOrders, invoices, billing, events] = await Promise.all([
       safeList(['companies', cid, 'members'], 'Team'),
       safeList(['companies', cid, 'clients'], 'Clients'),
       safeList(['companies', cid, 'estimates'], 'Estimates'),
       safeList(['companies', cid, 'receipts'], 'Receipts'),
       safeList(['companies', cid, 'changeOrders'], 'Change orders'),
-      safeList(['companies', cid, 'laborEntries'], 'Labor hours'),
       S.isAdmin ? safeList(['companies', cid, 'invoices'], 'Invoices', true) : [],
       S.isAdmin ? safeList(['companies', cid, 'billing'], 'Billing', true) : [],
       safeList(['companies', cid, 'calendarEvents'], 'Calendar'),
-      S.isAdmin ? safeList(['companies', cid, 'clockPunches'], 'Clock-in locations') : [],
+      liveList('labor', 'laborEntries', 'Labor hours'),
+      S.isAdmin ? liveList('punches', 'clockPunches', 'Clock-in locations') : null,
     ]);
     S.members = members;
     S.clients = clients.filter((c) => c.localId >= 1);
     S.estimates = estimates.filter((e) => e.localId >= 1);
-    S.receipts = receipts; S.changeOrders = changeOrders; S.labor = labor; S.invoices = invoices; S.events = events; S.punches = punches;
+    S.receipts = receipts; S.changeOrders = changeOrders; S.invoices = invoices; S.events = events;
     S.billing = {}; S.crewCostPerHour = 0;
     billing.forEach((b) => {
       if (b._id === 'settings') S.crewCostPerHour = Number(b.crewCostPerHour) || 0;
@@ -609,8 +652,46 @@ function jobHoursRow(id, thisWeek) {
     <td class="num ${quoted > 0 && left < 0 ? 'neg' : ''}">${quoted > 0 ? (left < 0 ? `${(-left).toFixed(2)} over` : left.toFixed(2)) : ''}</td></tr>`;
 }
 
+/** The day in the address, or today on this week's page. Null on another week until a day is picked. */
+function hoursDay(params, weekMs) {
+  const picked = Date.parse(`${params.get('day') || ''}T12:00`);
+  if (Number.isFinite(picked)) return dayStart(picked);
+  return weekStart(Date.now()) === weekMs ? dayStart(Date.now()) : null;
+}
+const dayLink = (ms) => `#/hours?week=${dayKey(weekStart(ms))}&day=${dayKey(ms)}`;
+
+/** Everybody's punches across one day, as bars. A running one ends at now. */
+function dayChartHtml(start) {
+  const now = Date.now();
+  const today = dayStart(now);
+  const day = dayHours(visibleLabor(), start, now);
+  const { from, to } = dayWindow(day, start, now);
+  const at = (ms) => Math.min(100, Math.max(0, ((ms - from) / (to - from)) * 100));
+  const step = to - from > 15 * 3600000 ? 6 : 3;
+  const marks = [];
+  for (let ms = from; ms <= to; ms += step * 3600000) marks.push(ms);
+  const fix = (l) => (S.isAdmin ? `data-hours-action="edit" data-id="${esc(l._id)}"` : 'disabled');
+  const span = (l) => `${l.startedAtMs < start ? `${shortDay(l.startedAtMs)}, ` : ''}${clockTime(l.startedAtMs)} to ${l.endedAtMs > 0 ? clockTime(l.endedAtMs) : 'now'}`;
+  const onNow = day.filter((w) => w.running).length;
+  return `<div class="card no-print" id="dayChart">
+    <div class="row"><h2 class="grow" style="margin:0">${start === today ? 'Today, ' : ''}${new Date(start).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
+      <a class="btn ghost" href="${dayLink(dayStart(start, -1))}" aria-label="Day before">‹</a>
+      ${start < today ? `<a class="btn ghost" href="${dayLink(dayStart(start, 1))}" aria-label="Day after">›</a>` : ''}</div>
+    <p class="small muted" style="margin:4px 0 12px">${start === today ? `<strong>${onNow ? `${onNow} on the clock now.` : 'Nobody is on the clock.'}</strong> ${navigator.onLine ? 'Clock-ins show up here on their own.' : 'No internet. This is what the page had last.'}` : ''}
+      ${S.isAdmin && day.length ? 'Click any time to fix it.' : ''}</p>
+    ${day.length ? `<div class="day-row"><span></span><div class="day-marks">${marks.map((ms) => `<span ${ms === to ? 'class="end"' : ''} style="left:${at(ms)}%">${new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric' })}</span>`).join('')}</div><span></span></div>
+    ${day.map((w) => `<div class="day-row"><strong>${esc(w.name)}</strong>
+      <div class="day-track">${w.entries.map((l) => `<button class="day-bar ${l.endedAtMs > 0 ? '' : 'on'}" ${fix(l)} title="${esc(`${jobName(l.estimateLocalId)}, ${span(l)}`)}" aria-label="${esc(`${w.name}, ${jobName(l.estimateLocalId)}, ${span(l)}`)}"
+        style="left:${at(l.startedAtMs)}%;width:calc(${at(l.endedAtMs > 0 ? l.endedAtMs : now) - at(l.startedAtMs)}% - 2px)"></button>`).join('')}</div>
+      <span class="num"><strong>${w.total.toFixed(2)} h</strong></span>
+      <div class="day-list">${w.entries.map((l) => `<button class="day-punch" ${fix(l)}><span class="day-dot ${l.endedAtMs > 0 ? '' : 'on'}"></span>${span(l)}${l.breakMinutes ? `, ${l.breakMinutes} min lunch` : ''} <span class="muted">${esc(jobName(l.estimateLocalId))}</span>${
+        l.startedAtMs < start ? '<span class="neg">⚠ Still on from before today. Did they forget to clock out?</span>' : ''}</button>`).join('')}</div></div>`).join('')}`
+    : `<div class="muted">${start === today ? 'No hours yet today.' : 'No hours this day.'}</div>`}</div>`;
+}
+
 function renderHours(params) {
   const start = hoursWeek(params);
+  const dayShown = hoursDay(params, start);
   const days = dayStarts(start);
   const week = weekHours(visibleLabor(), start, jobName);
   const h = (v) => (v > 0 ? v.toFixed(2) : '<span class="muted">0</span>');
@@ -635,8 +716,9 @@ function renderHours(params) {
       ${total ? '<button class="ghost" data-hours-action="csv">Download spreadsheet</button><button class="ghost" data-hours-action="print">Print</button>' : ''}
       ${S.isAdmin ? '<button class="ghost" data-hours-action="link">Copy the crew\'s clock-in link</button>' : ''}
     </div>
+    ${dayShown == null ? '' : dayChartHtml(dayShown)}
     <div class="card" style="padding:4px 8px;overflow-x:auto">
-      ${week.length ? `<table><thead><tr><th>Worker and job</th>${days.slice(0, 7).map((d) => `<th class="num">${new Date(d).toLocaleDateString('en-US', { weekday: 'short' })} ${new Date(d).getDate()}</th>`).join('')}<th class="num">Total</th></tr></thead>
+      ${week.length ? `<table><thead><tr><th>Worker and job</th>${days.slice(0, 7).map((d) => `<th class="num"><a href="${dayLink(d)}">${new Date(d).toLocaleDateString('en-US', { weekday: 'short' })} ${new Date(d).getDate()}</a></th>`).join('')}<th class="num">Total</th></tr></thead>
         <tbody>${rows}<tr><td><strong>All hours</strong></td><td colspan="7"></td><td class="num"><strong>${total.toFixed(2)}</strong></td></tr></tbody></table>`
         : '<div class="center muted">No hours this week.</div>'}
     </div>
@@ -682,9 +764,11 @@ function addHoursForm() {
       const span = typedSpan(new Date(`${v.day}T00:00`).getTime(), Number(v.hours), Date.now());
       if (!span) throw new Error('Check the day and hours. The day has to have had that many hours already.');
       const w = known.get(typed.toLowerCase()) || { uid: workerIdForName(typed), name: typed };
-      S.labor = [...S.labor, await writer.addLabor({
+      const added = await writer.addLabor({
         workerUid: w.uid, workerName: w.name, estimateLocalId: Number(v.job), startedAtMs: span.start, endedAtMs: span.end, note: v.note.trim() || ADDED_NOTE,
-      })];
+      });
+      // It has usually shown up on its own by now
+      if (!S.labor.some((l) => l._id === added._id)) S.labor = [...S.labor, added];
       render(); toast(`Hours added for ${w.name}.`);
     },
   });
@@ -692,10 +776,11 @@ function addHoursForm() {
 
 function editPunchForm(l) {
   const local = (ms) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
-  const done = l.endedAtMs > 0;
+  const opened = l.endedAtMs || 0;
+  const done = opened > 0;
   openForm({
     title: `Fix hours for ${l.workerName || 'Crew'}`,
-    intro: done ? '' : 'Still on the clock. Leave the end empty to keep it running.',
+    intro: done ? '' : 'Still on the clock. Leave the end empty to keep it running, or put one in if they forgot to clock out.',
     fields: [
       { name: 'job', label: 'Job', type: 'select', options: jobOptions(l.estimateLocalId), value: l.estimateLocalId },
       { name: 'start', label: 'Start', type: 'datetime-local', value: local(l.startedAtMs) },
@@ -716,6 +801,9 @@ function editPunchForm(l) {
       // The boxes only hold minutes, so a time that wasn't touched keeps its seconds
       const ms = (typed, before) => (typed === (before > 0 ? local(before) : '') ? before : new Date(typed).getTime());
       const startedAtMs = ms(v.start, l.startedAtMs);
+      const latest = S.labor.find((x) => x._id === l._id);
+      if (!latest) throw new Error('These hours were deleted while this was open.');
+      if ((latest.endedAtMs || 0) !== opened) throw new Error(`Not saved. ${done ? 'The end time was changed' : `${l.workerName || 'They'} clocked out at ${clockTime(latest.endedAtMs)}`} while this was open. Close this and open it again.`);
       const endedAtMs = v.end ? ms(v.end, l.endedAtMs) : 0;
       const breakMinutes = Math.round(Number(v.lunch) || 0);
       if (!startedAtMs || startedAtMs > Date.now()) throw new Error('Check the start time.');
@@ -723,7 +811,7 @@ function editPunchForm(l) {
       if (endedAtMs && (endedAtMs <= startedAtMs || endedAtMs > Date.now() + 60000)) throw new Error('The end has to be after the start, and not in the future.');
       if (endedAtMs - startedAtMs > 86400000) throw new Error('That\'s longer than 24 hours. Split it in two.');
       if (breakMinutes > 720 || (endedAtMs && breakMinutes * 60000 >= endedAtMs - startedAtMs)) throw new Error('Lunch is longer than the hours worked.');
-      Object.assign(l, await writer.saveLabor(l, { estimateLocalId: Number(v.job), startedAtMs, endedAtMs, breakMinutes, note: v.note.trim() }));
+      Object.assign(latest, await writer.saveLabor(l, { estimateLocalId: Number(v.job), startedAtMs, endedAtMs, breakMinutes, note: v.note.trim() }));
       render(); toast('Hours saved.');
     },
   });
@@ -1179,9 +1267,12 @@ $app.addEventListener('change', (ev) => {
 document.getElementById('signOutBtn').addEventListener('click', () => signOut(auth));
 document.getElementById('refreshBtn').addEventListener('click', () => loadAll());
 window.addEventListener('hashchange', render);
+// Moves the running bars along
+setInterval(() => { if (onHoursPage() && !document.hidden) render(); }, 60000);
+['online', 'offline'].forEach((name) => window.addEventListener(name, () => { if (onHoursPage()) render(); }));
 
 onAuthStateChanged(auth, (user) => {
   S.user = user;
   if (user) loadAll();
-  else { Object.assign(S, { profile: null, companyId: '', company: null, isAdmin: false, loaded: false }); render(); }
+  else { stopLive(); Object.assign(S, { profile: null, companyId: '', company: null, isAdmin: false, loaded: false }); render(); }
 });

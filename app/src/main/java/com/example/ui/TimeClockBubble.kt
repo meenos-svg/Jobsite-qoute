@@ -304,7 +304,7 @@ fun TimeClockDialog(
                 }
 
                 OutlinedButton(onClick = onShowHours, modifier = Modifier.fillMaxWidth().testTag("clock_worker_hours")) {
-                    Text(if (seesEveryone) "Worker hours by week" else "My hours by week")
+                    Text(if (seesEveryone) "Who's on the clock, and hours" else "My hours")
                 }
 
                 HorizontalDivider()
@@ -657,7 +657,8 @@ fun ClockOutWrapUpDialog(
                 editStart = false
             },
             onDelete = null,
-            onDismiss = { editStart = false }
+            onDismiss = { editStart = false },
+            canClockOut = false
         )
     }
     if (askSkip) {
@@ -692,7 +693,7 @@ private fun LunchCheckbox(selected: Int, onSelect: (Int) -> Unit) {
 
 /**
  * Fix a punch (wrong clock-in/out, lunch) or add a whole missed one. [entry] null = new punch.
- * A running punch can only have its start time and break changed.
+ * A running punch keeps running unless [canClockOut] and a clock-out time is put in, for somebody who forgot.
  */
 @Composable
 fun PunchEditDialog(
@@ -700,7 +701,8 @@ fun PunchEditDialog(
     jobTitle: String,
     onSave: (startMs: Long, endMs: Long?, breakMinutes: Int, note: String) -> Unit,
     onDelete: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    canClockOut: Boolean = true
 ) {
     val now = remember { System.currentTimeMillis() }
     val initialStart = entry?.startedAt ?: (now - 8L * 3_600_000L)
@@ -714,7 +716,8 @@ fun PunchEditDialog(
     }
     var note by remember { mutableStateOf(entry?.note ?: "") }
     var confirmDelete by remember { mutableStateOf(false) }
-    val running = entry?.isRunning == true
+    var clockingOut by remember { mutableStateOf(false) }
+    val running = entry?.isRunning == true && !clockingOut
 
     val startMs = CalendarPlanner.jobStartLocalMs(startDate, startMin / 60, startMin % 60)
     val endMs = if (running) null else CalendarPlanner.jobStartLocalMs(endDate, endMin / 60, endMin % 60)
@@ -740,7 +743,10 @@ fun PunchEditDialog(
                 DateTimeButtons(startDate, startMin, { startDate = it }, { startMin = it })
                 Text("Clocked out", style = MaterialTheme.typography.labelLarge)
                 if (running) {
-                    Text("Still on the clock — clock out to finish this punch.", style = MaterialTheme.typography.bodySmall)
+                    Text("Still on the clock.", style = MaterialTheme.typography.bodySmall)
+                    if (canClockOut) {
+                        OutlinedButton(onClick = { clockingOut = true }, modifier = Modifier.testTag("punch_clock_out")) { Text("Forgot to clock out? Set the time") }
+                    }
                 } else {
                     DateTimeButtons(endDate, endMin, { endDate = it }, { endMin = it })
                 }

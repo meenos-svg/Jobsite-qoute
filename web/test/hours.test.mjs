@@ -2,7 +2,7 @@
 process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { weekStart, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob } from '../js/hours.js';
+import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob } from '../js/hours.js';
 
 const HOUR = 3600000;
 const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
@@ -29,6 +29,20 @@ test('hours add up by worker, job and day', () => {
 test('a week with a clock change keeps its days', () => {
   const w = weekHours([punch('a', 'Mike', 1, at(3, 9, 0, 15), 2), punch('a', 'Mike', 1, at(3, 14, 23), 1)], at(3, 8, 0), title);
   assert.deepEqual(w[0].jobs[0].days, [0, 2, 0, 0, 0, 0, 1]);
+});
+
+test('a day has who is on the clock first, and clocks left running from before', () => {
+  const day = at(12, 29, 0);
+  const now = at(12, 29, 13);
+  const open = (uid, name, start) => ({ ...punch(uid, name, 1, start, 0), endedAtMs: 0 });
+  const all = [punch('a', 'Ann', 1, at(12, 29, 7), 3), punch('m', 'Mike', 1, at(12, 29, 5, 30), 4, 30), open('m', 'Mike', at(12, 29, 10)),
+    open('z', 'Zed', at(12, 28, 7)), punch('a', 'Ann', 1, at(12, 28, 7), 8)];
+  const today = dayHours(all, day, now);
+  assert.deepEqual(today.map((w) => [w.name, w.total, !!w.running]), [['Mike', 6.5, true], ['Zed', 24, true], ['Ann', 3, false]]);
+  assert.deepEqual(dayWindow(today, day, now), { from: day, to: at(12, 29, 18) });
+  assert.deepEqual(dayWindow(today.filter((w) => w.name !== 'Zed'), day, now), { from: at(12, 29, 5), to: at(12, 29, 18) });
+  // Yesterday has the clock that started then, and not today's
+  assert.deepEqual(dayHours(all, dayStart(day, -1), now).map((w) => [w.name, w.entries.length]), [['Zed', 1], ['Ann', 1]]);
 });
 
 test('the spreadsheet matches the phone app\'s', () => {

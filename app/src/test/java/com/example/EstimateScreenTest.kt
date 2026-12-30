@@ -774,6 +774,32 @@ class EstimateScreenTest {
     }
 
     @Test
+    fun workerHoursOpensOnTodayAndAClockOutBeatsAnOldEdit() {
+        start()
+        val now = System.currentTimeMillis()
+        val open = LaborEntryEntity(id = 21, estimateId = 1, workerUid = "mike", workerName = "Mike Sample", startedAt = now - 3 * 3_600_000L)
+        runBlocking {
+            repo.upsertLaborEntry(open)
+            repo.upsertLaborEntry(open.copy(id = 22, workerUid = "ann", workerName = "Ann Sample", startedAt = now - 4 * 3_600_000L, endedAt = now - 3_600_000L))
+            repo.upsertLaborEntry(open.copy(id = 23, workerUid = "joe", workerName = "Joe Sample", startedAt = now - 27 * 3_600_000L))
+        }
+        goTo("more")
+        rule.onNodeWithTag("more_worker_hours").performClick()
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithText("2 on the clock now").fetchSemanticsNodes().isNotEmpty() }
+        popupPicture("worker-hours-day")
+        // Mike clocks out while the office has the fix box open. Saving it can't put Mike back on the clock
+        val ended = open.copy(endedAt = now, updatedAt = now)
+        runBlocking { repo.upsertLaborEntry(ended) }
+        vm.editLaborEntry(open, open.startedAt - 600_000L, null, 0, "")
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithText("1 on the clock now").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(ended, runBlocking { repo.getLaborEntry(21) })
+        // Joe forgot yesterday, so the office ends it
+        val joe = runBlocking { repo.getLaborEntry(23)!! }
+        vm.editLaborEntry(joe, joe.startedAt, joe.startedAt + 8 * 3_600_000L, 0, "")
+        rule.waitUntil(10_000) { idle(); runBlocking { repo.getLaborEntry(23)!!.endedAt } == joe.startedAt + 8 * 3_600_000L }
+    }
+
+    @Test
     fun sendOpensThePreviewAndBackGoesToTheQuote() {
         start()
         rule.onNodeWithTag("view_proposal_quick_button").performClick()
