@@ -4,6 +4,8 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -420,10 +422,10 @@ private fun HomeNoteDialog(
     val ready = note.isNotBlank() && !busy && (isAdmin || jobId != null)
     // A tap outside doesn't throw away what was typed
     Dialog(onDismissRequest = { if (note.isBlank()) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(0.94f), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Surface(Modifier.fillMaxWidth(0.94f).heightIn(max = tallestDialog()), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (picking) "Which job is it for?" else "Add a note", style = MaterialTheme.typography.titleLarge)
-            if (picking) LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            if (picking) LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
                 item { NewTmJobRow("hub_note_new_tm") { newTmJob = true } }
                 if (isAdmin) item {
                     Text(
@@ -432,7 +434,7 @@ private fun HomeNoteDialog(
                     )
                 }
                 items(jobs, key = { it.estimate.id }) { job -> JobPickRow(job, "hub_note_job_${job.estimate.id}") { jobId = job.estimate.id; picking = false } }
-            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            } else Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     Modifier.fillMaxWidth().clickable { picking = true }.heightIn(min = 48.dp).testTag("hub_note_job"),
                     verticalAlignment = Alignment.CenterVertically

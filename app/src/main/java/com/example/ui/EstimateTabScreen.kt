@@ -1145,7 +1145,7 @@ fun EstimateTabScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
-                    .heightIn(max = 640.dp)
+                    .heightIn(max = tallestDialog(640.dp))
             ) {
                 Column(
                     modifier = Modifier

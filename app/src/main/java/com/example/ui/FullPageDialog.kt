@@ -62,16 +62,16 @@ private fun coverWholeScreen(window: Window, darkIcons: Boolean) {
 /**
  * The most height a pop-up has between the status bar and the bottom of the phone. One that grows with what's in it
  * needs this, or its last buttons run off the phone the same way. It asks the phone, because a pop-up is told the bars
- * are zero tall.
+ * are zero tall. Every dialog with usePlatformDefaultWidth = false needs it. [most] caps it lower on a tall phone.
  */
 @Composable
-internal fun tallestDialog(): Dp {
-    if (Build.VERSION.SDK_INT < 35) return Dp.Unspecified
+internal fun tallestDialog(most: Dp = Dp.Infinity): Dp {
+    if (Build.VERSION.SDK_INT < 35) return most
     val context = LocalContext.current
     val room = remember(context, LocalConfiguration.current) {
         val metrics = context.getSystemService(WindowManager::class.java).currentWindowMetrics
         val bars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         metrics.bounds.height() - bars.top - bars.bottom
     }
-    return with(LocalDensity.current) { room.toDp() }
+    return minOf(most, with(LocalDensity.current) { room.toDp() })
 }
