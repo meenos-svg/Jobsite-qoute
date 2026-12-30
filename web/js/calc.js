@@ -196,6 +196,7 @@ export function computeBilledQty(rawQty, wastePct) {
 const NON_TAXABLE = [
   /\bpermits?\b/, /\bplan review\b/, /\binspection fees?\b/, /\bengineer(ing|'s)?\b/, /\bdumpsters?\b/,
   /\broll[- ]?offs?\b/, /\blandfill\b/, /\btipping fees?\b/, /\bdisposal fees?\b/,
+  /\bexcavator (with|and) (an? )?(operator|laborer)\b/, /\bconcrete cutter\b/,
 ];
 export const isNonTaxable = (name) => NON_TAXABLE.some((r) => r.test(String(name || '').toLowerCase()));
 

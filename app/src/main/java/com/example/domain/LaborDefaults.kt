@@ -52,7 +52,7 @@ object LaborDefaults {
     )
 
     /** Things used up while installing something else. Their time is already in the item they fasten, so they get no labor. */
-    private val CONSUMABLE = Regex("\\b(screws?|nails?|staples?|brads?|bolts?|washers?|nuts?|anchors?|rivets?|blades?|bits?)\\b")
+    private val CONSUMABLE = Regex("\\b(screws?|nails?|staples?|brads?|bolts?|washers?|nuts?|anchors?|rivets?|blades?|bits?|(trash|garbage|contractor|debris) bags?)\\b")
 
     private val KINDS = listOf(
         Kind("fence-panel", Regex("\\bfence panels?\\b|\\bpanels?\\b.*\\bfenc"), { 0.75 }),
