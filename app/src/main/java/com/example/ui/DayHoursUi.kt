@@ -63,7 +63,7 @@ internal fun DayHours(
     jobTitle: (Long) -> String,
     isOnline: Boolean,
     /** What about a punch is worth a question, such as being away from the job. */
-    warningsFor: (LaborEntryEntity) -> List<String>,
+    notesFor: (LaborEntryEntity) -> List<WorkerHours.PunchNote>,
     onEditPunch: (LaborEntryEntity) -> Unit,
     /** When somebody off the clock left for lunch, or null. */
     lunchSince: (WorkerDay) -> Long? = { null },
@@ -110,7 +110,7 @@ internal fun DayHours(
         }
         Text("Tap any time to fix it, or a name to see everything they did.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         HourMarks(window)
-        day.forEach { WorkerDayRow(it, window, dayStart, now, jobTitle, warningsFor, onEditPunch, lunchToday(it)) { onPerson(it.workerUid) } }
+        day.forEach { WorkerDayRow(it, window, dayStart, now, jobTitle, notesFor, onEditPunch, lunchToday(it)) { onPerson(it.workerUid) } }
         HorizontalDivider()
         Row {
             Text("Everybody", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -147,7 +147,7 @@ private fun WorkerDayRow(
     dayStart: Long,
     now: Long,
     jobTitle: (Long) -> String,
-    warningsFor: (LaborEntryEntity) -> List<String>,
+    notesFor: (LaborEntryEntity) -> List<WorkerHours.PunchNote>,
     onEditPunch: (LaborEntryEntity) -> Unit,
     atLunchSince: Long?,
     onPerson: () -> Unit
@@ -189,16 +189,21 @@ private fun WorkerDayRow(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                     )
                     Text(jobTitle(e.estimateId), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val forgot = if (leftRunning) listOf("Still on from before today. Did they forget to clock out?") else emptyList()
-                    (forgot + warningsFor(e)).forEach {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
+                    val forgot = if (leftRunning) listOf(WorkerHours.PunchNote("Still on from before today. Did they forget to clock out?", warn = true)) else emptyList()
+                    (forgot + notesFor(e)).forEach { NoteText(it) }
                 }
                 Text(if (e.isRunning) "On the clock" else "${formatHours(e.hours())} h", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
+
+/** Red only when it's a question for the worker. */
+@Composable
+internal fun NoteText(note: WorkerHours.PunchNote) = Text(
+    note.text, style = MaterialTheme.typography.bodySmall,
+    color = if (note.warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+)
 
 @Composable
 private fun Dot(color: Color) = Spacer(Modifier.size(10.dp).clip(CircleShape).background(color))

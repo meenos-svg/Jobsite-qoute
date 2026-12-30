@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -100,8 +101,21 @@ class WorkerHoursDialogTest {
         compose.onNodeWithTag("worker_hours_office").performScrollTo().performClick()
         compose.onNodeWithTag("save_worker_hours").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf<Any>("a"), added) }
-        compose.onNodeWithTag("person_back").performScrollTo().performClick()
+        compose.onNodeWithTag("person_back").performClick()
         compose.onNodeWithTag("day_person_b").assertExists()
+    }
+
+    @Test
+    fun aPersonsNameStaysAtTheTopWhileTheirTimesScroll() {
+        val now = System.currentTimeMillis()
+        val many = (1L..30L).map { LaborEntryEntity(id = it, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = now - it * 1000L, endedAt = now, note = "Framing") }
+        show(isAdmin = true, many)
+        compose.onNodeWithTag("day_person_a").performScrollTo().performClick()
+        compose.onNodeWithTag("person_punch_1").performScrollTo()
+        compose.onNodeWithTag("person_punch_30").performScrollTo()
+        compose.onNodeWithTag("person_name").assertIsDisplayed()
+        compose.onNodeWithTag("person_back").assertIsDisplayed()
+        compose.onNodeWithText("Close").assertIsDisplayed()
     }
 
     @Test

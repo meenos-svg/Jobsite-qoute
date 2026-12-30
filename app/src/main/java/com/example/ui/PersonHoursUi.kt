@@ -31,6 +31,7 @@ import coil.compose.AsyncImage
 import com.example.data.LaborEntryEntity
 import com.example.data.ProjectPhotoEntity
 import com.example.domain.JobPhotoCompressor
+import com.example.domain.WorkerHours
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,7 +43,7 @@ internal fun PersonHours(
     photos: List<ProjectPhotoEntity>,
     jobTitle: (Long) -> String,
     canEdit: Boolean,
-    warningsFor: (LaborEntryEntity) -> List<String>,
+    notesFor: (LaborEntryEntity) -> List<WorkerHours.PunchNote>,
     onEditPunch: (LaborEntryEntity) -> Unit
 ) {
     var zoomed by remember { mutableStateOf<ProjectPhotoEntity?>(null) }
@@ -83,7 +84,7 @@ internal fun PersonHours(
                             color = if (canEdit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                         if (e.note.isNotBlank()) Text(e.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        warningsFor(e).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                        notesFor(e).forEach { NoteText(it) }
                     }
                     Text("${formatHours(e.hours(now))} h", style = MaterialTheme.typography.bodyMedium)
                 }

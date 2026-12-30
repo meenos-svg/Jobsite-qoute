@@ -1,7 +1,10 @@
 // Where the phone is, and what address that is. Addresses come from OpenStreetMap's free lookup, the same one the phone
 // app uses for weather. Its rules: one request a second at most, keep the answers, and only the address or point is sent.
+import { namesTown } from '../js/hours.js';
+
 const LOOKUP = 'https://nominatim.openstreetmap.org';
-const SAVED = 'jobsiteClockPlaces';
+// 2: the first list could hold a street of the same name in another state
+const SAVED = 'jobsiteClockPlaces2';
 const GAP_MS = 1100;
 
 const GOOD_M = 25;
@@ -60,18 +63,61 @@ export async function addressAt({ lat, lng }) {
 
 const saved = () => { try { return JSON.parse(localStorage.getItem(SAVED)) || {}; } catch { return {}; } };
 
-/** The job address as a point, kept on the phone so it still works with no signal. Null when the map doesn't know it. */
-export async function placeOf(address) {
-  const key = String(address || '').trim().toLowerCase();
-  if (!key) return null;
+const isPoint = (p) => p?.lat !== undefined;
+const keep = (key, value) => { try { localStorage.setItem(SAVED, JSON.stringify({ ...saved(), [key]: value })); } catch { /* full or blocked storage: it's looked up again */ } };
+const search = (q, extra = '') => lookup(`/search?format=jsonv2&limit=1&countrycodes=us&q=${encodeURIComponent(q)}${extra}`);
+
+const going = new Map();
+
+/** About 60 miles each way. */
+const around = ({ lat, lng }) => `&bounded=1&viewbox=${[lng - 1.15, lat + 0.87, lng + 1.15, lat - 0.87].map((n) => n.toFixed(4)).join(',')}`;
+
+/** Where the company works, from its own city or ZIP. Null when the office hasn't filled that in. */
+async function homeOf(company) {
+  const { contractorCity: city = '', contractorState: state = '', contractorZip: zip = '' } = company || {};
+  if (!zip.trim() && !(city.trim() && state.trim())) return null;
+  const q = [city, `${state} ${zip}`].map((v) => v.trim()).filter(Boolean).join(', ');
+  const key = `company: ${q.toLowerCase()}`;
+  const known = saved()[key];
+  if (isPoint(known)) return known;
+  const hit = (await search(q))?.[0];
+  if (!hit) return null;
+  const home = { lat: Number(hit.lat), lng: Number(hit.lon) };
+  keep(key, home);
+  return home;
+}
+
+/**
+ * The job address as a point, kept on the phone so it still works with no signal. Null when the map doesn't know it. It's
+ * looked for around the company first, or around the phone (here) when the company has no address. Only an address that
+ * names its town and state is looked for any farther, because the same street name turns up in other states.
+ */
+export function placeOf(address, company, here) {
+  const q = String(address || '').trim();
+  const key = q.toLowerCase();
+  if (!key) return Promise.resolve(null);
+  // Picking a job looks its address up, and clocking in right after shouldn't look it up again
+  const run = Promise.resolve(going.get(key)).then(() => find(q, key, company, here));
+  going.set(key, run);
+  return run;
+}
+
+async function find(q, key, company, here) {
   const known = saved()[key];
   // An address the map didn't know is asked again the next day
-  if (known && (known.lat !== undefined || Date.now() - known.missedAt < 86400000)) return known.lat !== undefined ? known : null;
-  const found = await lookup(`/search?format=jsonv2&limit=1&countrycodes=us&q=${encodeURIComponent(address.trim())}`);
-  if (!found) return null;
-  const hit = found[0];
+  if (known && (isPoint(known) || Date.now() - known.missedAt < 86400000)) return isPoint(known) ? known : null;
+  const home = await homeOf(company);
+  const near = home || (here?.gps === 'ok' ? here : null);
+  const full = namesTown(q);
+  if (!near && !full) return null;
   // place_rank: 26 and up is a street, 28 and up a house. A town's middle is no use for checking a job site
-  const place = hit && hit.place_rank >= 26 ? { lat: Number(hit.lat), lng: Number(hit.lon), exact: hit.place_rank >= 28 } : null;
-  try { localStorage.setItem(SAVED, JSON.stringify({ ...saved(), [key]: place || { missedAt: Date.now() } })); } catch { /* full or blocked storage: it's looked up again */ }
+  const street = (found) => (found?.[0]?.place_rank >= 26 ? found[0] : null);
+  let found = near ? await search(q, around(near)) : [];
+  let hit = street(found);
+  if (!hit && found && full) { found = await search(q); hit = street(found); }
+  if (!found) return null;
+  const place = hit && { lat: Number(hit.lat), lng: Number(hit.lon), exact: hit.place_rank >= 28 };
+  // Not found around this phone doesn't mean it isn't there the next time, from somewhere else
+  if (place || home || full) keep(key, place || { missedAt: Date.now() });
   return place;
 }

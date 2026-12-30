@@ -3,7 +3,7 @@ process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, jobCheck, lunchSince, OFFICE_ID, OFFICE_SINCE, LUNCH, hoursTyped } from '../js/hours.js';
+import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, namesTown, lunchSince, OFFICE_ID, OFFICE_SINCE, LUNCH, hoursTyped } from '../js/hours.js';
 
 const HOUR = 3600000;
 const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
@@ -112,14 +112,18 @@ test('a typed address finds the job already there, with or without the town', ()
   assert.equal(streetOf('12 High St, Morgantown, WV'), '12 High St');
 });
 
-test('an address with no town isn\'t checked against the same street in another state', () => {
-  const here = { lat: 39.63, lng: -79.95, accuracyM: 20 };
-  const far = { lat: 45, lng: -100, exact: true };
-  assert.deepEqual(jobCheck(here, far, '12 High St'), { miles: null, away: false });
-  assert.equal(jobCheck(here, far, '12 High St, Morgantown').away, true);
-  assert.equal(jobCheck(here, { lat: 39.7, lng: -79.95, exact: true }, '12 High St').away, true);
+test('only a ZIP, or a town and state, says which town an address means', () => {
+  ['71 Mechanic St, Cumberland, MD', '71 Mechanic St, Cumberland MD', '71 Mechanic St, Cumberland, Maryland', '71 mechanic st 21502', '5 Oak Rd, Oak Hill, West Virginia'].forEach((a) => assert.equal(namesTown(a), true, a));
+  ['71 mechanics st', '71 Mechanic St, MD', '71 Mechanic St, Maryland', '71 Mechanic St, Cumberland', '', undefined].forEach((a) => assert.equal(namesTown(a), false, a));
 });
 
+test('a job the map put in another state is the address\'s fault, not the worker\'s', () => {
+  const start = at(12, 30, 11);
+  const rec = { laborLocalId: 5, estimateLocalId: 1, kind: 'in', atMs: start, gps: 'ok', lat: 39.65, lng: -78.76, address: '71 Mechanic St', jobMiles: 465, reason: '71 mechanics st' };
+  const notes = punchNotes({ localId: 5, estimateLocalId: 1, startedAtMs: start, endedAtMs: 0 }, [rec]);
+  assert.deepEqual(notes.map((n) => n.warn), [false, false]);
+  assert.match(notes[1].text, /465 mi away, likely the wrong place.*They said: 71 mechanics st$/);
+});
 test('at lunch: only from a lunch punch, and only until they clock back in or the office changes it', () => {
   const start = at(12, 30, 7);
   const first = { ...punch('a', 'Mike', 1, start, 5), localId: 5 };

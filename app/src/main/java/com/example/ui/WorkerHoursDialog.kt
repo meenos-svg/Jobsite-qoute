@@ -110,6 +110,8 @@ fun WorkerHoursDialog(
         if (clockPunches.isEmpty() || e.startedAt < oldest) emptyList() else WorkerHours.punchNotes(e, clockPunches)
     }
 
+    val worthSeeing = { e: LaborEntryEntity -> notesFor(e).filter { it.warn || it.checkJob } }
+
     if (adding) {
         AddWorkerHoursDialog(
             workers = remember(team, entries) {
@@ -132,33 +134,41 @@ fun WorkerHoursDialog(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp).testTag("worker_hours_dialog")
         ) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                person?.let { uid ->
+            person?.let { uid ->
+                // Whose hours these are, and Close, stay put while the times scroll
+                Column(Modifier.padding(18.dp)) {
                     val days = WorkerHours.dayStarts(weekStart)
                     val theirs = visible.filter { it.workerUid == uid }
                     val name = theirs.maxByOrNull { it.startedAt }?.workerName?.ifBlank { null } ?: team.firstOrNull { it.uid == uid }?.name ?: "Crew"
                     fun inWeek(ms: Long) = ms >= days.first() && ms < days.last()
                     TextButton(onClick = { person = null }, modifier = Modifier.testTag("person_back")) { Text("Everybody") }
-                    Text(name, style = MaterialTheme.typography.titleLarge)
-                    WeekPicker(label, weeksAway) { weeksAway += it }
-                    if (isAdmin) OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
-                        Text("Add hours for $name")
+                    Text(name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("person_name"))
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 10.dp).testTag("person_scroll"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        WeekPicker(label, weeksAway) { weeksAway += it }
+                        if (isAdmin) OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
+                            Text("Add hours for $name")
+                        }
+                        PersonHours(
+                            entries = theirs.filter { inWeek(it.startedAt) }, photos = photos.filter { it.uploadedByUid == uid && inWeek(it.takenAt) },
+                            jobTitle = { titles[it] ?: "Job" }, canEdit = isAdmin || uid == myUid,
+                            notesFor = worthSeeing, onEditPunch = onEditPunch
+                        )
                     }
-                    PersonHours(
-                        entries = theirs.filter { inWeek(it.startedAt) }, photos = photos.filter { it.uploadedByUid == uid && inWeek(it.takenAt) },
-                        jobTitle = { titles[it] ?: "Job" }, canEdit = isAdmin || uid == myUid,
-                        warningsFor = { e -> notesFor(e).filter { it.warn }.map { it.text } }, onEditPunch = onEditPunch
-                    )
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }
-                    return@Column
                 }
+                return@Surface
+            }
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if (isAdmin) "Worker hours" else "My hours", style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = !byWeek, onClick = { byWeek = false }, label = { Text("Day") }, modifier = Modifier.testTag("hours_by_day"))
                     FilterChip(selected = byWeek, onClick = { byWeek = true }, label = { Text("Week") }, modifier = Modifier.testTag("hours_by_week"))
                 }
                 if (!byWeek) {
-                    DayHours(visible, { titles[it] ?: "Job" }, isOnline, { e -> notesFor(e).filter { it.warn }.map { it.text } }, onEditPunch, { w -> WorkerHours.lunchSince(w, clockPunches) }, onPerson = { weeksAway = 0; person = it })
+                    DayHours(visible, { titles[it] ?: "Job" }, isOnline, worthSeeing, onEditPunch, { w -> WorkerHours.lunchSince(w, clockPunches) }, onPerson = { weeksAway = 0; person = it })
                     if (isAdmin) {
                         OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
                             Text("Add hours for a worker")
