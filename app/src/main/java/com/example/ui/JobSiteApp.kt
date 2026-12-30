@@ -284,6 +284,7 @@ fun JobSiteApp(
     var punchEditing by remember { mutableStateOf<LaborEntryEntity?>(null) }
     var punchNewJobId by remember { mutableStateOf<Long?>(null) }
     val clockClients by viewModel.clientsList.collectAsState()
+    var showNewTmJob by rememberSaveable { mutableStateOf(false) }
     var showTimeClock by rememberSaveable { mutableStateOf(false) }
     var showWorkerHours by rememberSaveable { mutableStateOf(false) }
     val clockContext = LocalContext.current
@@ -581,7 +582,7 @@ fun JobSiteApp(
                                     state.lineItems.map { it.category.trim() }.filter { it.isNotBlank() }
                                 } else emptyList()
                                 TimeClockDialog(
-                                    jobTitle = newTm?.let { "${it.clientName} (new T&M job)" } ?: jobLabel(clockJobId ?: 0L),
+                                    jobTitle = newTm?.job?.title ?: jobLabel(clockJobId ?: 0L),
                                     isNewTmTarget = newTm != null,
                                     canChangeTarget = myRunningClock == null,
                                     onChangeTarget = { showClockTargetPicker = true },
@@ -617,7 +618,7 @@ fun JobSiteApp(
                                         }
                                         when (val t = clockTarget) {
                                             is ClockTarget.Job -> viewModel.clockIn(t.estimateId, task)
-                                            is ClockTarget.NewTm -> viewModel.clockInNewTmJob(t.clientId, t.clientName, t.address, task)
+                                            is ClockTarget.NewTm -> viewModel.clockInNewTmJob(t.job, task)
                                         }
                                         pickedClockTarget = null
                                         showTimeClock = false
@@ -682,6 +683,7 @@ fun JobSiteApp(
                                         )
                                     },
                                     clients = clockClients.map { ClockClientOption(it.id, it.name, it.address) },
+                                    savedClients = clockClients,
                                     onPick = { target ->
                                         pickedClockTarget = target
                                         showClockTargetPicker = false
@@ -738,6 +740,7 @@ fun JobSiteApp(
             },
             onSelect = { viewModel.switchEstimate(it) },
             onCreateNew = { viewModel.createNewEstimate() },
+            onNewTmJob = { showEstimateSwitcher = false; showNewTmJob = true },
             onDuplicate = { viewModel.duplicateEstimate(it) },
             onArchive = { viewModel.archiveEstimate(it) },
             onUnarchive = { viewModel.unarchiveEstimate(it) },
@@ -746,6 +749,12 @@ fun JobSiteApp(
             onDismiss = { showEstimateSwitcher = false }
         )
     }
+
+    if (showNewTmJob) NewTmJobDialog(
+        clients = clockClients,
+        onAdd = { job -> showNewTmJob = false; viewModel.addTmJob(job) { viewModel.selectTab(AppTab.ESTIMATE) } },
+        onDismiss = { showNewTmJob = false }
+    )
 
     if (showAccountSheet) {
         AccountSyncSheet(

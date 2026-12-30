@@ -62,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.ClientEntity
 import com.example.data.HubCurrentWeather
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,6 +94,8 @@ fun HubTabScreen(
     var showManualLocationDialog by remember { mutableStateOf(false) }
     var schedulingJob by remember { mutableStateOf<EstimateListSummary?>(null) }
     var showNote by rememberSaveable { mutableStateOf(false) }
+    var newPhotoJob by rememberSaveable { mutableStateOf(false) }
+    val clients by viewModel.clientsList.collectAsStateWithLifecycle()
     var showPhotoJobs by rememberSaveable { mutableStateOf(false) }
     var photoJobId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showAllJobs by rememberSaveable { mutableStateOf(false) }
@@ -132,7 +135,7 @@ fun HubTabScreen(
         }
         if (acceptedJobs.isEmpty()) item(key = "hub_no_jobs") {
             Text(
-                "None yet. A quote shows up here once it's marked won.", style = MaterialTheme.typography.bodyMedium,
+                "None yet. Quotes show up here once they're marked won. Time and material jobs show up right away.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("hub_no_jobs")
             )
         }
@@ -157,8 +160,7 @@ fun HubTabScreen(
                         Text("Add a note")
                     }
                     OutlinedButton(
-                        onClick = { if (pickableJobs.size == 1) photoJobId = pickableJobs.first().estimate.id else showPhotoJobs = true },
-                        enabled = pickableJobs.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("hub_photo_button")
+                        onClick = { showPhotoJobs = true }, modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("hub_photo_button")
                     ) {
                         Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -194,6 +196,8 @@ fun HubTabScreen(
     if (showNote) HomeNoteDialog(
         jobs = pickableJobs,
         openJobId = state.activeEstimate?.id,
+        clients = clients,
+        onNewTmJob = { job, onAdded -> viewModel.addTmJob(job, onAdded) },
         isAdmin = isAdmin,
         busy = state.scopeAiState is AiTaskState.Loading,
         onSave = { jobId, note, makeItems -> viewModel.saveHubQuickNote(targetEstimateId = jobId, rawNote = note, sendToEstimateScope = makeItems) },
@@ -206,12 +210,19 @@ fun HubTabScreen(
         title = { Text("Which job is it for?") },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                item { NewTmJobRow("hub_photo_new_tm") { showPhotoJobs = false; newPhotoJob = true } }
                 items(pickableJobs, key = { it.estimate.id }) { job ->
                     JobPickRow(job, "hub_photo_job_${job.estimate.id}") { showPhotoJobs = false; photoJobId = job.estimate.id }
                 }
             }
         },
         confirmButton = { TextButton(onClick = { showPhotoJobs = false }) { Text("Cancel") } }
+    )
+
+    if (newPhotoJob) NewTmJobDialog(
+        clients = clients,
+        onAdd = { job -> newPhotoJob = false; viewModel.addTmJob(job) { photoJobId = it } },
+        onDismiss = { newPhotoJob = false; showPhotoJobs = true }
     )
 
     if (showManualLocationDialog) {
@@ -393,6 +404,8 @@ private fun JobPickRow(job: EstimateListSummary, tag: String, onClick: () -> Uni
 private fun HomeNoteDialog(
     jobs: List<EstimateListSummary>,
     openJobId: Long?,
+    clients: List<ClientEntity>,
+    onNewTmJob: (NewTmJob, (Long) -> Unit) -> Unit,
     isAdmin: Boolean,
     busy: Boolean,
     onSave: (jobId: Long?, note: String, makeItems: Boolean) -> Unit,
@@ -402,6 +415,7 @@ private fun HomeNoteDialog(
     var note by rememberSaveable { mutableStateOf("") }
     var jobId by rememberSaveable { mutableStateOf(jobs.firstOrNull { it.estimate.id == openJobId }?.estimate?.id ?: jobs.firstOrNull()?.estimate?.id) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    var newTmJob by rememberSaveable { mutableStateOf(false) }
     val listen = rememberVoiceTyping("Say your note", onNotify)
     val ready = note.isNotBlank() && !busy && (isAdmin || jobId != null)
     // A tap outside doesn't throw away what was typed
@@ -410,9 +424,10 @@ private fun HomeNoteDialog(
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (picking) "Which job is it for?" else "Add a note", style = MaterialTheme.typography.titleLarge)
             if (picking) LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                item { NewTmJobRow("hub_note_new_tm") { newTmJob = true } }
                 if (isAdmin) item {
                     Text(
-                        "Start a new job with this note", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        "Start a new quote with this note", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.fillMaxWidth().clickable { jobId = null; picking = false }.padding(vertical = 14.dp).testTag("hub_note_new_job")
                     )
                 }
@@ -423,7 +438,7 @@ private fun HomeNoteDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        jobs.firstOrNull { it.estimate.id == jobId }?.estimate?.projectTitle?.ifBlank { "Untitled job" } ?: if (isAdmin) "A new job" else "Pick a job",
+                        jobs.firstOrNull { it.estimate.id == jobId }?.estimate?.projectTitle?.ifBlank { "Untitled job" } ?: if (jobId != null) "Your new job" else if (isAdmin) "A new quote" else "Pick a job",
                         style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                     )
                     Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -453,6 +468,11 @@ private fun HomeNoteDialog(
         }
         }
     }
+    if (newTmJob) NewTmJobDialog(
+        clients = clients,
+        onAdd = { job -> newTmJob = false; onNewTmJob(job) { jobId = it; picking = false } },
+        onDismiss = { newTmJob = false }
+    )
 }
 
 private fun hubWeatherIcon(weather: HubCurrentWeather): ImageVector {

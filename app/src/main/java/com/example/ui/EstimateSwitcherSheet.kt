@@ -121,6 +121,7 @@ fun EstimateSwitcherSheet(
     onOpenPendingChangeOrder: (estimateId: Long, changeOrderId: Long) -> Unit = { _, _ -> },
     onSelect: (Long) -> Unit,
     onCreateNew: () -> Unit,
+    onNewTmJob: () -> Unit,
     onDuplicate: (Long) -> Unit,
     onArchive: (Long) -> Unit,
     onUnarchive: (Long) -> Unit,
@@ -258,6 +259,8 @@ fun EstimateSwitcherSheet(
                     }
                 }
             }
+
+            NewTmJobRow("jobs_new_tm", onNewTmJob)
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

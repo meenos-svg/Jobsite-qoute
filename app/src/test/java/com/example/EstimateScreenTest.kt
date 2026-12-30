@@ -349,6 +349,98 @@ class EstimateScreenTest {
         picture("invoice-receipts")
     }
 
+    /** Types a time and material job into the box that's open and adds it. */
+    private fun typeTmJob(name: String, client: String = "") {
+        rule.onNodeWithTag("new_tm_add").assertIsNotEnabled()
+        rule.onNodeWithTag("new_tm_name").performTextInput(name)
+        if (client.isNotEmpty()) rule.onNodeWithTag("new_tm_client").performTextInput(client)
+        popupPicture("tm-box")
+        rule.onNodeWithTag("new_tm_add").performClick()
+    }
+
+    private fun tmJob(title: String): EstimateEntity {
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.acceptedScheduledJobs.any { it.estimate.projectTitle == title && it.estimate.isTimeAndMaterials } }
+        rule.waitForIdle()
+        return vm.uiState.value.acceptedScheduledJobs.single { it.estimate.projectTitle == title }.estimate
+    }
+
+    @Test
+    // A text box in a window never settles in this test library on wider screens
+    @Config(qualifiers = "w320dp-h891dp-night-xxhdpi")
+    fun aTimeAndMaterialJobCanBeAddedFromHomeWithNoQuote() {
+        start()
+        runBlocking { db.clientDao().insertClient(ClientEntity(id = 7, name = "Sample Client Two", address = "9 Example St")) }
+        goTo("hub")
+        rule.onNodeWithTag("hub_photo_button").performClick()
+        popupPicture("tm-photo-list")
+        rule.onNodeWithTag("hub_photo_new_tm").performClick()
+        typeTmJob("Fix a gate", "sample client two")
+        val gate = tmJob("T&M – Fix a gate")
+        assertEquals(7L to "9 Example St", gate.clientId to gate.jobAddress)
+        assertEquals("Sample Client Two", gate.clientName)
+        // Goes straight on to the picture for that job
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithText("T&M – Fix a gate", substring = true).fetchSemanticsNodes().size > 1 }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h891dp-night-xxhdpi")
+    fun aNoteCanGoOnATimeAndMaterialJobTypedInThere() {
+        start(role = CompanyRoles.MEMBER)
+        goTo("hub")
+        rule.onNodeWithTag("hub_note_button").performClick()
+        rule.onNodeWithTag("hub_note_job").performClick()
+        rule.onNodeWithTag("hub_note_new_tm").performClick()
+        typeTmJob("Haul brush")
+        val id = tmJob("T&M – Haul brush").id
+        rule.onNodeWithTag("hub_quick_note_input").performTextInput("Two loads")
+        rule.onNodeWithTag("hub_save_note_button").performClick()
+        rule.waitUntil(10_000) { idle(); runBlocking { repo.getPendingQuickNotes(id) }.any { it.noteText == "Two loads" } }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h891dp-night-xxhdpi")
+    fun theClockAndDailyLogTakeATimeAndMaterialJobTypedInThere() {
+        start()
+        goTo("hub")
+        rule.onNodeWithTag("header_clock_button").performClick()
+        // It offers the open job first
+        rule.onNodeWithText("Change").performClick()
+        popupPicture("tm-clock-list")
+        rule.onNodeWithTag("clock_new_tm").performClick()
+        typeTmJob("Patch a roof")
+        rule.onNodeWithTag("bubble_clock_in").performScrollTo().performClick()
+        val id = tmJob("T&M – Patch a roof").id
+        rule.waitUntil(10_000) { idle(); vm.laborEntries.value.any { it.estimateId == id && it.isRunning } }
+        rule.onNodeWithTag("hub_daily_log").performClick()
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithTag("daily_log_add_job").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("daily_log_add_job").performScrollTo().performClick()
+        rule.onNodeWithTag("daily_log_new_tm").performScrollTo().performClick()
+        typeTmJob("Clean gutters")
+        val gutters = tmJob("T&M – Clean gutters").id
+        rule.waitUntil(10_000) { idle(); vm.dailyLogAnswers.value.keys.any { it.jobId == gutters && it.question == null } }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h891dp-night-xxhdpi")
+    fun theCalendarAndJobsListTakeOneToo() {
+        start()
+        goTo("calendar")
+        rule.onNodeWithTag("calendar_add").performClick()
+        rule.onNodeWithTag("calendar_add_job").performClick()
+        rule.onNodeWithTag("calendar_new_tm").performClick()
+        typeTmJob("Hang a door")
+        tmJob("T&M – Hang a door")
+        rule.waitUntil(10_000) { idle(); rule.onAllNodesWithText("T&M – Hang a door", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Cancel").performClick()
+        goTo("hub")
+        rule.onNodeWithTag("estimate_switcher_button").performClick()
+        popupPicture("tm-jobs-list")
+        rule.onNodeWithTag("jobs_new_tm").performClick()
+        typeTmJob("Move a shed")
+        val shed = tmJob("T&M – Move a shed").id
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.let { it.selectedTab == AppTab.ESTIMATE && it.activeEstimate?.id == shed } }
+    }
+
     private fun gone(tag: String) = assertTrue(tag, rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty())
 
     private fun goTo(tab: String) { rule.onNodeWithTag("nav_tab_$tab").performClick(); rule.waitForIdle() }
