@@ -41,7 +41,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.EstimateCalculator
 import com.example.domain.QuoteLookup
@@ -83,8 +82,7 @@ internal fun QuoteLookupPage(
     onNotAtStore: (String) -> Unit = {}
 ) {
     val uriHandler = LocalUriHandler.current
-    // Without decorFitsSystemWindows = false a full-height page runs off the bottom of the phone, buttons and all
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
+    FullPageDialog(onDismissRequest = onClose) {
         Surface(Modifier.fillMaxSize()) {
             QuoteLookupReview(rows, missed, searches, onChange, onUse, onClose, onNotAtStore) { runCatching { uriHandler.openUri(it) } }
         }

@@ -45,8 +45,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.domain.WalkSheet
 import com.example.domain.WalkSizes
 
@@ -66,7 +64,7 @@ fun WalkThroughDialog(
     photos: WalkPhotos
 ) {
     val listen = rememberVoiceTyping("Say what's up in this room", onNotify)
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
+    FullPageDialog(onDismissRequest = onClose) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             WalkThroughContent(title, start, onChange, onAdd, onCopy, onClose, listen, Modifier.systemBarsPadding().imePadding(), photos)
         }
