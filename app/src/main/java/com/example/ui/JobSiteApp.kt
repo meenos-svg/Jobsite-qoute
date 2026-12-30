@@ -292,6 +292,7 @@ fun JobSiteApp(
     var showTimeClock by rememberSaveable { mutableStateOf(false) }
     var showOfficeTime by rememberSaveable { mutableStateOf(false) }
     var showWorkerHours by rememberSaveable { mutableStateOf(false) }
+    var showBackup by rememberSaveable { mutableStateOf(false) }
     val clockContext = LocalContext.current
     val clockNotificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -554,7 +555,9 @@ fun JobSiteApp(
                                     onOpenWorkerHours = { showWorkerHours = true },
                                     onOpenDailyLog = { showDailyLog = true },
                                     onOpenSettings = { showBusinessSettings = true },
-                                    onOpenAccount = { showAccountSheet = true }
+                                    onOpenAccount = { showAccountSheet = true },
+                                    lastBackupMs = remember(showBackup) { viewModel.lastBackupMs },
+                                    onOpenBackup = { showBackup = true }
                                 )
                                 AppTab.PROPOSAL -> ProposalTabScreen(state = state, viewModel = viewModel, onOpenSettings = { showBusinessSettings = true })
                                 AppTab.PROFIT_LOSS -> if (state.cloudSyncState.isAdmin) {
@@ -660,6 +663,7 @@ fun JobSiteApp(
                                     seesEveryone = state.cloudSyncState.isAdmin
                                 )
                             }
+                            if (showBackup && state.cloudSyncState.isAdmin) BackupPage(viewModel) { showBackup = false }
                             if (showOfficeTime) {
                                 OfficeTimeDialog(
                                     onAdd = { minutes, what -> viewModel.addOfficeTime(minutes, what); showOfficeTime = false },

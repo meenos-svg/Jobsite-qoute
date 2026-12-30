@@ -152,6 +152,7 @@ object ProposalExporter {
         } finally {
             document.close()
         }
+        com.example.data.SentCopies.keep(context, estimate.id, "Quote", pdfFile)
 
         val uri = FileProvider.getUriForFile(
             context,
@@ -413,10 +414,12 @@ object ProposalExporter {
         settings: GlobalSettings,
         groupedView: Boolean,
         changeOrdersSummary: JobChangeOrdersSummary? = null,
-        contact: ProposalContact = ProposalContact()
+        contact: ProposalContact = ProposalContact(),
+        /** The day printed on it. A backup prints the day the quote went out. */
+        dateMs: Long = System.currentTimeMillis()
     ): PdfDocument {
         val doc = PdfDocument()
-        val dateStr = SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date())
+        val dateStr = SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date(dateMs))
 
         val slatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B") }
         val amberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D97706") }

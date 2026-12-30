@@ -42,6 +42,7 @@ class JobSiteRepository(
     val roomPace = RoomPaceStore(context)
     val keptLines = KeptLines(context)
     val dailyLog = DailyLogStore(context)
+    val backupHistory = BackupHistory(context)
 
     private val estimateDao = database.estimateDao()
     private val priceBookDao = database.priceBookDao()
@@ -191,6 +192,53 @@ class JobSiteRepository(
         roomPace.clearAll()
         keptLines.clearAll()
         dailyLog.clearAll()
+        backupHistory.clearAll()
+        SentCopies.clearAll(context)
+    }
+
+    /** Everything saved on this phone. The view model adds what only the cloud has. */
+    suspend fun backupData(): com.example.domain.BackupData = com.example.domain.BackupData(
+        settings = settingsStore.getCurrentSettingsSnapshot(),
+        jobs = estimateDao.getAllEstimatesSnapshot(),
+        lines = estimateDao.getAllLineItemsSnapshot(),
+        changeOrders = changeOrderDao.getAllChangeOrdersSnapshot(),
+        receipts = jobReceiptDao.getAllReceiptsSnapshot(),
+        photos = projectPhotoDao.getAllPhotosSnapshot(),
+        labor = laborEntryDao.getAllSnapshot(),
+        invoices = invoiceDao.getAllSnapshot(),
+        quickNotes = estimateDao.observeAllQuickNotes().first(),
+        voiceMemos = estimateDao.observeAllVoiceMemos().first(),
+        dailyLog = dailyLog.saved.value,
+        clients = clientDao.getAllClients(),
+        priceBook = priceBookDao.getAllItems(),
+        templates = templateDao.getAllTemplatesSnapshot(),
+        templateItems = templateDao.getAllTemplateItemsSnapshot(),
+        calendar = calendarEventDao.getAllSnapshot(),
+        sentCopies = SentCopies.all(context),
+        otherSettings = settingsStore.backupValues()
+    )
+
+    fun openBackupFolder(tree: Uri): BackupSink = FolderSink(context.contentResolver, tree)
+
+    fun openBackupZip(file: Uri): BackupSink =
+        ZipSink(context.contentResolver.openOutputStream(file, "wt") ?: throw java.io.IOException("Can't write to that file"))
+
+    /** A zip that didn't finish can't be opened, so it doesn't stay looking like a backup. */
+    fun deleteUnfinishedZip(file: Uri) {
+        runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, file) }
+    }
+
+    /** Holds off saves while the file is copied, so the copy isn't half of one change and half of another. */
+    fun copyDatabase(out: java.io.OutputStream) {
+        val db = database.openHelper.writableDatabase
+        db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+        db.beginTransaction()
+        try {
+            db.path?.let(::File)?.takeIf { it.exists() }?.inputStream()?.use { it.copyTo(out) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     suspend fun getAllLineItemsSnapshot(): List<EstimateLineItemEntity> =

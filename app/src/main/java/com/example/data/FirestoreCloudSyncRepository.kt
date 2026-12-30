@@ -1488,6 +1488,17 @@ class FirestoreCloudSyncRepository(
             .snapshots()
             .map { it.toObjects(CloudClockPunch::class.java) }
 
+    /** Every clock-in page record there is, for a backup. Null when they can't be reached. */
+    suspend fun fetchAllClockPunches(companyId: String): List<CloudClockPunch>? = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+        try {
+            companyDoc(companyId).collection("clockPunches").get(Source.SERVER).await().toObjects(CloudClockPunch::class.java)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     suspend fun upsertLaborEntry(userId: String, companyId: String, entity: LaborEntryEntity): Result<Unit> {
         val docId = CloudDocIds.laborEntryDocId(entity.id)
         val path = "companies/$companyId/laborEntries/$docId"

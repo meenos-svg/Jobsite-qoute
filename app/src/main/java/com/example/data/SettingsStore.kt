@@ -257,5 +257,10 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    /** Every saved setting for a backup. The Gemini key is left out, because a backup drive can get lost. */
+    suspend fun backupValues(): Map<String, String> = context.jobSiteDataStore.data.first().asMap()
+        .filterKeys { !it.name.startsWith("admin_custom_gemini") && it != Keys.CONTRACTOR_LOGO_DATA_URL }
+        .map { (k, v) -> k.name to v.toString() }.toMap()
+
     suspend fun getCurrentSettingsSnapshot(): GlobalSettings = settingsFlow.first()
 }
