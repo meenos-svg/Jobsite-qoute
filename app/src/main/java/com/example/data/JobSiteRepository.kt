@@ -34,6 +34,7 @@ class JobSiteRepository(
     val unsentLines = UnsentLines(context)
     val noExtraWork = NoExtraWork(context)
     val unsentHours = UnsentHours(context)
+    val lunchBreak = LunchBreak(context)
     val notDuplicates = NotDuplicates(context)
     val googlePrices = GooglePrices(context)
     val numberChecks = NumberChecks(context)
@@ -54,7 +55,9 @@ class JobSiteRepository(
     private val calendarEventDao = database.calendarEventDao()
     private val changeOrderDao = database.changeOrderDao()
 
-    val allEstimates: Flow<List<EstimateEntity>> = estimateDao.observeAllEstimates()
+    /** With the Office job in it. Only cloud sync wants that: a job missing from its list is deleted for the whole company. */
+    val everyEstimate: Flow<List<EstimateEntity>> = estimateDao.observeAllEstimates()
+    val allEstimates: Flow<List<EstimateEntity>> = everyEstimate.map { list -> list.filterNot { it.isOffice } }.distinctUntilChanged()
     val allLineItems: Flow<List<EstimateLineItemEntity>> = estimateDao.observeAllLineItems()
     val allReceipts: Flow<List<JobReceiptEntity>> = jobReceiptDao.observeAllReceipts()
     val allChangeOrders: Flow<List<ChangeOrderEntity>> = changeOrderDao.observeAllChangeOrders()
@@ -181,6 +184,7 @@ class JobSiteRepository(
         unsentLines.clearAll()
         noExtraWork.clearAll()
         unsentHours.clearAll()
+        lunchBreak.end()
         notDuplicates.clearAll()
         googlePrices.clearAll()
         numberChecks.clearAll()
@@ -1451,7 +1455,13 @@ class JobSiteRepository(
     suspend fun getAllLaborEntriesSnapshot(): List<LaborEntryEntity> = laborEntryDao.getAllSnapshot()
     suspend fun getRunningLaborEntries(workerUid: String): List<LaborEntryEntity> = laborEntryDao.getRunningForWorker(workerUid)
     suspend fun getLaborEntry(id: Long): LaborEntryEntity? = laborEntryDao.getById(id)
-    suspend fun upsertLaborEntry(entry: LaborEntryEntity) = laborEntryDao.upsert(entry)
+    suspend fun upsertLaborEntry(entry: LaborEntryEntity) {
+        // The first office punch makes the Office job
+        if (entry.estimateId == EstimateEntity.OFFICE_ID && estimateDao.getEstimateById(EstimateEntity.OFFICE_ID) == null) {
+            estimateDao.insertEstimate(EstimateEntity.office())
+        }
+        laborEntryDao.upsert(entry)
+    }
     fun scheduleClockReminder(entry: LaborEntryEntity, jobTitle: String) =
         ClockReminders.schedule(context, entry.id, jobTitle, entry.startedAt)
     fun cancelClockReminder(entryId: Long) = ClockReminders.cancel(context, entryId)

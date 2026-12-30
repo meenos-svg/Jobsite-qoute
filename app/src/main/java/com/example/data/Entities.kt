@@ -131,6 +131,9 @@ data class EstimateEntity(
     val hasLockedApprovedScope: Boolean
         get() = approvedScopeJson.isNotBlank()
 
+    val isOffice: Boolean
+        get() = id == OFFICE_ID
+
     /** Only drafts follow the Price Book. Once a quote is sent, won or closed out its prices are locked. */
     val takesPriceBookUpdates: Boolean
         get() = !isClosedOut && !isArchived && estimateStatus() == EstimateStatus.DRAFT
@@ -197,6 +200,22 @@ data class EstimateEntity(
 
         /** Title prefix for jobs started from the time clock for a client with no job (billed T&M). */
         const val TM_TITLE_PREFIX = "T&M – "
+
+        /**
+         * Meetings and shop time. One made-up job with a fixed number, so every phone and the office page mean the same one.
+         * It's left out of every list that leads to a quote, a bill or the P&L; only the clock and the hours screens show it.
+         * Never change the number: hours are saved under it. Web copy: OFFICE_ID in web/js/hours.js.
+         */
+        const val OFFICE_ID = 999_999_999L
+        const val OFFICE_TITLE = "Office"
+
+        /** Fixed, because the cloud doesn't let a start date change once it's saved: two phones making it at once have to agree. */
+        private const val OFFICE_SINCE_MS = 1_767_225_600_000L
+
+        fun office() = EstimateEntity(
+            id = OFFICE_ID, projectTitle = OFFICE_TITLE, status = EstimateStatus.WON_IN_PROGRESS.wireValue,
+            approvedAtMs = OFFICE_SINCE_MS, createdAt = OFFICE_SINCE_MS, updatedAt = OFFICE_SINCE_MS
+        )
 
         /** Sent quotes are valid this long, then move to the Expired folder. */
         const val PENDING_EXPIRY_DAYS = 14L
@@ -523,7 +542,7 @@ data class LaborEntryEntity(
         return (elapsed - breakMinutes.coerceAtLeast(0) / 60.0).coerceIn(0.0, 24.0)
     }
 
-    /** This punch stopped at [nowMs]. Lunch only comes out when the person ticks it ([breakMinutes]). */
+    /** This punch stopped at [nowMs]. [breakMinutes] is for a lunch nobody punched. */
     fun clockedOutAt(nowMs: Long, breakMinutes: Int = this.breakMinutes): LaborEntryEntity =
         copy(endedAt = nowMs, breakMinutes = breakMinutes.coerceIn(0, 720), updatedAt = nowMs)
 

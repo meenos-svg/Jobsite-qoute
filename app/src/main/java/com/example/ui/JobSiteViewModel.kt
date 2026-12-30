@@ -2000,7 +2000,7 @@ class JobSiteViewModel(
             val currentActiveId = uiState.value.activeEstimate?.id
             val currentEst = allAfter.firstOrNull { it.id == currentActiveId }
             if (currentEst != null && currentEst.isArchived) {
-                val nextActive = allAfter.firstOrNull { !it.isArchived }
+                val nextActive = allAfter.firstOrNull { !it.isArchived && !it.isOffice }
                 if (nextActive != null) {
                     repository.setActiveEstimate(nextActive.id)
                 } else {
@@ -6141,6 +6141,32 @@ class JobSiteViewModel(
     private fun currentLaborWorkerName(): String =
         resolveCurrentUserDisplayLabel().ifBlank { "Me" }
 
+    private fun clockJobTitle(estimateId: Long): String =
+        if (estimateId == EstimateEntity.OFFICE_ID) EstimateEntity.OFFICE_TITLE
+        else uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }
+            ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
+
+    /** The punch this phone's owner went to lunch from; see [WorkerHours.atLunch]. */
+    val lunchEntryId: StateFlow<Long> = repository.lunchBreak.entryId
+
+    /** Punches out for lunch. Coming back is a new punch, so the time between is never counted. */
+    fun startLunch() {
+        val uid = currentLaborWorkerUid()
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val stopped = repository.getRunningLaborEntries(uid).map { it.clockedOutAt(now) }
+            if (stopped.isEmpty()) return@launch
+            // Written down first, so the lunch screen is there the moment the clock stops
+            repository.lunchBreak.start(stopped.maxBy { it.startedAt }.id)
+            stopped.forEach {
+                repository.upsertLaborEntry(it)
+                repository.cancelClockReminder(it.id)
+                cloudSyncCoordinator?.pushLaborEntryNow(it)
+            }
+            _snackbarEvents.tryEmit("Lunch started. You're off the clock.")
+        }
+    }
+
     /** Starts the clock on [estimateId]; stops any other running entry for this person first. */
     fun clockIn(estimateId: Long, task: String = "") {
         val uid = currentLaborWorkerUid()
@@ -6152,6 +6178,7 @@ class JobSiteViewModel(
                 repository.cancelClockReminder(stopped.id)
                 cloudSyncCoordinator?.pushLaborEntryNow(stopped)
             }
+            repository.lunchBreak.end()
             val entry = LaborEntryEntity(
                 estimateId = estimateId,
                 workerUid = uid,
@@ -6161,8 +6188,7 @@ class JobSiteViewModel(
                 updatedAt = now
             )
             repository.upsertLaborEntry(entry)
-            val jobTitle = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }
-                ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
+            val jobTitle = clockJobTitle(estimateId)
             repository.scheduleClockReminder(entry, jobTitle)
             cloudSyncCoordinator?.pushLaborEntryNow(entry)
             _snackbarEvents.tryEmit(if (task.isBlank()) "Clock started." else "Clock started • ${task.trim()}.")
@@ -6209,7 +6235,7 @@ class JobSiteViewModel(
      * Stops this person's running clock (on any job). [detail] (what was done / materials used) is
      * saved on the time entry after its task, so it syncs to the office and shows on reports.
      */
-    fun clockOut(detail: String = "", breakMinutes: Int = 0) {
+    fun clockOut(detail: String = "", breakMinutes: Int? = null) {
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -6217,7 +6243,7 @@ class JobSiteViewModel(
             if (running.isEmpty()) return@launch
             val stoppedEntries = running.map { r ->
                 val note = if (detail.isBlank()) r.note else laborNote(laborTaskOf(r), detail)
-                r.clockedOutAt(now, breakMinutes).copy(note = note)
+                r.clockedOutAt(now, breakMinutes ?: r.breakMinutes).copy(note = note)
             }
             stoppedEntries.forEach { stopped ->
                 repository.upsertLaborEntry(stopped)
@@ -6249,6 +6275,14 @@ class JobSiteViewModel(
             repository.upsertLaborEntry(entry)
             cloudSyncCoordinator?.pushLaborEntryNow(entry)
             _snackbarEvents.tryEmit("Added ${String.format(Locale.US, "%.2f", hours)} hrs.")
+        }
+    }
+
+    /** Office time for whoever's phone this is. It goes in ahead of a clock that's running, so the two don't sit on top of each other. */
+    fun addOfficeTime(minutes: Int, what: String) {
+        viewModelScope.launch {
+            val running = repository.getRunningLaborEntries(currentLaborWorkerUid()).minOfOrNull { it.startedAt }
+            addManualLaborHours(EstimateEntity.OFFICE_ID, minutes / 60.0, running ?: System.currentTimeMillis(), what)
         }
     }
 
@@ -6298,8 +6332,7 @@ class JobSiteViewModel(
             // The "still on the clock" reminder is only for this phone's own clock
             if (isMine && entry.isRunning && !updated.isRunning) repository.cancelClockReminder(updated.id)
             if (isMine && updated.isRunning) {
-                val jobTitle = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == updated.estimateId }
-                    ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
+                val jobTitle = clockJobTitle(updated.estimateId)
                 repository.cancelClockReminder(updated.id)
                 repository.scheduleClockReminder(updated, jobTitle)
             }
@@ -6379,6 +6412,9 @@ class JobSiteViewModel(
     val dailyLogSources: Flow<DailyLogSources> = combine(
         repository.allLineItems, repository.allReceipts, repository.allProjectPhotos, repository.allQuickNotes, repository.allVoiceMemos, ::DailyLogSources
     )
+
+    /** Read only while Worker hours is open. */
+    val jobPhotos: Flow<List<ProjectPhotoEntity>> = repository.allProjectPhotos
 
     fun saveDailyLogAnswer(key: DailyLog.Key, text: String) = repository.dailyLog.save(key, text)
 

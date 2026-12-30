@@ -64,7 +64,10 @@ internal fun DayHours(
     isOnline: Boolean,
     /** What about a punch is worth a question, such as being away from the job. */
     warningsFor: (LaborEntryEntity) -> List<String>,
-    onEditPunch: (LaborEntryEntity) -> Unit
+    onEditPunch: (LaborEntryEntity) -> Unit,
+    /** When somebody off the clock left for lunch, or null. */
+    lunchSince: (WorkerDay) -> Long? = { null },
+    onPerson: (String) -> Unit = {}
 ) {
     var daysAway by rememberSaveable { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -79,6 +82,8 @@ internal fun DayHours(
     val window = WorkerHours.dayWindow(day, dayStart, now)
     val dayFmt = remember { SimpleDateFormat("EEE, MMM d", Locale.US) }
     val onNow = day.count { it.running != null }
+    val lunchToday = { w: WorkerDay -> if (daysAway == 0) lunchSince(w) else null }
+    val eating = day.count { lunchToday(it) != null }
 
     Column(Modifier.testTag("day_hours"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -92,7 +97,7 @@ internal fun DayHours(
             }
         }
         if (daysAway == 0) {
-            Text(if (onNow == 0) "Nobody is on the clock" else "$onNow on the clock now", style = MaterialTheme.typography.titleSmall)
+            Text((if (onNow == 0) "Nobody is on the clock" else "$onNow on the clock now") + if (eating > 0) ", $eating at lunch" else "", style = MaterialTheme.typography.titleSmall)
             Text(
                 if (isOnline) "Clock-ins show up here on their own." else "No signal. This is what the phone had last.",
                 style = MaterialTheme.typography.bodySmall,
@@ -103,9 +108,9 @@ internal fun DayHours(
             Text(if (daysAway == 0) "No hours yet today." else "No hours this day.", style = MaterialTheme.typography.bodyMedium)
             return@Column
         }
-        Text("Tap any time to fix it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Tap any time to fix it, or a name to see everything they did.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         HourMarks(window)
-        day.forEach { WorkerDayRow(it, window, dayStart, now, jobTitle, warningsFor, onEditPunch) }
+        day.forEach { WorkerDayRow(it, window, dayStart, now, jobTitle, warningsFor, onEditPunch, lunchToday(it)) { onPerson(it.workerUid) } }
         HorizontalDivider()
         Row {
             Text("Everybody", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -143,17 +148,16 @@ private fun WorkerDayRow(
     now: Long,
     jobTitle: (Long) -> String,
     warningsFor: (LaborEntryEntity) -> List<String>,
-    onEditPunch: (LaborEntryEntity) -> Unit
+    onEditPunch: (LaborEntryEntity) -> Unit,
+    atLunchSince: Long?,
+    onPerson: () -> Unit
 ) {
     val onClock = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) ProfitGreen else ProfitGreenBright
     val finished = MaterialTheme.colorScheme.onSurfaceVariant
     val time = remember { SimpleDateFormat("h:mm a", Locale.US) }
     val dayAndTime = remember { SimpleDateFormat("EEE h:mm a", Locale.US) }
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(worker.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(end = 8.dp))
-            Text("${formatHours(worker.total)} h", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-        }
+        PersonName(worker.name, worker.total, "day_person_${worker.workerUid}", onPerson)
         BoxWithConstraints(
             Modifier.fillMaxWidth().padding(vertical = 4.dp).height(24.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
@@ -169,6 +173,7 @@ private fun WorkerDayRow(
                 )
             }
         }
+        atLunchSince?.let { Text("At lunch since ${time.format(Date(it))}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
         worker.entries.forEach { e ->
             val leftRunning = e.isRunning && e.startedAt < dayStart
             Row(

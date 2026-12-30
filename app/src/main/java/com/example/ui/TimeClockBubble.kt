@@ -60,10 +60,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.ClientEntity
+import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
 import com.example.data.ProjectPhotoCategory
 import com.example.domain.CalendarPlanner
 import com.example.domain.ChangeOrderClock
+import com.example.domain.WorkerHours
 import java.io.File
 import java.util.UUID
 import com.example.ui.theme.MonoNumberLarge
@@ -74,7 +76,7 @@ import java.util.Locale
 /** Common kinds of work; the job's own line-item categories are offered first. */
 val DEFAULT_LABOR_TASKS = listOf(
     "Demo", "Framing", "Drywall", "Plumbing", "Electrical", "Paint", "Flooring", "Tile",
-    "Roofing", "Siding", "Cleanup", "Material pickup", "Travel", "Other"
+    "Roofing", "Siding", "Cleanup", "Material pickup", "Travel", "Meeting", "Shop", "Other"
 )
 
 private const val TASK_SEPARATOR = " — "
@@ -126,7 +128,14 @@ fun TimeClockDialog(
     /** Filed change orders on this job, as clock tasks. */
     changeOrderTasks: List<String> = emptyList(),
     /** Files a change order form and clocks into it; null when the job can't have one. */
-    onFileChangeOrder: ((title: String, reason: String) -> Unit)? = null
+    onFileChangeOrder: ((title: String, reason: String) -> Unit)? = null,
+    /** The punch they went to lunch from, while they're at lunch. */
+    lunch: LaborEntryEntity? = null,
+    lunchJobTitle: String = "",
+    onStartLunch: () -> Unit = {},
+    onBackFromLunch: () -> Unit = {},
+    /** Opens the quick office time box. */
+    onAddOfficeTime: () -> Unit = {}
 ) {
     var filingChangeOrder by rememberSaveable { mutableStateOf(false) }
     val runningHere = myRunning?.takeIf { r -> jobEntries.any { it.id == r.id } }
@@ -171,6 +180,20 @@ fun TimeClockDialog(
                     Spacer(Modifier.width(8.dp))
                     Text("Time clock", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     InfoTip(HelpTopics.LaborTime)
+                }
+                OutlinedButton(onClick = onAddOfficeTime, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("clock_add_office_time")) {
+                    Text("Add office time")
+                }
+                if (lunch != null) {
+                    val left = lunch.endedAt ?: now
+                    Text("At lunch since ${SimpleDateFormat("h:mm a", Locale.US).format(Date(left))}", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = onBackFromLunch, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("clock_back_from_lunch")) {
+                        Text("Back from lunch")
+                    }
+                    Text(
+                        "Puts you back on the clock at $lunchJobTitle. For a different job, tap Change.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Surface(
                     onClick = { if (canChangeTarget) onChangeTarget() },
@@ -243,6 +266,9 @@ fun TimeClockDialog(
                 }
 
                 if (runningHere != null) {
+                    OutlinedButton(onClick = onStartLunch, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("clock_start_lunch")) {
+                        Text("Start lunch")
+                    }
                     Button(
                         onClick = { onClockOut() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -252,7 +278,7 @@ fun TimeClockDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Clock out")
                     }
-                } else {
+                } else if (lunch == null || jobEntries.none { it.id == lunch.id }) {
                     Button(
                         onClick = { onClockIn(selectedTask); onDismiss() },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("bubble_clock_in")
@@ -277,11 +303,11 @@ fun TimeClockDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = manualHours,
-                            onValueChange = { manualHours = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
-                            label = { Text("Hours") },
+                            onValueChange = { manualHours = it.filter { c -> c.isDigit() || c == '.' || c == ':' }.take(5) },
+                            label = { Text("Hours or 0:35") },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.width(110.dp)
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                            modifier = Modifier.width(140.dp)
                         )
                         OutlinedTextField(
                             value = manualDetail,
@@ -293,12 +319,12 @@ fun TimeClockDialog(
                     }
                     OutlinedButton(
                         onClick = {
-                            manualHours.toDoubleOrNull()?.let { h ->
+                            WorkerHours.hoursTyped(manualHours)?.let { h ->
                                 onAddManual(h, laborNote(selectedTask, manualDetail.ifBlank { if (selectedTask.isBlank()) "Added manually" else "" }))
                                 manualHours = ""; manualDetail = ""; showManual = false
                             }
                         },
-                        enabled = (manualHours.toDoubleOrNull() ?: 0.0) > 0.0,
+                        enabled = (WorkerHours.hoursTyped(manualHours) ?: 0.0) > 0.0,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Add hours") }
                 }
@@ -405,6 +431,7 @@ fun ClockTargetPickerDialog(
                         label = { Text("Search jobs or clients") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
                     Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
+                        if (q.isEmpty() || "office meetings shop time".contains(q)) OfficeRow("clock_office") { onPick(ClockTarget.Job(EstimateEntity.OFFICE_ID)) }
                         NewTmJobRow("clock_new_tm") { newJob = true }
                         if (shownJobs.isNotEmpty()) {
                             Text("Jobs", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
@@ -437,6 +464,49 @@ fun ClockTargetPickerDialog(
         onAdd = { job -> newJob = false; onPick(ClockTarget.NewTm(job)) },
         onDismiss = { newJob = false }
     )
+}
+
+/** Office time in one box: how many minutes, and you're done. It's always for whoever's phone this is, today. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OfficeTimeDialog(onAdd: (minutes: Int, what: String) -> Unit, onDismiss: () -> Unit) {
+    var typed by rememberSaveable { mutableStateOf("") }
+    var what by rememberSaveable { mutableStateOf("Meeting") }
+    val minutes = typed.toIntOrNull() ?: 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add office time") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = typed, onValueChange = { v -> typed = v.filter { it.isDigit() }.take(3) }, label = { Text("Minutes") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().testTag("office_minutes")
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(15, 30, 45, 60).forEach { m -> FilterChip(selected = minutes == m, onClick = { typed = "$m" }, label = { Text("$m") }) }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Meeting", "Shop").forEach { w -> FilterChip(selected = what == w, onClick = { what = w }, label = { Text(w) }) }
+                }
+                Text("Counts as your hours today. Never billed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            Button(enabled = minutes in 1..720, onClick = { onAdd(minutes, what) }, modifier = Modifier.testTag("office_add")) {
+                Text(if (minutes > 0) "Add $minutes min" else "Add")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+/** For meetings and shop time, in every list hours can go on. */
+@Composable
+internal fun OfficeRow(tag: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(vertical = 8.dp).testTag(tag), verticalArrangement = Arrangement.Center) {
+        Text(EstimateEntity.OFFICE_TITLE, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text("Meetings and shop time. Never billed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
@@ -585,7 +655,7 @@ fun ClockOutWrapUpDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 val shiftHours = (now - entry.startedAt).coerceAtLeast(0L) / 3_600_000.0
-                LunchCheckbox(breakMin) { breakMin = it }
+                if (breakMin > 0) Text("$breakMin min lunch comes out of this.", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Paid time: ${formatHours((shiftHours - breakMin / 60.0).coerceAtLeast(0.0))} hrs",
@@ -593,44 +663,47 @@ fun ClockOutWrapUpDialog(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = { editStart = true }) { Text("Fix clock-in time") }
+                    TextButton(onClick = { editStart = true }) { Text("Fix time or lunch") }
                 }
                 OutlinedTextField(
                     value = work, onValueChange = { work = it.take(300) },
                     label = { Text("What did you get done?") }, minLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("wrapup_work")
                 )
-                OutlinedTextField(
-                    value = used, onValueChange = { used = it.take(180) },
-                    label = { Text("Materials / things used") },
-                    placeholder = { Text("e.g. 3 sheets drywall, 1 box screws, mud") },
-                    minLines = 2, modifier = Modifier.fillMaxWidth()
-                )
-                Text("Photos of the work", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
-                            else cameraPermission.launch(Manifest.permission.CAMERA)
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp)); Text("Take photo")
+                // Office time has no job for materials and photos to go on
+                if (entry.estimateId != EstimateEntity.OFFICE_ID) {
+                    OutlinedTextField(
+                        value = used, onValueChange = { used = it.take(180) },
+                        label = { Text("Materials / things used") },
+                        placeholder = { Text("e.g. 3 sheets drywall, 1 box screws, mud") },
+                        minLines = 2, modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Photos of the work", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+                                else cameraPermission.launch(Manifest.permission.CAMERA)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp)); Text("Take photo")
+                        }
+                        OutlinedButton(
+                            onClick = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp)); Text("From gallery")
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp)); Text("From gallery")
-                    }
+                    Text(
+                        if (photoCount == 0) "No photos added yet." else "$photoCount photo(s) ready — they'll be added to this job's gallery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (photoCount == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Text(
-                    if (photoCount == 0) "No photos added yet." else "$photoCount photo(s) ready — they'll be added to this job's gallery.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (photoCount == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Button(
                     onClick = { if (work.isBlank() && used.isBlank() && photoCount == 0) askSkip = true else finish(save = true) },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -682,7 +755,7 @@ private fun LunchCheckbox(selected: Int, onSelect: (Int) -> Unit) {
     val toggle = { onSelect(if (selected > 0) 0 else LaborEntryEntity.LUNCH_MINUTES) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { toggle() }) {
         Checkbox(checked = selected > 0, onCheckedChange = { toggle() }, modifier = Modifier.testTag("took_lunch"))
-        Text("Took lunch (unpaid)", style = MaterialTheme.typography.labelLarge)
+        Text("Took lunch without punching it (unpaid)", style = MaterialTheme.typography.labelLarge)
     }
     if (selected > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         BREAK_CHOICES.forEach { (min, label) ->

@@ -181,6 +181,26 @@ class JobBackupTest {
     }
 
     @Test
+    fun officeTimeAndPunchedLunchesAreInTheHours() {
+        val hour = 3_600_000L
+        fun punch(id: Long, job: Long, from: Long, to: Long) = LaborEntryEntity(id = id, estimateId = job, workerUid = "a", workerName = "Mike", startedAt = from, endedAt = to)
+        val job = data.jobs[0].id
+        val office = EstimateEntity.OFFICE_ID
+        val files = JobBackup.files(data.copy(
+            jobs = data.jobs + EstimateEntity.office(),
+            labor = listOf(punch(1, job, may1, may1 + 3 * hour), punch(2, job, may1 + 3 * hour + hour / 2, may1 + 6 * hour), punch(3, office, may1 + 6 * hour, may1 + 7 * hour))
+        ), now)
+        fun text(folder: String, name: String) = (files.single { it.folders.first() == folder && it.name == name }.source as BackupSource.Text).text
+        // The half hour between the two punches is the lunch
+        assertTrue(text("Jobs", "Worker hours.csv").contains("2026-05-01 12:30 PM,2026-05-01 3:00 PM,0,2.50,,30"))
+        assertTrue(text("Office time", "Worker hours.csv").contains("Mike,2026-05-01 3:00 PM,2026-05-01 4:00 PM,0,1.00,"))
+        assertTrue(text("Company lists", "All worker hours.csv").contains("Office,#99999,Mike"))
+        // Office isn't a job, so it has no quote and isn't counted as one
+        assertEquals(1, files.count { it.folders.first() == "Office time" })
+        assertFalse(text("Company lists", "All jobs.csv").contains("Office"))
+    }
+
+    @Test
     fun namesWorkOnADriveSetUpForWindows() {
         assertEquals("a b c", JobBackup.safeName("a/b:c. "))
         assertEquals("", JobBackup.safeName("???"))

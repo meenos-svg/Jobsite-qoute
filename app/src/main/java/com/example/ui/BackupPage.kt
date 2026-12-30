@@ -95,7 +95,7 @@ internal fun BackupContent(state: BackupState, lastBackupMs: Long, onFolder: () 
                     BackupState.Ready -> {
                         Text("Makes a Job Quotes folder with a folder for each job. Inside each job:", style = MaterialTheme.typography.bodyLarge)
                         Text("Quote\nChange orders\nPhotos\nReceipts\nWorker hours\nInvoices\nNotes and voice memos\nDaily logs", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp))
-                        Text("Your clients, price book and calendar go in too.", style = MaterialTheme.typography.bodyLarge)
+                        Text("Office time, clients, your price book and calendar go in too.", style = MaterialTheme.typography.bodyLarge)
                         Text(
                             "Hard drive: plug it into the phone, tap the button, then pick the drive. Next time it only adds what's new.\n\n" +
                                 "Zip file: if the drive only plugs into your computer. Move the file to the computer, then unzip it onto the drive.",

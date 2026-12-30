@@ -51,7 +51,9 @@ data class BackupData(
     val sentCopies: Map<Long, List<File>> = emptyMap(),
     /** The saved settings that aren't in [settings], without any key or password. */
     val otherSettings: Map<String, String> = emptyMap()
-)
+) {
+    val realJobs: List<EstimateEntity> get() = jobs.filterNot { it.isOffice }
+}
 
 /** Where a file in the backup comes from. */
 sealed interface BackupSource {
@@ -79,6 +81,8 @@ data class JobFolder(val date: String, val label: String, val tag: String) {
 object JobBackup {
     const val ROOT = "Job Quotes"
     const val JOBS = "Jobs"
+    /** Meetings and shop time, which aren't on any job. */
+    const val OFFICE = "Office time"
     const val LISTS = "Company lists"
     const val APP_DATA = "App data"
 
@@ -118,7 +122,7 @@ object JobBackup {
     }
 
     private fun jobFiles(e: EstimateEntity, data: BackupData, nowMs: Long): List<BackupFile> = buildList {
-        val folder = listOf(JOBS, jobFolder(e).name)
+        val folder = if (e.isOffice) listOf(OFFICE) else listOf(JOBS, jobFolder(e).name)
         fun add(section: String, name: String, source: BackupSource, once: Boolean = false) = add(BackupFile(folder + section, name, source, once))
         fun sheet(section: String, name: String, head: List<String>, rows: List<List<String>>) {
             if (rows.isNotEmpty()) add(section, name, BackupSource.Text(csv(head, rows)))
@@ -130,7 +134,7 @@ object JobBackup {
         val orders = data.changeOrders.filter { it.estimateId == e.id }
         val changes = ChangeOrderCalculator.summarizeJob(calc, orders, rates)
 
-        add(BackupFile(folder, "Job details.txt", BackupSource.Text(details(e, calc, changes, rates))))
+        if (!e.isOffice) add(BackupFile(folder, "Job details.txt", BackupSource.Text(details(e, calc, changes, rates))))
         if (lines.isNotEmpty()) {
             // A quote that went out is named by its day, so sending a new one later leaves the old one on the drive
             val sentAt = QuoteRates.sentAtMs(e.lockedRates) ?: e.approvedAtMs?.takeIf { it > 0L }
@@ -166,7 +170,7 @@ object JobBackup {
         receipts.forEach { r -> pictures[r.id]?.let { add(RECEIPTS, it, BackupSource.Copy(File(r.photoPath)), once = true) } }
         sheet(RECEIPTS, "Receipts.csv", RECEIPT_HEAD + "Picture", receipts.map { receiptRow(it) + pictures[it.id].orEmpty() })
 
-        sheet(HOURS, "Worker hours.csv", HOURS_HEAD, data.labor.filter { it.estimateId == e.id }.sortedBy { it.startedAt }.map { hoursRow(it, nowMs) })
+        sheet(HOURS, "Worker hours.csv", HOURS_HEAD, data.labor.filter { it.estimateId == e.id }.sortedBy { it.startedAt }.map { hoursRow(it, data.labor, nowMs) })
         sheet(INVOICES, "Invoices.csv", INVOICE_HEAD, data.invoices.filter { it.estimateId == e.id }.sortedBy { it.issuedAt }.map(::invoiceRow))
 
         val memos = data.voiceMemos.filter { it.estimateId == e.id }.sortedBy { it.createdAt }
@@ -216,7 +220,7 @@ object JobBackup {
         val templates = d.templates.associateBy { it.id }
         return listOf(
             Triple("All jobs.csv", jobHead + listOf("Client", "Address", "Status", "Time and material", "Written", "Won", "Quote total", "With approved change orders"),
-                d.jobs.sortedByDescending { it.createdAt }.map { e ->
+                d.realJobs.sortedByDescending { it.createdAt }.map { e ->
                     val rates = e.ratesFor(d.settings)
                     val calc = EstimateCalculator.calculate(d.lines.filter { it.estimateId == e.id }, rates)
                     val changes = ChangeOrderCalculator.summarizeJob(calc, d.changeOrders.filter { it.estimateId == e.id }, rates)
@@ -224,7 +228,7 @@ object JobBackup {
                 }),
             Triple("All quote items.csv", jobHead + LINE_HEAD.dropLast(2), d.lines.map { job(it.estimateId) + lineRow(it) }),
             Triple("All receipts.csv", jobHead + RECEIPT_HEAD, d.receipts.sortedBy { it.createdAt }.map { job(it.estimateId) + receiptRow(it) }),
-            Triple("All worker hours.csv", jobHead + HOURS_HEAD, d.labor.sortedBy { it.startedAt }.map { job(it.estimateId) + hoursRow(it, nowMs) }),
+            Triple("All worker hours.csv", jobHead + HOURS_HEAD, d.labor.sortedBy { it.startedAt }.map { job(it.estimateId) + hoursRow(it, d.labor, nowMs) }),
             Triple("All invoices.csv", jobHead + INVOICE_HEAD, d.invoices.sortedBy { it.issuedAt }.map { job(it.estimateId) + invoiceRow(it) }),
             Triple("All change orders.csv", jobHead + listOf("Number", "Title", "Why", "Status", "Written", "Approved", "Items"),
                 d.changeOrders.map { job(it.estimateId) + listOf(it.coNumber, it.title, it.reasonNote, it.statusEnum().label, day(it.createdAt), day(it.approvedAt), it.itemsJson) }),
@@ -267,9 +271,14 @@ object JobBackup {
     private val RECEIPT_HEAD = listOf("Bought", "Store", "Total", "How many items", "Items", "Notes", "Logged by", "Logged")
     private fun receiptRow(r: JobReceiptEntity) = listOf(DailyLog.receiptDay(r), r.vendorName, num(r.totalAmount), r.itemCount.toString(), r.itemsSummary, r.notes, r.loggedByName, time(r.createdAt))
 
-    private val HOURS_HEAD = listOf("Worker", "In", "Out", "Lunch minutes", "Hours", "Note")
-    private fun hoursRow(l: LaborEntryEntity, nowMs: Long) =
-        listOf(l.workerName, time(l.startedAt), if (l.isRunning) "Still on the clock" else time(l.endedAt), l.breakMinutes.toString(), num(l.hours(nowMs)), l.note)
+    private val HOURS_HEAD = listOf("Worker", "In", "Out", "Lunch taken out, minutes", "Hours", "Note", "Off the clock before this, minutes")
+
+    /** A lunch that was punched is the time between two punches, so the last column shows it. Jobs count together: [all] is everybody's. */
+    private fun hoursRow(l: LaborEntryEntity, all: List<LaborEntryEntity>, nowMs: Long): List<String> {
+        val before = all.filter { it.workerUid == l.workerUid && it.id != l.id && it.startedAt < l.startedAt && day(it.startedAt) == day(l.startedAt) }.mapNotNull { it.endedAt }.maxOrNull()
+        val off = before?.let { Math.round((l.startedAt - it) / 60_000.0) }?.takeIf { it > 0 }
+        return listOf(l.workerName, time(l.startedAt), if (l.isRunning) "Still on the clock" else time(l.endedAt), l.breakMinutes.toString(), num(l.hours(nowMs)), l.note, off?.toString().orEmpty())
+    }
 
     private val INVOICE_HEAD = listOf("Number", "Sent", "Hours", "Labor", "Materials", "Tax", "Total", "Paid", "Paid on", "Still owed", "Notes")
     private fun invoiceRow(i: InvoiceEntity) =
@@ -297,6 +306,7 @@ object JobBackup {
         "   $QUOTE, $CHANGES, $PHOTOS, $RECEIPTS,",
         "   $HOURS, $INVOICES, $NOTES, $LOGS.",
         "   A folder is only there if the job has something to go in it.",
+        "Office time: meetings and shop time that aren't on a job.",
         "Company lists: every job, receipt, hour, client and price in one sheet each. Every backup day keeps its own.",
         "App data: a copy of the app's own database, for putting everything back into the app. Leave it as it is.", "",
         "The .csv files open in Excel or Google Sheets.",

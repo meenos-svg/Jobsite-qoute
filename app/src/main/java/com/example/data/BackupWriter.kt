@@ -60,7 +60,7 @@ class BackupWriter(private val copyDatabase: (java.io.OutputStream) -> Unit) {
 
     suspend fun write(data: BackupData, sink: BackupSink, nowMs: Long, warnings: List<String> = emptyList(), onProgress: (Int, Int) -> Unit = { _, _ -> }): BackupResult {
         val files = JobBackup.files(data, nowMs)
-        val renamed = data.jobs.map(JobBackup::jobFolder).mapNotNull { f -> sink.existingJobFolder(f)?.let { f.name to it } }.toMap()
+        val renamed = data.realJobs.map(JobBackup::jobFolder).mapNotNull { f -> sink.existingJobFolder(f)?.let { f.name to it } }.toMap()
         val missing = warnings.toMutableList()
         var copied = 0
         var skipped = 0
@@ -73,8 +73,8 @@ class BackupWriter(private val copyDatabase: (java.io.OutputStream) -> Unit) {
         }
         val noPicture = data.receipts.count { it.photoPath.isBlank() }
         if (noPicture > 0) missing += "$noPicture receipt${if (noPicture == 1) " has" else "s have"} no picture on this phone. Receipt pictures stay on the phone that took them."
-        sink.write(emptyList(), "READ ME.txt") { it.write(JobBackup.readMe(data.settings.contractorCompany, nowMs, data.jobs.size, missing).toByteArray()) }
-        return BackupResult(data.jobs.size, copied, skipped, missing)
+        sink.write(emptyList(), "READ ME.txt") { it.write(JobBackup.readMe(data.settings.contractorCompany, nowMs, data.realJobs.size, missing).toByteArray()) }
+        return BackupResult(data.realJobs.size, copied, skipped, missing)
     }
 
     private fun writeOne(file: BackupFile, folders: List<String>, sink: BackupSink, missing: MutableList<String>): Boolean {
