@@ -50,6 +50,22 @@ class LaborCheckDialogTest {
     }
 
     @Test
+    fun aWorkerCostAsHighAsTheRateIsFlaggedAndCanBeChangedHere() {
+        var saved = 0.0
+        val seen = androidx.compose.runtime.mutableStateOf(check.copy(crewCostPerHour = 75.0))
+        rule.setContent {
+            LaborCheckDialog("Bath", seen.value, showMoney = true, onSetCrewCost = { saved = it; seen.value = check.copy(crewCostPerHour = it) }, onSend = {}, onGoBack = {})
+        }
+        rule.onNodeWithTag("worker_cost_too_high").assertExists()
+        rule.onNodeWithTag("change_worker_cost").performScrollTo().performClick()
+        rule.onNodeWithTag("labor_check_cost").performScrollTo().performTextReplacement("50")
+        rule.onNodeWithTag("labor_check_save_cost").performClick()
+        assertEquals(50.0, saved, 0.0)
+        rule.onNodeWithTag("worker_cost_too_high").assertDoesNotExist()
+        rule.onNodeWithText("You charge $15.00 on top of that, which is 30%.").assertExists()
+    }
+
+    @Test
     fun crewSeeHoursButNoMoney() {
         rule.setContent { LaborCheckDialog("Bath", check.copy(crewCostPerHour = 80.0), showMoney = false, onSetCrewCost = {}, onSend = {}, onGoBack = {}) }
         rule.onNodeWithText("73 sq ft per man-hour", substring = true).assertExists()

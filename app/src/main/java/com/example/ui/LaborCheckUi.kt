@@ -102,11 +102,20 @@ fun LaborCheckSection(
         )
         if (showMoney && check.usualCushionPct != null) CushionPart(check, check.usualCushionPct, onSetCushion)
         if (showMoney) {
+            if (check.knowsCost) WorkerCostPart(check, onSetCrewCost)
             if (check.rate > 0.0) Text(
                 "You're charging ${money(check.chargedPerHour.toBigDecimal())} a man-hour" +
                     (if (check.markupPct > 0.0) ": your ${money(check.rate.toBigDecimal())} rate plus ${hrs(check.markupPct)}% markup." else "."),
                 style = small
             )
+            val calc = EstimateCalculator.calculate(check.items, check.rates)
+            calc.plumbingHourlyRate?.takeIf { calc.plumbingHours > 0.0 }?.let { rate ->
+                val charged = rate.toDouble() * (1.0 + check.markupPct / 100.0)
+                Text(
+                    "Plumbing is ${money(charged.toBigDecimal())} a man-hour, on ${hrs(calc.plumbingHours)} hrs of this job.",
+                    style = small, modifier = Modifier.testTag("plumbing_rate_note")
+                )
+            }
             if (onSetRate != null) RateFix(check, onSetRate)
             if (check.knowsCost) {
                 Text("Labor price ${money(check.laborPrice)}, your crew costs ${money(check.cost)}.", style = small)
@@ -117,7 +126,7 @@ fun LaborCheckSection(
                 )
             } else {
                 Text("Labor price ${money(check.laborPrice)}. If you know what a worker costs you, put it in to see if that covers it.", style = small)
-                CrewCostField(onSetCrewCost)
+                CrewCostField(onSave = onSetCrewCost)
             }
         }
         check.past?.let { PastJobsSection(it, check.hours, showMoney) }
@@ -276,6 +285,27 @@ private fun DumpFix(
     }
 }
 
+/** What a worker costs, ahead of what the client pays, so the two aren't mixed up. */
+@Composable
+private fun WorkerCostPart(check: QuoteLaborCheck.Result, onSetCrewCost: (Double) -> Unit) {
+    fun money(v: Double) = EstimateCalculator.formatCurrency(v)
+    val cost = check.crewCostPerHour
+    val over = check.chargedPerHour - cost
+    val small = MaterialTheme.typography.bodySmall
+    var changing by rememberSaveable { mutableStateOf(false) }
+    Text("A worker costs you ${money(cost)} an hour.", style = small, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("worker_cost"))
+    if (check.rate > 0.0) {
+        if (over < 0.005) Text(
+            "That's ${if (over < -0.005) "more than" else "the same as"} the ${money(check.chargedPerHour)} you charge, so labor makes nothing. Make sure it's wages plus taxes and insurance, not what you bill.",
+            style = small, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("worker_cost_too_high")
+        ) else Note("You charge ${money(over)} on top of that, which is ${EstimateCalculator.formatDecimal(over / cost * 100, 1)}%.")
+    }
+    if (changing) {
+        CrewCostField(cost) { onSetCrewCost(it); changing = false }
+        TextButton(onClick = { changing = false }) { Text("Cancel") }
+    } else TextButton(onClick = { changing = true }, modifier = Modifier.testTag("change_worker_cost")) { Text("Change worker cost") }
+}
+
 @Composable
 private fun RateFix(check: QuoteLaborCheck.Result, onSetRate: (Double, Double) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
@@ -394,9 +424,9 @@ private fun days(hours: Double, people: Int): String {
 }
 
 @Composable
-internal fun CrewCostField(onSave: (Double) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    val cost = text.toDoubleOrNull()?.takeIf { it > 0.0 }
+internal fun CrewCostField(current: Double = 0.0, onSave: (Double) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(if (current > 0.0) plain(current) else "") }
+    val cost = text.toDoubleOrNull()?.takeIf { it > 0.0 && it != current }
     OutlinedTextField(
         value = text,
         onValueChange = { raw -> text = raw.filter { it.isDigit() || it == '.' }.take(8) },

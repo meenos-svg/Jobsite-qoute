@@ -55,6 +55,8 @@ class SettingsStore(private val context: Context) {
         val CREW_COST_PER_HOUR = doublePreferencesKey("crew_cost_per_hour")
         val TARGET_MARGIN_PCT = doublePreferencesKey("target_margin_pct")
         val HOURS_CUSHION_PCT = doublePreferencesKey("hours_cushion_pct")
+        val PLUMBING_LABOR_RATE = doublePreferencesKey("plumbing_labor_rate")
+        val KEPT_OLD_RATE = booleanPreferencesKey("kept_old_labor_rate")
         val JOB_START_HOUR = intPreferencesKey("calendar_job_start_hour")
         val JOB_REMINDER_LEAD_MIN = intPreferencesKey("calendar_job_reminder_lead_min")
         val CREW_COST_UPDATED_AT = longPreferencesKey("crew_cost_updated_at")
@@ -87,7 +89,8 @@ class SettingsStore(private val context: Context) {
             contractorZip = prefs[Keys.CONTRACTOR_ZIP] ?: defaults.contractorZip,
             contractorWebsite = prefs[Keys.CONTRACTOR_WEBSITE] ?: defaults.contractorWebsite,
             contractorLogoPath = prefs[Keys.CONTRACTOR_LOGO_PATH] ?: defaults.contractorLogoPath,
-            contractorLogoDataUrl = prefs[Keys.CONTRACTOR_LOGO_DATA_URL] ?: defaults.contractorLogoDataUrl
+            contractorLogoDataUrl = prefs[Keys.CONTRACTOR_LOGO_DATA_URL] ?: defaults.contractorLogoDataUrl,
+            plumbingLaborRate = prefs[Keys.PLUMBING_LABOR_RATE] ?: com.example.domain.PlumbingRate.STARTING
         )
     }
 
@@ -112,6 +115,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setHoursCushionPct(pct: Double) {
         context.jobSiteDataStore.edit { it[Keys.HOURS_CUSHION_PCT] = pct.coerceIn(0.0, HoursCushion.MAX_PCT) }
+    }
+
+    /** Said no to [com.example.domain.RateSwitch], so it doesn't ask on this phone again. */
+    val keptOldRateFlow: Flow<Boolean> = context.jobSiteDataStore.data.map { it[Keys.KEPT_OLD_RATE] ?: false }
+
+    suspend fun keepOldRate() {
+        context.jobSiteDataStore.edit { it[Keys.KEPT_OLD_RATE] = true }
     }
 
     /** Calendar: what time jobs start on their scheduled day, and how long before to remind (-1 = off). */
@@ -145,6 +155,8 @@ class SettingsStore(private val context: Context) {
     suspend fun updateSettings(settings: GlobalSettings) {
         context.jobSiteDataStore.edit { prefs ->
             prefs[Keys.HOURLY_LABOR_RATE] = settings.hourlyLaborRate.coerceAtLeast(0.0)
+            // The company's copy in the cloud doesn't have it, so a blank never wipes this phone's
+            settings.plumbingLaborRate?.let { prefs[Keys.PLUMBING_LABOR_RATE] = it.coerceAtLeast(0.0) }
             prefs[Keys.EMERGENCY_RATE_MULTIPLIER] = settings.safeEmergencyMultiplier
             prefs[Keys.MATERIAL_MARKUP_PCT] = settings.materialMarkupPct.coerceAtLeast(0.0)
             prefs[Keys.LABOR_MARKUP_PCT] = settings.laborMarkupPct.coerceAtLeast(0.0)

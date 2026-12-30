@@ -156,7 +156,7 @@ fun JobSiteApp(
         AiScopeSummaryReviewScreen(
             session = pendingScopeReview,
             existingLines = state.lineItems,
-            settings = state.settings,
+            settings = state.ratesForQuote(pendingScopeReview.targetEstimateId),
             priceBook = state.priceBook,
             snackbarHostState = snackbarHostState,
             onToggleItem = { draftId -> viewModel.toggleStagedScopeItem(draftId) },
@@ -254,6 +254,15 @@ fun JobSiteApp(
             onSetRate = { rate, markup -> viewModel.setCheckRate(warning.estimateId, rate, markup) },
             onSend = { viewModel.sendWithLabor() },
             onGoBack = { viewModel.dismissLaborWarning() }
+        )
+    }
+
+    val keptOldRate by viewModel.keptOldRate.collectAsStateWithLifecycle()
+    if (com.example.domain.RateSwitch.offer(state.settings, state.cloudSyncState.isAdmin, keptOldRate)) {
+        RateSwitchDialog(
+            plumbingRate = state.settings.plumbingLaborRate ?: com.example.domain.PlumbingRate.STARTING,
+            onSwitch = { viewModel.switchCompanyRate() },
+            onKeep = { viewModel.keepOldRate() }
         )
     }
 

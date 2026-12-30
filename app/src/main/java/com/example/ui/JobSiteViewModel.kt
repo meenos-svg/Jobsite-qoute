@@ -336,6 +336,10 @@ data class JobSiteUiState(
     val quoteSettings: GlobalSettings
         get() = activeEstimate?.ratesFor(settings) ?: settings
 
+    /** The rates items going onto this quote are charged at; the company's when it isn't the open one. */
+    fun ratesForQuote(estimateId: Long): GlobalSettings =
+        activeEstimate?.takeIf { it.id == estimateId }?.ratesFor(settings) ?: settings
+
     val pendingQuickNotes: List<OfflineQuickNoteEntity>
         get() = quickNotes.filter { !it.isConverted }
 
@@ -3402,7 +3406,7 @@ class JobSiteViewModel(
             return
         }
 
-        val currentSettings = uiState.value.settings
+        val currentSettings = uiState.value.ratesForQuote(session.targetEstimateId)
         val summary = ScopeReviewAggregator.summarize(session.items, currentSettings)
 
         viewModelScope.launch {
@@ -5437,6 +5441,39 @@ class JobSiteViewModel(
         viewModelScope.launch {
             repository.setQuoteOwnRates(estimateId, rates)
             pushQuoteRates(estimateId)
+        }
+    }
+
+    /** True until it's read, so the question never flashes up at someone who already said no. */
+    val keptOldRate: StateFlow<Boolean> = repository.keptOldRateFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun keepOldRate() {
+        viewModelScope.launch { repository.keepOldRate() }
+    }
+
+    /** Moves the company to the new hourly rate; quotes already written stay where they are. */
+    fun switchCompanyRate() {
+        if (!requireAdminPermission("update company rates and settings")) return
+        viewModelScope.launch {
+            repository.switchCompanyRate(com.example.domain.RateSwitch.NEW).forEach { pushQuoteRates(it) }
+            _snackbarEvents.tryEmit("New quotes now charge \$${com.example.domain.EstimateCalculator.formatDecimal(com.example.domain.RateSwitch.NEW)} an hour.")
+        }
+    }
+
+    /**
+     * The Rates card on a quote. A quote with its own rates changes alone, else the company's do. The plumbing rate is
+     * always saved with the quote; off "Just this quote", new quotes start with it too.
+     */
+    fun updateQuoteRates(estimate: EstimateEntity?, before: GlobalSettings, updated: GlobalSettings, justThisQuote: Boolean) {
+        if (estimate != null && justThisQuote) return setQuoteOwnRates(estimate.id, updated)
+        val plumbingChanged = updated.plumbingLaborRate != before.plumbingLaborRate
+        if (!requireAdminPermission("update company rates and settings")) return
+        viewModelScope.launch {
+            repository.updateSettings(if (plumbingChanged) updated else updated.copy(plumbingLaborRate = null))
+            if (plumbingChanged && estimate != null && !estimate.isTimeAndMaterials) {
+                repository.setPlumbingRate(estimate.id, updated.plumbingLaborRate)
+                pushQuoteRates(estimate.id)
+            }
         }
     }
 

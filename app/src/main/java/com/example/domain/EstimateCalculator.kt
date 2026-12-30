@@ -20,7 +20,11 @@ data class CalculatedLineItem(
     /** Client-facing materials price; always clientLineTotal - clientLaborTotal so the two add up exactly. */
     val clientMaterialTotal: BigDecimal = clientLineTotal.subtract(clientLaborTotal),
     /** The man-hours this line is charged at: the item's own hours plus the quote's cushion. */
-    val chargedHours: Double = item.laborHours
+    val chargedHours: Double = item.laborHours,
+    /** What an hour of this line's work is charged at, before markup. */
+    val hourlyRate: BigDecimal = BigDecimal.ZERO,
+    /** Charged at the quote's plumbing rate. */
+    val isPlumbing: Boolean = false
 )
 
 data class CategoryGroupSummary(
@@ -58,6 +62,7 @@ data class EstimateCalculation(
     val verificationItems: List<EstimateLineItemEntity>,
     /** The man-hours the client pays for, cushion included. */
     val totalLaborHours: Double,
+    /** The regular rate. Plumbing has its own, [plumbingHourlyRate]. */
     val effectiveHourlyRate: BigDecimal = BigDecimal.ZERO,
     val materialSubtotal: BigDecimal,
     val laborSubtotal: BigDecimal,
@@ -73,8 +78,12 @@ data class EstimateCalculation(
     /** Client price of fee lines (permits, dumpsters...) left out of the taxable amount. See [TaxRules]. */
     val nonTaxableTotal: BigDecimal = BigDecimal.ZERO,
     /** The man-hours the work itself should take: what to compare clocked hours with. */
-    val baseLaborHours: Double = totalLaborHours
+    val baseLaborHours: Double = totalLaborHours,
+    /** Null when the quote charges one rate for everything. */
+    val plumbingHourlyRate: BigDecimal? = null
 ) {
+    /** The hours charged at [plumbingHourlyRate], cushion included. */
+    val plumbingHours: Double get() = lines.filter { it.isPlumbing }.sumOf { it.chargedHours }
     val cushionHours: Double get() = totalLaborHours - baseLaborHours
 }
 
@@ -104,6 +113,8 @@ object EstimateCalculator {
         val hourlyRate = baseHourlyRate
             .multiply(emergencyMult)
             .setScale(2, RoundingMode.HALF_UP)
+        val plumbingRate = settings.plumbingLaborRate
+            ?.let { bd(it.coerceAtLeast(0.0)).multiply(emergencyMult).setScale(2, RoundingMode.HALF_UP) }
         val matMarkupPct = bd(settings.materialMarkupPct.coerceAtLeast(0.0))
         val labMarkupPct = bd(settings.laborMarkupPct.coerceAtLeast(0.0))
         val matMultiplier = BigDecimal.ONE.add(matMarkupPct.divide(HUNDRED, 6, RoundingMode.HALF_UP))
@@ -130,8 +141,10 @@ object EstimateCalculator {
                 .multiply(bd(safeUnitCost))
                 .setScale(2, RoundingMode.HALF_UP)
 
+            val plumbing = plumbingRate != null && PlumbingRate.isPlumbing(item.category, item.itemName)
+            val lineRate = if (plumbing) plumbingRate else hourlyRate
             val lineLab = bd(safeHours)
-                .multiply(hourlyRate)
+                .multiply(lineRate)
                 .setScale(2, RoundingMode.HALF_UP)
 
             val lineTot = lineMat.add(lineLab).setScale(2, RoundingMode.HALF_UP)
@@ -153,7 +166,9 @@ object EstimateCalculator {
                 clientLineTotal = clientLineTot,
                 clientLaborTotal = clientLineLab,
                 clientMaterialTotal = clientLineMat,
-                chargedHours = safeHours
+                chargedHours = safeHours,
+                hourlyRate = lineRate,
+                isPlumbing = plumbing
             )
         }
 
@@ -276,7 +291,8 @@ object EstimateCalculator {
             clientLaborTotal = calculatedLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.clientLaborTotal) }
                 .setScale(2, RoundingMode.HALF_UP),
             nonTaxableTotal = nonTaxableTotal,
-            baseLaborHours = baseHours
+            baseLaborHours = baseHours,
+            plumbingHourlyRate = plumbingRate
         )
     }
 
