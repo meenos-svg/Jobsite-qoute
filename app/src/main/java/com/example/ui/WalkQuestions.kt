@@ -27,13 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 
 /** What the AI thinks he forgot, asked before it builds the estimate. A blank answer is a skip. */
 @Composable
 internal fun WalkQuestionsDialog(questions: List<String>, onBuild: (List<Pair<String, String>>) -> Unit, onClose: () -> Unit) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
+    FullPageDialog(onDismissRequest = onClose) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { WalkQuestionsContent(questions, onBuild, onClose, Modifier.systemBarsPadding().imePadding()) }
     }
 }

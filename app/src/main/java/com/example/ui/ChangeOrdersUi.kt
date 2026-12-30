@@ -988,6 +988,7 @@ fun ChangeOrderRequestDialog(
             shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = tallestDialog())
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .testTag("change_order_request_dialog")
         ) {
@@ -1362,6 +1363,7 @@ fun ChangeOrderEditorDialog(
             shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = tallestDialog())
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .testTag("change_order_editor_dialog")
         ) {
@@ -1931,6 +1933,7 @@ private fun PriceBookPickerForChangeOrderDialog(
             shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = tallestDialog())
                 .padding(horizontal = 16.dp, vertical = 28.dp)
         ) {
             Column(
