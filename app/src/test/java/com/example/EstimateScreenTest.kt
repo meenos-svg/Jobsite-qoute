@@ -164,7 +164,7 @@ class EstimateScreenTest {
         rule.onNodeWithText("Apply egress fixes").performClick()
         rule.waitUntil(10_000) { idle(); vm.uiState.value.lineItems.size > 6 }
         val lines = vm.uiState.value.lineItems
-        assertEquals(600.0, lines.single { it.itemName.startsWith("Excavator") }.unitMaterialCost, 0.0)
+        assertEquals(2.0 to 600.0, lines.single { it.itemName.startsWith("Excavator") }.let { it.qty to it.unitMaterialCost })
         assertEquals(18.0, lines.single { it.id == 6L }.laborHours, 0.0)
         // Nothing left, so the next check is for the quote's own trade, and the price is there for the next egress
         vm.runDeckCheck(1)

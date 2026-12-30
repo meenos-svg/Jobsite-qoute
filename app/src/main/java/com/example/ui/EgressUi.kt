@@ -76,8 +76,11 @@ fun EgressPlanDialog(start: EgressPlan?, onSave: (EgressPlan) -> Unit, onUseQuot
                     pick("Footing drain", p.footingDrain, "egress_footing") { p = p.copy(footingDrain = true) }
                     pick("Gravel", !p.footingDrain, "egress_gravel") { p = p.copy(footingDrain = false) }
                 }
-                NumberField("Excavator price for this job \$", dig, "egress_dig") { dig = it }
-                Note("With the operator and laborer, dig and backfill. Used on new dig lines and remembered for the next quote.")
+                ask("Excavator") {
+                    (1..3).forEach { d -> pick(if (d == 1) "1 day" else "$d days", p.digDays == d, "egress_days_$d") { p = p.copy(digDays = d) } }
+                }
+                NumberField("Excavator price a day \$", dig, "egress_dig") { dig = it }
+                Note("With the operator and laborer. One day digs, the next backfills and tamps. If the line is already on the quote, change its Qty there.")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     IntBox("Windows", p.count) { p = p.copy(count = it) }
                     IntBox("Deep in", p.depthIn) { p = p.copy(depthIn = it) }

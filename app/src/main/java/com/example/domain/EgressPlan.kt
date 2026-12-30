@@ -24,8 +24,10 @@ data class EgressPlan(
     val footingDrain: Boolean = true,
     /** A concrete cutter cuts the wall, not the crew. */
     val cutterHired: Boolean = false,
-    /** Excavator with its operator and laborer, dig and backfill, for the whole job. */
+    /** Excavator with its operator and laborer, for a day. */
     val digPrice: Double = DIG_PRICE,
+    /** One day to dig, another to backfill and tamp once the window is in. One if it all fits in a day. */
+    val digDays: Int = DIG_DAYS,
     /** Window size when the quote gives it; 0 = not known. */
     val windowWidthIn: Int = 0,
     val windowHeightIn: Int = 0,
@@ -33,23 +35,24 @@ data class EgressPlan(
     /** What the quote didn't say, so the numbers above are guesses. */
     val guessed: List<String> = emptyList()
 ) {
-    val isUsable: Boolean get() = count in 1..20 && depthIn in 12..144 && wellWidthIn in 12..144 && wellOutIn in 12..96 && digPrice.isFinite() && digPrice >= 0.0
+    val isUsable: Boolean get() = count in 1..20 && depthIn in 12..144 && wellWidthIn in 12..144 && wellOutIn in 12..96 && digPrice.isFinite() && digPrice >= 0.0 && digDays in 1..20
 
     fun summary(): String = "$count egress window${if (count == 1) "" else "s"}, ${if (block) "block" else "poured"} wall, well $wellWidthIn in wide, $wellOutIn in out and $depthIn in deep" +
         (if (!newOpening) ", opening already there" else if (cutterHired) ", hired concrete cutter" else "") + (if (footingDrain) ", drains to the footing drain" else ", drains into gravel") + "."
 
-    fun encode(): String = listOf("egress", count, block, newOpening, depthIn, wellWidthIn, wellOutIn, sillIn, footingDrain, cutterHired, digPrice, windowWidthIn, windowHeightIn).joinToString("|")
+    fun encode(): String = listOf("egress", count, block, newOpening, depthIn, wellWidthIn, wellOutIn, sillIn, footingDrain, cutterHired, digPrice, windowWidthIn, windowHeightIn, digDays).joinToString("|")
 
     companion object {
-        /** What Phillip's excavator charges for a day, laborer included (29 Dec 2026). A starting number: it's saved when changed. */
+        /** What Phillip's excavator charges for a day, laborer included, and his 2 days for a standard egress (29 Dec 2026): better over than short. */
         const val DIG_PRICE = 1500.0
+        const val DIG_DAYS = 2
 
         fun parse(text: String): EgressPlan? {
             val p = text.trim().split("|")
             if (p.size < 13 || p[0] != "egress") return null
             fun int(i: Int) = p[i].toIntOrNull()
             return EgressPlan(int(1) ?: return null, p[2] == "true", p[3] == "true", int(4) ?: return null, int(5) ?: return null, int(6) ?: return null, int(7) ?: 0,
-                p[8] == "true", p[9] == "true", p[10].toDoubleOrNull() ?: DIG_PRICE, int(11) ?: 0, int(12) ?: 0).takeIf { it.isUsable }
+                p[8] == "true", p[9] == "true", p[10].toDoubleOrNull() ?: DIG_PRICE, p.getOrNull(13)?.toIntOrNull() ?: DIG_DAYS, int(11) ?: 0, int(12) ?: 0).takeIf { it.isUsable }
         }
     }
 }
@@ -216,9 +219,9 @@ object EgressChecker {
         val dig = r("""\b(excavat\w*|dig|digging|backhoe|bobcat)\b""")
         val digIsIn = parts.any { dig.containsMatchIn(name(it)) } || units.any { it.unitMaterialCost >= Rules.ALL_IN_ONE && dig.containsMatchIn(all(it)) }
         if (!digIsIn) additions += ProposedScopeAddition(
-            category = CATEGORY, itemName = "Excavator with operator and laborer (egress dig and backfill)", qty = 1.0, unit = "each", wastePct = 0.0,
+            category = CATEGORY, itemName = "Excavator with operator and laborer (egress dig and backfill)", qty = plan.digDays.toDouble(), unit = "day", wastePct = 0.0,
             unitMaterialCost = plan.digPrice, laborHours = 0.0, confidence = ConfidenceLevel.MEDIUM, needsVerification = true,
-            verificationNote = "One price for the whole job: dig, then come back and backfill. Change it if the excavator gives you a job price."
+            verificationNote = if (plan.digDays == 1) "One day: dig, backfill and tamp all in the same day." else "${plan.digDays} days: the first to dig, then back to backfill and tamp once the window is in. Make it 1 if it can all be done in one."
         )
         if (plan.newOpening) {
             if (plan.cutterHired) need(cutting, count.toDouble(), "Concrete cutter to cut the egress opening", "each", if (plan.block) 1000.0 else 1500.0, 1.0, "Hired out, $wall wall. A rough number until you have the cutter's price.")
@@ -232,8 +235,8 @@ object EgressChecker {
         // Gravel and drain
         val tons = ceil(gravelTons(plan) * count - 1e-9)
         val slab = live.any { r("""\b(slab|driveway|patio|sidewalk|gravel base)\b""").containsMatchIn(name(it)) }
-        need(r("""\b(gravel|pea stone|crushed stone|clean stone|#57)\b"""), tons, "Clean gravel for egress well, bottom and backfill", "ton", 45.0, 0.25,
-            "12 in inside each well and all around it up to 6 in below the yard: about ${n(tons)} tons.", anywhere = !slab, perUnit = { l ->
+        need(r("""\b(gravel|pea stone|crushed stone|clean stone|#57)\b"""), tons, "Clean gravel for egress well, bottom and backfill", "ton", 45.0, 0.0,
+            "12 in inside each well and all around it up to 6 in below the yard: about ${n(tons)} tons. The excavator puts it in.", anywhere = !slab, perUnit = { l ->
                 when (l.unit.trim().lowercase(Locale.US)) {
                     "ton", "tons" -> 1.0
                     "cu yd", "yd", "yard", "yards" -> ConcreteTakeoff.Rules.GRAVEL_TONS_PER_CUYD

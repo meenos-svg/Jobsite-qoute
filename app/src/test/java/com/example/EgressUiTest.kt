@@ -78,8 +78,9 @@ class EgressUiTest {
         picture("egress-change")
         rule.onNodeWithTag("egress_block").performClick()
         rule.onNodeWithTag("egress_cutter").performClick()
+        rule.onNodeWithTag("egress_days_1").performScrollTo().performClick()
         rule.onNodeWithTag("egress_dig").performScrollTo().performTextReplacement("600")
         rule.onNodeWithTag("egress_save").performClick()
-        assertEquals(EgressPlan(block = true, cutterHired = true, digPrice = 600.0), saved)
+        assertEquals(EgressPlan(block = true, cutterHired = true, digPrice = 600.0, digDays = 1), saved)
     }
 }

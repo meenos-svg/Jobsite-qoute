@@ -37,7 +37,9 @@ class EgressCheckTest {
         listOf("Excavator", "Dirt", "gravel", "drain", "header", "treated", "Flashing", "sealant", "anchors", "trim", "Topsoil", "permit", "cover", "Ladder", "saw")
             .forEach { assertEquals(it, 1, r.adds(it).size) }
         assertEquals(15, r.additions.size)
-        assertEquals(1500.0, r.adds("Excavator").single().unitMaterialCost, 0.0)
+        // Two days: one to dig, one to backfill and tamp
+        assertEquals(Triple(2.0, "day", 1500.0), r.adds("Excavator").single().let { Triple(it.qty, it.unit, it.unitMaterialCost) })
+        assertEquals(1.0, check(bedroom, plan = EgressPlan(digDays = 1)).adds("Excavator").single().qty, 0.0)
         assertEquals(5.0, r.adds("gravel").single().qty, 0.0)
         // It has the window and the well already; only the hours are short: 6 + 4 + 12 to cut a poured wall
         assertEquals(16.0 to 22.0, r.updates.single().let { it.oldLaborHours to it.newLaborHours })
@@ -47,14 +49,16 @@ class EgressCheckTest {
     @Test fun addingThemLeavesNothingForAnyCheckToAsk() {
         val after = ApplyFixes.apply(bedroom, check(bedroom))
         assertEquals(emptyList<String>(), ApplyFixes.leftOver(check(after)))
+        // Dropping the excavator to one day on the line is his call
+        assertEquals(emptyList<String>(), ApplyFixes.leftOver(check(after.map { if (it.unit == "day") it.copy(qty = 1.0) else it })))
         val new = after.drop(bedroom.size)
         val labor = QuoteLaborCheck.check(after, GlobalSettings(hourlyLaborRate = 75.0), emptyList(), emptyMap(), 0.0)!!
         assertEquals(emptyList<String>(), labor.lines.filter { l -> new.any { it.id == l.item.id } }.flatMap { it.flags })
         assertEquals(emptyList<String>(), FitCheck.check(after, "Adding a bedroom", "Basement bedroom", 1).odd.map { it.line.itemName })
         assertEquals(emptySet<Long>(), DuplicateLineItemChecker.flags(after).keys)
         val egress = after.filter { it.id == his.id } + new
-        assertEquals(38.2, egress.sumOf { it.laborHours }, 0.01)
-        assertEquals(5206.0, egress.sumOf { it.unitMaterialCost * it.qty }, 0.01)
+        assertEquals(36.95, egress.sumOf { it.laborHours }, 0.01)
+        assertEquals(6706.0, egress.sumOf { it.unitMaterialCost * it.qty }, 0.01)
     }
 
     @Test fun wallOpeningAndDrainChangeTheWork() {
@@ -68,7 +72,7 @@ class EgressCheckTest {
         assertTrue(hired.adds("saw").isEmpty() && hired.updates.isEmpty())
         assertTrue(check(listOf(his), plan = EgressPlan(footingDrain = false)).adds("gravel").single().qty > 5.0)
         assertEquals(10.0, check(listOf(his.copy(qty = 2.0))).adds("gravel").single().qty, 0.0)
-        assertEquals(1.0, check(listOf(his.copy(qty = 2.0))).adds("Excavator").single().qty, 0.0)
+        assertEquals(2.0, check(listOf(his.copy(qty = 2.0))).adds("Excavator").single().qty, 0.0)
     }
 
     @Test fun leavesHoursHeSetAndPartsAlreadyThere() {
@@ -104,7 +108,7 @@ class EgressCheckTest {
         assertEquals(15, EgressChecker.gap(r, 1, emptySet())!!.missing.size)
         assertNull(EgressChecker.gap(r, 1, setOf(EgressChecker.gapKey(1))))
         assertNotNull(EgressChecker.gap(r, 2, setOf(EgressChecker.gapKey(1))))
-        val plan = EgressPlan(2, true, false, 48, 50, 40, 42, false, true, 600.0, 30, 42)
+        val plan = EgressPlan(2, true, false, 48, 50, 40, 42, false, true, 600.0, 1, 30, 42)
         assertEquals(plan, EgressPlan.parse(plan.encode()))
     }
 
