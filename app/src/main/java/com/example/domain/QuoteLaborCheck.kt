@@ -68,7 +68,9 @@ object QuoteLaborCheck {
         /** Only what would change the hours or find missing work, and only when the quote doesn't say. */
         val questions: List<RoomPace.Question> = emptyList(),
         /** Lines that may not belong on this quote. */
-        val fit: FitCheck.Result = FitCheck.Result()
+        val fit: FitCheck.Result = FitCheck.Result(),
+        /** What the egress window still needs, null when nothing or no egress. */
+        val egress: EgressChecker.Gap? = null
     ) {
         /** Two or more finished jobs beat the room and coat numbers, so those aren't shown next to them. */
         fun bookHours(line: Line): Double? = line.bookHours?.takeUnless { line.bookWhy != null && (past?.lines?.get(line.item.id)?.jobs?.size ?: 0) >= 2 }
@@ -123,7 +125,7 @@ object QuoteLaborCheck {
         /** What's left of the labor price once the crew is paid. Overhead and profit come out of this. */
         val left: BigDecimal get() = laborPrice.subtract(cost)
         val losesMoney: Boolean get() = knowsCost && left.signum() < 0
-        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || losesMoney || lines.any(::ranLong)
+        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || egress != null || losesMoney || lines.any(::ranLong)
         /** This work took longer than this on two or more finished jobs. */
         fun ranLong(line: Line): Boolean = !line.okayed && past?.lines?.get(line.item.id)?.provesShort(line.hours) == true
 

@@ -60,6 +60,11 @@ object EstimatingRules {
         "Cost lines to include or ask about: permit and inspection fees, drawings or engineering for tall or multi-level decks, dumpster or landfill fees, auger or equipment rental, delivery, Miss Utility (811) locate."
     )
 
+    val egressRules: List<String> = listOf(
+        "Egress window: give each of these its own line, never one lumped line: the window; the well; well cover; ladder when the well is deeper than 44 in and has no built-in steps (assume a plastic well with built-in steps unless the notes say otherwise); excavator with operator and laborer (dig and backfill); cutting the opening, with saw and blade rental; header or lintel; clean gravel (in the well and around it); well drain; pressure-treated buck; flashing and foam; masonry sealant; concrete anchors; inside jamb and trim; dirt removal; topsoil and seed; permit.",
+        "Egress window: ask in clarifying_questions whether the wall is block or poured, how deep the well is, and whether there is a footing drain, unless the notes say."
+    )
+
     /** Rules for the AI that writes the client-facing Scope of Work from the priced line items. */
     val proposalRules: List<String> = listOf(
         "Only describe materials, connectors, and components that appear in the Priced Line Items list. Do not promise flashing, hardware, footings, pads, lighting, or anything else that is not priced there.",
@@ -81,11 +86,11 @@ object EstimatingRules {
     }
 
     fun maxLineItemsFor(jobText: String): Int =
-        if (isDeckJob(jobText)) DECK_MAX_LINE_ITEMS else DEFAULT_MAX_LINE_ITEMS
+        if (isDeckJob(jobText) || EgressPlanReader.isEgressJob(emptyList(), jobText)) DECK_MAX_LINE_ITEMS else DEFAULT_MAX_LINE_ITEMS
 
     /** The rule lines for this job, ready to drop into a prompt under a heading. */
     fun forJob(jobText: String): List<String> =
-        if (isDeckJob(jobText)) generalRules + deckRules else generalRules
+        generalRules + (if (isDeckJob(jobText)) deckRules else emptyList()) + (if (EgressPlanReader.isEgressJob(emptyList(), jobText)) egressRules else emptyList())
 
     fun promptBlock(jobText: String): String =
         forJob(jobText).joinToString("\n") { "- $it" }

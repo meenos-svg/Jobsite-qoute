@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.DeckCheckResult
 import com.example.domain.EstimateCalculator
@@ -32,6 +33,7 @@ fun DeckCheckDialog(
     onEditFloor: () -> Unit = {},
     onEditFrame: () -> Unit = {},
     onEditConcrete: () -> Unit = {},
+    onEditEgress: () -> Unit = {},
     onBlueprint: (() -> Unit)? = null,
     onEditRules: (() -> Unit)? = null,
     onCheckAs: ((com.example.domain.CheckKind) -> Unit)? = null,
@@ -57,6 +59,8 @@ fun DeckCheckDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 result.labor?.let { FitCheckPart(it.fit, fit) }
+                val here = result.kind == com.example.domain.CheckKind.EGRESS
+                result.labor?.egress?.let { EgressGapPart(it, onCheckAs?.takeIf { !here }?.let { go -> { go(com.example.domain.CheckKind.EGRESS) } }, fit?.onKeep) }
                 result.labor?.let {
                     LaborCheckSection(it, showMoney, onSetCrewCost, onUseHours, onAddDump, onSetRate, onOkayHours, onTypeHours, onSetCushion, onAskAi, rooms)
                     androidx.compose.material3.HorizontalDivider()
@@ -88,6 +92,11 @@ fun DeckCheckDialog(
                     Text(result.concretePlan?.let { (if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
                         ?: "None yet: the quote gives no slab sizes or footings.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onEditConcrete) { Text(if (result.concretePlan == null) "Type in the pours" else "Change the pours") }
+                } else if (result.kind == com.example.domain.CheckKind.EGRESS) {
+                    Text("Egress window", style = MaterialTheme.typography.titleSmall)
+                    Text(result.egressPlan?.let { (if (it.guessed.isNotEmpty()) "Partly a guess: " else if (it.fromQuote) "Read from the quote: " else "Saved: ") + it.summary() }
+                        ?: "None on this quote.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onEditEgress, modifier = Modifier.testTag("edit_egress")) { Text(if (result.egressPlan == null) "Type in the egress window" else "Change the egress window") }
                 } else if (result.kind == com.example.domain.CheckKind.ROOF) {
 
                     Text("Roof", style = MaterialTheme.typography.titleSmall)
@@ -148,7 +157,8 @@ fun DeckCheckDialog(
                     result.additions.forEach { a ->
                         Text(
                             "+ ${a.itemName} — ${fmtQty(a.qty)} ${a.unit}" +
-                                (if (a.unitMaterialCost > 0.0) " @ ${EstimateCalculator.formatCurrency(a.unitMaterialCost)}" else ""),
+                                (if (a.unitMaterialCost > 0.0) " @ ${EstimateCalculator.formatCurrency(a.unitMaterialCost)}" else "") +
+                                (if (result.kind == com.example.domain.CheckKind.EGRESS && a.laborHours > 0.0) ", ${fmtQty(a.laborHours)} man-hours" else ""),
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (a.verificationNote.isNotBlank()) {
@@ -166,6 +176,8 @@ fun DeckCheckDialog(
                         val line = if (u.newItemName != null && u.newItemName != u.itemName) {
                             "• ${u.itemName}\n   → ${u.newItemName}" +
                                 (if (u.newQty != u.oldQty) " (qty ${fmtQty(u.oldQty)} → ${fmtQty(u.newQty)})" else "")
+                        } else if (u.newQty == u.oldQty && u.newLaborHours != u.oldLaborHours) {
+                            "• ${u.itemName}: ${fmtQty(u.oldLaborHours)} → ${fmtQty(u.newLaborHours)} man-hours"
                         } else {
                             "• ${u.itemName}: ${fmtQty(u.oldQty)} → ${fmtQty(u.newQty)} ${u.unit}"
                         }

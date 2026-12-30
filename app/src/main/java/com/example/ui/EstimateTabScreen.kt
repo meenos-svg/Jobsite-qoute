@@ -949,6 +949,7 @@ fun EstimateTabScreen(
     var floorPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var framePlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var concretePlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
+    var egressPlanEditing by remember { mutableStateOf<DeckCheckResult?>(null) }
     var blueprintAsk by remember { mutableStateOf<Pair<com.example.domain.DeckPlan, com.example.domain.DeckFacts>?>(null) }
     blueprintAsk?.let { (plan, facts) ->
         BlueprintAskDialog(
@@ -996,7 +997,7 @@ fun EstimateTabScreen(
     }
     deckCheck?.let { result ->
         if (!showRefineQuote && blueprintAsk == null && !deckRulesEditing && deckPlanEditing == null && doorPlanEditing == null && roomPlanEditing == null && sidingPlanEditing == null &&
-            roofPlanEditing == null && floorPlanEditing == null && framePlanEditing == null && concretePlanEditing == null) {
+            roofPlanEditing == null && floorPlanEditing == null && framePlanEditing == null && concretePlanEditing == null && egressPlanEditing == null) {
             val canFix = isAdmin && activeEstimate != null && (!activeEstimate.isQuoteLocked || viewModel.unlockedQuoteId.collectAsState().value == activeEstimate.id)
             DeckCheckDialog(
                 result = result.copy(labor = result.labor?.copy(crewCostPerHour = crewCostPerHour)),
@@ -1021,6 +1022,7 @@ fun EstimateTabScreen(
                 onEditFloor = { floorPlanEditing = result },
                 onEditFrame = { framePlanEditing = result },
                 onEditConcrete = { concretePlanEditing = result },
+                onEditEgress = { egressPlanEditing = result },
                 onCheckAs = { k -> viewModel.runDeckCheck(asKind = k) },
                 onEditRules = { deckRulesEditing = true },
                 onBlueprint = result.plan?.let { plan -> {
@@ -1043,6 +1045,14 @@ fun EstimateTabScreen(
             onSave = { plan -> concretePlanEditing = null; viewModel.saveConcretePlan(plan) },
             onUseQuote = { concretePlanEditing = null; viewModel.saveConcretePlan(null) },
             onClose = { concretePlanEditing = null }
+        )
+    }
+    egressPlanEditing?.let { result ->
+        EgressPlanDialog(
+            start = result.egressPlan ?: com.example.domain.EgressPlan(digPrice = com.example.data.DeckPlanStore.egressDigPrice()),
+            onSave = { plan -> egressPlanEditing = null; viewModel.saveEgressPlan(plan) },
+            onUseQuote = { egressPlanEditing = null; viewModel.saveEgressPlan(null) },
+            onClose = { egressPlanEditing = null }
         )
     }
     roofPlanEditing?.let { result ->
