@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.ui.lowestMarginFirst
+import com.example.domain.PnlCostBasis
 import androidx.compose.ui.test.performTextReplacement
 import com.example.data.PriceBookItemEntity
 import android.content.Context
@@ -466,6 +468,55 @@ class EstimateScreenTest {
             listOf(line.category, line.qty, line.unit, line.wastePct, line.unitMaterialCost, line.laborHours, line.matchedSkuCode))
         assertEquals(true, vm.numberMarks.value["5551234"])
         rule.waitUntil(15_000) { idle(); vm.uiState.value.priceBook.any { it.lowes_item_number == "5551234" && it.unitCost == 2.89 } }
+    }
+
+    @Test
+    fun profitAndLossShowsWhatsKeptThenTheWorstJobs() {
+        start()
+        runBlocking {
+            // Six won jobs, each with different labor hours, so each has its own margin
+            (2L..7L).forEach { id ->
+                repo.upsertEstimateFromCloud(EstimateEntity(
+                    id = id, projectTitle = "Job $id", clientName = "Client $id", status = EstimateStatus.WON_IN_PROGRESS.wireValue
+                ))
+                repo.addLineItems(listOf(line(id * 10, "Framing", "Lumber for job $id", 1.0, "each", 1000.0, (8 - id) * 5.0).copy(estimateId = id)))
+            }
+        }
+        vm.setCrewCostPerHour(40.0)
+        vm.selectTab(AppTab.PROFIT_LOSS)
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.pnlSummary.jobRows.size == 6 }
+        rule.waitForIdle()
+        picture("pnl")
+        rule.onNodeWithTag("pnl_kept").assertIsDisplayed()
+        val sorted = lowestMarginFirst(vm.uiState.value.pnlSummary.jobRows, PnlCostBasis.QUOTED)
+        assertEquals(sorted.map { it.marginPct }.sorted(), sorted.map { it.marginPct })
+        val list = rule.onNodeWithTag("pnl_dashboard_list")
+        list.performScrollToNode(hasTestTag("pnl_job_row_${sorted.first().estimate.id}"))
+        // Five jobs, then a button for the rest
+        list.performScrollToNode(hasTestTag("pnl_show_all_jobs"))
+        gone("pnl_job_row_${sorted.last().estimate.id}")
+        list.performScrollToNode(hasTestTag("pnl_row_worker_cost"))
+        picture("pnl-rows")
+        gone("pnl_worker_cost_card")
+        for (row in listOf("pnl_row_labor", "pnl_row_charts", "pnl_row_win_rate", "pnl_row_target", "pnl_row_overhead", "pnl_row_worker_cost")) {
+            list.performScrollToNode(hasTestTag(row))
+            rule.onNodeWithTag(row).performClick()
+            rule.waitForIdle()
+            if (row == "pnl_row_worker_cost") rule.onNodeWithTag("pnl_worker_cost_card").assertExists()
+            list.performScrollToNode(hasTestTag(row))
+            rule.onNodeWithTag(row).performClick()
+        }
+        list.performScrollToNode(hasTestTag("pnl_show_all_jobs"))
+        rule.onNodeWithTag("pnl_show_all_jobs").performClick()
+        list.performScrollToNode(hasTestTag("pnl_job_row_${sorted.last().estimate.id}"))
+        // Going by what was spent, the words say so
+        list.performScrollToNode(hasTestTag("pnl_cost_basis"))
+        rule.onNodeWithTag("pnl_cost_basis").performClick()
+        rule.onNodeWithText("What was spent").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("pnl_made").assertExists()
+        rule.onNodeWithText("Made").assertExists()
+        assertEquals(PnlCostBasis.ACTUALS, vm.uiState.value.pnlCostBasis)
     }
 
     @Test
