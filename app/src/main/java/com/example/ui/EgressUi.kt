@@ -77,10 +77,12 @@ fun EgressPlanDialog(start: EgressPlan?, onSave: (EgressPlan) -> Unit, onUseQuot
                     pick("Gravel", !p.footingDrain, "egress_gravel") { p = p.copy(footingDrain = false) }
                 }
                 ask("Excavator") {
-                    (1..3).forEach { d -> pick(if (d == 1) "1 day" else "$d days", p.digDays == d, "egress_days_$d") { p = p.copy(digDays = d) } }
+                    listOf(0.5 to "½ day", 1.0 to "1 day", 1.5 to "1½ days", 2.0 to "2 days", 3.0 to "3 days").forEach { (d, label) ->
+                        pick(label, p.digDays == d, "egress_days_${plain(d)}") { p = p.copy(digDays = d) }
+                    }
                 }
                 NumberField("Excavator price a day \$", dig, "egress_dig") { dig = it }
-                Note("With the operator and laborer. One day digs, the next backfills and tamps. If the line is already on the quote, change its Qty there.")
+                Note("With the operator and laborer. One day digs, the next backfills and tamps. A half-depth dig is a half day. If the line is already on the quote, change its Qty there.")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     IntBox("Windows", p.count) { p = p.copy(count = it) }
                     IntBox("Deep in", p.depthIn) { p = p.copy(depthIn = it) }

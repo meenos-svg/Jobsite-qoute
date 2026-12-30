@@ -39,7 +39,7 @@ class EgressCheckTest {
         assertEquals(15, r.additions.size)
         // Two days: one to dig, one to backfill and tamp
         assertEquals(Triple(2.0, "day", 1500.0), r.adds("Excavator").single().let { Triple(it.qty, it.unit, it.unitMaterialCost) })
-        assertEquals(1.0, check(bedroom, plan = EgressPlan(digDays = 1)).adds("Excavator").single().qty, 0.0)
+        assertEquals(1.0, check(bedroom, plan = EgressPlan(digDays = 1.0)).adds("Excavator").single().qty, 0.0)
         assertEquals(5.0, r.adds("gravel").single().qty, 0.0)
         // It has the window and the well already; only the hours are short: 6 + 4 + 12 to cut a poured wall
         assertEquals(16.0 to 22.0, r.updates.single().let { it.oldLaborHours to it.newLaborHours })
@@ -59,6 +59,15 @@ class EgressCheckTest {
         val egress = after.filter { it.id == his.id } + new
         assertEquals(36.95, egress.sumOf { it.laborHours }, 0.01)
         assertEquals(6706.0, egress.sumOf { it.unitMaterialCost * it.qty }, 0.01)
+    }
+
+    @Test fun halfDaysBillAsHalfDays() {
+        fun billed(days: Double) = check(bedroom, plan = EgressPlan(digDays = days)).adds("Excavator").single()
+            .let { com.example.domain.EstimateCalculator.computeBilledQty(it.qty, it.wastePct) * it.unitMaterialCost }
+        assertEquals(listOf(750.0, 1500.0, 2250.0, 3000.0), listOf(0.5, 1.0, 1.5, 2.0).map(::billed))
+        val after = ApplyFixes.apply(bedroom, check(bedroom, plan = EgressPlan(digDays = 0.5)))
+        val labor = QuoteLaborCheck.check(after, GlobalSettings(hourlyLaborRate = 75.0), emptyList(), emptyMap(), 0.0)!!
+        assertTrue(labor.lines.none { it.item.unit == "half day" })
     }
 
     @Test fun wallOpeningAndDrainChangeTheWork() {
@@ -108,7 +117,7 @@ class EgressCheckTest {
         assertEquals(15, EgressChecker.gap(r, 1, emptySet())!!.missing.size)
         assertNull(EgressChecker.gap(r, 1, setOf(EgressChecker.gapKey(1))))
         assertNotNull(EgressChecker.gap(r, 2, setOf(EgressChecker.gapKey(1))))
-        val plan = EgressPlan(2, true, false, 48, 50, 40, 42, false, true, 600.0, 1, 30, 42)
+        val plan = EgressPlan(2, true, false, 48, 50, 40, 42, false, true, 600.0, 1.5, 30, 42)
         assertEquals(plan, EgressPlan.parse(plan.encode()))
     }
 

@@ -26,8 +26,8 @@ data class EgressPlan(
     val cutterHired: Boolean = false,
     /** Excavator with its operator and laborer, for a day. */
     val digPrice: Double = DIG_PRICE,
-    /** One day to dig, another to backfill and tamp once the window is in. One if it all fits in a day. */
-    val digDays: Int = DIG_DAYS,
+    /** One day to dig, another to backfill and tamp once the window is in. One if it all fits in a day, and a half-depth dig is a half day. */
+    val digDays: Double = DIG_DAYS,
     /** Window size when the quote gives it; 0 = not known. */
     val windowWidthIn: Int = 0,
     val windowHeightIn: Int = 0,
@@ -35,7 +35,7 @@ data class EgressPlan(
     /** What the quote didn't say, so the numbers above are guesses. */
     val guessed: List<String> = emptyList()
 ) {
-    val isUsable: Boolean get() = count in 1..20 && depthIn in 12..144 && wellWidthIn in 12..144 && wellOutIn in 12..96 && digPrice.isFinite() && digPrice >= 0.0 && digDays in 1..20
+    val isUsable: Boolean get() = count in 1..20 && depthIn in 12..144 && wellWidthIn in 12..144 && wellOutIn in 12..96 && digPrice.isFinite() && digPrice >= 0.0 && digDays in 0.5..20.0 && digDays * 2 % 1.0 == 0.0
 
     fun summary(): String = "$count egress window${if (count == 1) "" else "s"}, ${if (block) "block" else "poured"} wall, well $wellWidthIn in wide, $wellOutIn in out and $depthIn in deep" +
         (if (!newOpening) ", opening already there" else if (cutterHired) ", hired concrete cutter" else "") + (if (footingDrain) ", drains to the footing drain" else ", drains into gravel") + "."
@@ -45,14 +45,14 @@ data class EgressPlan(
     companion object {
         /** What Phillip's excavator charges for a day, laborer included, and his 2 days for a standard egress (29 Dec 2026): better over than short. */
         const val DIG_PRICE = 1500.0
-        const val DIG_DAYS = 2
+        const val DIG_DAYS = 2.0
 
         fun parse(text: String): EgressPlan? {
             val p = text.trim().split("|")
             if (p.size < 13 || p[0] != "egress") return null
             fun int(i: Int) = p[i].toIntOrNull()
             return EgressPlan(int(1) ?: return null, p[2] == "true", p[3] == "true", int(4) ?: return null, int(5) ?: return null, int(6) ?: return null, int(7) ?: 0,
-                p[8] == "true", p[9] == "true", p[10].toDoubleOrNull() ?: DIG_PRICE, p.getOrNull(13)?.toIntOrNull() ?: DIG_DAYS, int(11) ?: 0, int(12) ?: 0).takeIf { it.isUsable }
+                p[8] == "true", p[9] == "true", p[10].toDoubleOrNull() ?: DIG_PRICE, p.getOrNull(13)?.toDoubleOrNull() ?: DIG_DAYS, int(11) ?: 0, int(12) ?: 0).takeIf { it.isUsable }
         }
     }
 }
@@ -218,10 +218,12 @@ object EgressChecker {
         // Dig, cut, and get rid of what comes out
         val dig = r("""\b(excavat\w*|dig|digging|backhoe|bobcat)\b""")
         val digIsIn = parts.any { dig.containsMatchIn(name(it)) } || units.any { it.unitMaterialCost >= Rules.ALL_IN_ONE && dig.containsMatchIn(all(it)) }
+        // A quote bills whole numbers, so 1 1/2 days goes on as 3 half days
+        val halves = plan.digDays % 1.0 != 0.0
         if (!digIsIn) additions += ProposedScopeAddition(
-            category = CATEGORY, itemName = "Excavator with operator and laborer (egress dig and backfill)", qty = plan.digDays.toDouble(), unit = "day", wastePct = 0.0,
-            unitMaterialCost = plan.digPrice, laborHours = 0.0, confidence = ConfidenceLevel.MEDIUM, needsVerification = true,
-            verificationNote = if (plan.digDays == 1) "One day: dig, backfill and tamp all in the same day." else "${plan.digDays} days: the first to dig, then back to backfill and tamp once the window is in. Make it 1 if it can all be done in one."
+            category = CATEGORY, itemName = "Excavator with operator and laborer (egress dig and backfill)", qty = if (halves) plan.digDays * 2 else plan.digDays, unit = if (halves) "half day" else "day", wastePct = 0.0,
+            unitMaterialCost = if (halves) plan.digPrice / 2 else plan.digPrice, laborHours = 0.0, confidence = ConfidenceLevel.MEDIUM, needsVerification = true,
+            verificationNote = if (plan.digDays <= 1.0) "${if (halves) "A half day" else "One day"}: dig, backfill and tamp all in one trip." else "${n(plan.digDays)} days: dig first, then back to backfill and tamp once the window is in. Change it if it can all be done in one, or it's only a half-depth dig."
         )
         if (plan.newOpening) {
             if (plan.cutterHired) need(cutting, count.toDouble(), "Concrete cutter to cut the egress opening", "each", if (plan.block) 1000.0 else 1500.0, 1.0, "Hired out, $wall wall. A rough number until you have the cutter's price.")
