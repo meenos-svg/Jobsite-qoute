@@ -73,10 +73,10 @@ class QuoteLookupTest {
         val ask = QuoteLookup.ask(QuoteLookup.wanted(lines, repo.getPriceBookSnapshot(), emptyMap(), now))
         val tile = PriceLookupResult("333", "Tile", 2.5, "", "each", null)
         val rows = QuoteLookup.rows(ask, listOf(found(ask, 1, "6005", "2-in x 4-in x 96-in Stud", 4.25), found(ask, 2, "11822", "Metal Corner Bead", 0.0), tile), repo.getPriceBookSnapshot(), now)
-        assertTrue(rows.all { it.use })
+        assertEquals("a new number waits for a tick", listOf(false, false, true), rows.map { it.use })
         assertEquals(listOf("4.25", "", "2.50"), rows.map { it.priceText })
 
-        repo.putLookupOnQuote(1, rows, now)!!
+        repo.putLookupOnQuote(1, rows.map { it.copy(use = true) }, now)!!
         val after = repo.getLineItemsSnapshot(1).sortedBy { it.id }
         assertEquals(listOf(4.25, 2.78, 2.5), after.map { it.unitMaterialCost })
         assertEquals(listOf("6005", "11822", "333"), after.map { it.matchedSkuCode })
@@ -102,7 +102,7 @@ class QuoteLookupTest {
         repo.addLineItems(listOf(line(1, "Corner bead", 2.78), line(2, "Shims", 5.0)))
         val ask = QuoteLookup.ask(repo.getLineItemsSnapshot(1))
         val rows = QuoteLookup.rows(ask, listOf(found(ask, 1, "11822", "Metal Corner Bead", 3.1), found(ask, 2, "77001", "Shims 12-Pack", 4.0)), emptyList(), now)
-        repo.putLookupOnQuote(1, listOf(rows[0].copy(priceText = "$3.48"), rows[1].copy(use = false)), now)
+        repo.putLookupOnQuote(1, listOf(rows[0].type("$3.48"), rows[1].copy(use = false)), now)
         val after = repo.getLineItemsSnapshot(1).sortedBy { it.id }
         assertEquals(3.48, after[0].unitMaterialCost, 0.001)
         assertNull(GooglePrices.dateOf(after[0], repo.googlePrices.marks.value))
@@ -117,7 +117,7 @@ class QuoteLookupTest {
             ask, listOf(found(ask, 1, "11822", "Bead", 3.0, sure = false), found(ask, 2, "500123", "Screws 25 lb", 95.0), found(ask, 3, "77001", "Shims", 4.0)),
             listOf(book("77001", "Shims", 4.6, now - day)), now
         )
-        assertEquals(listOf(false, false, true), rows.map { it.use })
+        assertEquals(listOf(false, false, false), rows.map { it.use })
         assertTrue(rows[1].farOff)
         assertEquals("4.60" to QuoteLookup.PriceFrom.PRICE_BOOK, rows[2].priceText to rows[2].priceFrom)
         assertTrue(rows[0].copy(priceText = "abc").badPrice)
@@ -128,7 +128,7 @@ class QuoteLookupTest {
         val asked = listOf(line(1, "Corner bead"), line(2, "Shims"))
         val ask = QuoteLookup.ask(asked)
         val rows = QuoteLookup.rows(ask, listOf(found(ask, 1, "11822", "Bead", 3.0), found(ask, 2, "77001", "Shims", 4.0)), emptyList(), now)
-        assertTrue(QuoteLookup.apply(rows, listOf(asked[0].copy(unitMaterialCost = 9.0)), emptyList(), now).lines.isEmpty())
+        assertTrue(QuoteLookup.apply(rows.map { it.copy(use = true) }, listOf(asked[0].copy(unitMaterialCost = 9.0)), emptyList(), now).lines.isEmpty())
     }
 
     @Test
@@ -163,12 +163,12 @@ class QuoteLookupTest {
         val beadFound = QuoteLookup.fromFind(bead, com.example.domain.LowesFind(listOf(LowesCandidate("Metal Corner Bead", "11822", 0.0, "", true))))!!
         val rows = QuoteLookup.rows(ask, listOf(noPrice, beadFound), emptyList(), now)
         assertEquals(listOf("1531999", "11822"), rows.map { it.choice.itemNumber })
-        assertEquals(listOf(false, true), rows.map { it.use })
+        assertEquals(listOf(false, false), rows.map { it.use })
         assertEquals(listOf("", ""), rows.map { it.priceText })
         assertTrue("typing a price ticks it", rows[0].type("16.48").use)
 
         val oldBook = listOf(book("11822", "Bead", 9.0, now - 60 * day))
-        assertEquals("left blank, the price stays", 2.78, QuoteLookup.apply(rows, lines, oldBook, now).lines.single().unitMaterialCost, 0.001)
+        assertEquals("left blank, the price stays", 2.78, QuoteLookup.apply(rows.map { it.copy(use = it.choice.itemNumber == "11822") }, lines, oldBook, now).lines.single().unitMaterialCost, 0.001)
         assertEquals(16.48, QuoteLookup.apply(listOf(rows[0].type("16.48")), lines, emptyList(), now).lines.single().unitMaterialCost, 0.001)
     }
 }

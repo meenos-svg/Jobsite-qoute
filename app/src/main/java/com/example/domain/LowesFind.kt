@@ -21,7 +21,7 @@ data class LowesFind(
     val aiNote: String = "",
     val error: String? = null
 ) {
-    /** The one number to use without asking: a confirmed one, with no other confirmed number competing. */
+    /** The one number that looks right: a confirmed one, with no other confirmed number competing. */
     val sure: LowesCandidate?
         get() = candidates.filter { it.confirmed }.takeIf { c -> c.distinctBy { it.itemNumber.trimStart('0') }.size == 1 }
             ?.let { c -> c.firstOrNull { it.price > 0.0 } ?: c.first() }
@@ -34,7 +34,7 @@ data class LowesFind(
         val lowesPages = pages.filter { isLowes(it.url) }
         return when {
             error != null -> "The search didn't work: $error"
-            sure?.let { DoorHand.of(it.title) == null } == true -> "This is the one at Lowe's."
+            sure?.let { DoorHand.of(it.title) == null } == true -> "This looks like the one at Lowe's. Check the number in the Lowe's app before you use it."
             sure != null -> "Left and right hand are different items. Make sure this one matches the swing."
             candidates.any { it.confirmed } -> "More than one Lowe's item fits. Pick yours."
             candidates.isNotEmpty() -> "It came back with a number, but nothing shows it came from Lowe's. Check it before you use it."

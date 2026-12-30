@@ -349,6 +349,7 @@ internal fun lineFacts(line: CalculatedLineItem, noNumber: String?, photos: Int,
 internal fun lineNeeds(item: EstimateLineItemEntity, duplicate: Boolean, oldPriceDate: Long?, priceNotFromLowes: String?, checkNumber: Boolean = false): List<String> = listOfNotNull(
     when {
         OldPrices.missing(item) != null -> "No price"
+        com.example.domain.UnitPrice.wholePieceOn(item) != null -> "Looks like a whole ${com.example.domain.UnitPrice.wholePieceOn(item)}'s price"
         oldPriceDate != null -> "Old price, ${shortDate(oldPriceDate)}"
         priceNotFromLowes != null -> "Not Lowe's price"
         else -> null

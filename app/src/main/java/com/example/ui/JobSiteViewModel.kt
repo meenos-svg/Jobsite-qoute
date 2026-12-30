@@ -505,6 +505,20 @@ class JobSiteViewModel(
         }
     }
 
+    /** A line by the foot that has a whole board's or sheet's price: counts it by the piece instead. */
+    fun countByPiece(line: EstimateLineItemEntity, pieces: com.example.domain.UnitPrice.Pieces) {
+        if (!requireAdminPermission("edit scope line items") || isQuoteLocked(line.estimateId)) return
+        viewModelScope.launch {
+            val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@launch
+            if (now.qty != line.qty || now.unit != line.unit || now.unitMaterialCost != line.unitMaterialCost) return@launch
+            repository.updateLineItem(com.example.domain.UnitPrice.byPiece(now, pieces))
+            // The hours were figured by the foot and still hold
+            repository.laborReasons.first()[line.id]?.let { repository.saveLaborReasons(listOf(com.example.data.LaborReasonEntity.of(line, it.copy(qty = pieces.count.toDouble())))) }
+            repository.touchEstimateAttribution(line.estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            _snackbarEvents.tryEmit("Now ${pieces.count} ${pieces.size} ${pieces.unit}s at ${EstimateCalculator.formatCurrency(line.unitMaterialCost)} each.")
+        }
+    }
+
     /** "Wrong number": only ever from a tap. */
     fun itemNumberIsWrong(line: EstimateLineItemEntity) {
         if (!requireAdminPermission("edit scope line items") || isQuoteLocked(line.estimateId)) return
@@ -5730,15 +5744,10 @@ class JobSiteViewModel(
             val found = aiService.findAtLowes(name, line.unit, settings.cleanZipCode, settings.formattedCityStateZip).let { f ->
                 f.copy(candidates = com.example.domain.ProductKind.offered(line.itemName, f.candidates, numberMarks.value))
             }
-            val sure = found.sureFor(name)
             val priceBook = repository.getPriceBookSnapshot()
-            // Without a price there's still something to fill in, so the box stays up
-            if (sure != null && (sure.price > 0.0 || StoreNumbers.currentPrice(sure.itemNumber, line.unit, priceBook, System.currentTimeMillis()) != null)) {
-                useLowesItem(line, sure)
-            } else {
-                val rows = found.candidates.mapNotNull { c -> PriceBookMatcher.findByNumber(c.itemNumber, priceBook)?.let { c.itemNumber to it } }.toMap()
-                _lowesFind.value = LowesFindUi(line, name, found, rows)
-            }
+            // Even one that looks sure waits for a tap: the number is only what the AI said it saw
+            val rows = found.candidates.mapNotNull { c -> PriceBookMatcher.findByNumber(c.itemNumber, priceBook)?.let { c.itemNumber to it } }.toMap()
+            _lowesFind.value = LowesFindUi(line, name, found, rows)
         }
     }
 
@@ -5930,7 +5939,7 @@ class JobSiteViewModel(
             val toLookUp = (old.map { it.line } + StoreNumbers.missing(lines, priceBook, now)).distinctBy { it.id }
             if (toLookUp.isEmpty()) {
                 _snackbarEvents.tryEmit(
-                    if (typeIn.isEmpty()) "Every price on this quote is current." else "${typeIn.size} item(s) still need a price typed in."
+                    if (typeIn.isEmpty()) "Every price on this quote is current." else "${typeIn.size} item(s) need a price typed or fixed."
                 )
                 return@launch
             }

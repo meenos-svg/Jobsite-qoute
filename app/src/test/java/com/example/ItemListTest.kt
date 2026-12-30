@@ -89,7 +89,8 @@ class ItemListTest {
             "store_product_name":"Gold Bond 1/2-in x 4-ft x 8-ft Drywall","discovered_lowes_item_number":"11746","default_labor_hrs":0.5}]}"""
         val found = parsePriceResults(answer, asked, listOf("q"), listOf(GroundingSource("lowes.com", "https://x/1")), withChoices = true).single()
         val item = ItemList.apply(staged[1], found, books, now)
-        assertEquals("11746", item.lowesItemNumber)
+        assertNull("the number waits for a tap", item.lowesItemNumber)
+        assertEquals(listOf("11746"), item.lowesChoices.map { it.itemNumber })
         assertEquals(15.5, item.unitMaterialCost, 0.001)
         assertEquals(3.0, item.laborHours, 0.001)
         assertEquals("Gold Bond 1/2-in x 4-ft x 8-ft Drywall", item.pricedAs)

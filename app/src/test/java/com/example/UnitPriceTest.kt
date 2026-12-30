@@ -37,6 +37,24 @@ class UnitPriceTest {
     }
 
     @Test
+    fun aWholeBoardsPriceByTheFootIsFlaggedAndCanBeCountedInBoards() {
+        val base = paint.copy(itemName = "3-1/4-in Primed MDF Baseboard Trim package", unit = "ln ft", qty = 77.0, unitMaterialCost = 8.48, laborHours = 3.5, matchedSkuCode = "189510")
+        assertEquals("board", UnitPrice.wholePieceOn(base))
+        assertTrue("whole board" in OldPrices.find(listOf(base), emptyList(), 1_000L).single().why)
+        assertEquals(listOf("8-ft" to 10, "12-ft" to 7, "16-ft" to 5), UnitPrice.pieces(base).map { it.size to it.count })
+        val boards = UnitPrice.byPiece(base, UnitPrice.pieces(base)[1])
+        assertEquals("3-1/4-in Primed MDF Baseboard Trim package, 12-ft", boards.itemName)
+        assertEquals(listOf(7.0, 8.48, 3.5), listOf(boards.qty, boards.unitMaterialCost, boards.laborHours))
+        assertNull(UnitPrice.wholePieceOn(boards))
+        assertEquals(listOf("7-ft" to 11), UnitPrice.pieces(base.copy(itemName = "MDF casing 2-1/4-in x 7-ft")).map { it.size to it.count })
+        assertNull(UnitPrice.wholePieceOn(base.copy(unitMaterialCost = 2.15)))
+        assertNull(UnitPrice.wholePieceOn(paint))
+        assertEquals("can", UnitPrice.wholePieceOn(paint.copy(unitMaterialCost = 38.98)))
+        assertEquals(listOf("4x8" to 31), UnitPrice.pieces(paint.copy(itemName = "1/2-in x 4-ft x 8-ft Drywall", unitMaterialCost = 16.38)).map { it.size to it.count })
+        assertNull(UnitPrice.wholePieceOn(base.copy(itemName = "Aluminum trim coil")))
+    }
+
+    @Test
     fun aPriceRefreshAndThePriceBookKeepOut() {
         val own = book("45667", "sq ft", 0.45)
         val res = PriceLookupResult("45667", own.itemName, 38.98, "", "sq ft", null, "", emptyList())

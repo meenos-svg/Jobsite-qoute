@@ -32,4 +32,46 @@ object UnitPrice {
     /** The Price Book item's price can go on the line. */
     fun canTake(line: EstimateLineItemEntity, item: PriceBookItemEntity): Boolean =
         !clash(line.unit, item.unit) && !looksWhole(item.unitCost, line.unit, line.unitMaterialCost)
+
+    private class Whole(val names: Regex, val unit: String, val most: Double, val piece: String)
+
+    private fun words(list: String) = Regex("""\b(?:$list)\b""", RegexOption.IGNORE_CASE)
+    private val METAL = words("aluminum|copper|steel|brass|stainless|vinyl|composite|railing|gutters?")
+
+    /** The most one foot of these costs at the store, with room to spare. Dearer than that is the whole piece's price. */
+    private val WHOLES = listOf(
+        Whole(words("baseboards?|casings?|mou?ldings?|quarter round|shoe|trim|studs?|furring|2x[34]"), "ln ft", 5.0, "board"),
+        Whole(words("paint|primer|prime"), "sq ft", 2.0, "can"),
+        Whole(words("drywall|sheetrock|gypsum"), "sq ft", 2.5, "sheet"),
+        Whole(words("plywood|osb|sheathing"), "sq ft", 5.0, "sheet"),
+        Whole(words("insulation|batts?"), "sq ft", 5.0, "roll")
+    )
+
+    /** What the price on [line] looks like it's for, like "board", when it's being charged for every foot. Null when it looks right. */
+    fun wholePieceOn(line: EstimateLineItemEntity): String? = WHOLES.firstOrNull { it.unit == key(line.unit) && it.names.containsMatchIn(line.itemName) }
+        ?.takeIf { line.unitMaterialCost > it.most && !METAL.containsMatchIn(line.itemName) }?.piece
+
+    /** The line counted in boards or sheets instead. [size] is what one is, like "12-ft". */
+    data class Pieces(val size: String, val count: Int, val unit: String)
+
+    private val LONG = Regex("""\b(\d{1,2})[- ]?(?:ft|foot|feet)\b""", RegexOption.IGNORE_CASE)
+
+    /** The ways to count [line] by the piece, at the price it already has. A length in the name is the only one offered. */
+    fun pieces(line: EstimateLineItemEntity): List<Pieces> {
+        fun count(each: Double) = kotlin.math.ceil(line.qty / each - 1e-9).toInt()
+        if (line.qty <= 0.0 || !line.qty.isFinite()) return emptyList()
+        return when (wholePieceOn(line)) {
+            "board" -> (LONG.findAll(line.itemName).map { it.groupValues[1].toInt() }.filter { it in 6..20 }.toList().takeLast(1).ifEmpty { listOf(8, 12, 16) })
+                .map { Pieces("$it-ft", count(it.toDouble()), "board") }
+            "sheet" -> (Regex("""4(?:[- ]?ft)?\s*x\s*(8|10|12)""").find(line.itemName.lowercase(Locale.US))?.let { listOf(it.groupValues[1].toInt()) } ?: listOf(8, 12))
+                .map { Pieces("4x$it", count(4.0 * it), "sheet") }
+            else -> emptyList()
+        }
+    }
+
+    /** [line] by the piece. Its price and hours stay, and the size goes in the name so the right one gets bought. */
+    fun byPiece(line: EstimateLineItemEntity, pieces: Pieces): EstimateLineItemEntity = line.copy(
+        qty = pieces.count.toDouble(), unit = pieces.unit,
+        itemName = if (pieces.size in line.itemName || LONG.containsMatchIn(line.itemName) || Regex("""4\s*x\s*\d""").containsMatchIn(line.itemName)) line.itemName else "${line.itemName.trim()}, ${pieces.size}"
+    )
 }

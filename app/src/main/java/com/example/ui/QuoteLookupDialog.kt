@@ -111,7 +111,7 @@ internal fun QuoteLookupReview(
         LazyColumn(Modifier.weight(1f).testTag("quote_lookup_list"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "how") {
                 Text(
-                    if (rows.isEmpty()) "Nothing was found this time." else "Only ticked items go on the quote. To check a price, copy the number into the Lowe's app.",
+                    if (rows.isEmpty()) "Nothing was found this time." else "These numbers may be wrong. Copy each one into the Lowe's app, and tick it if it's the right item. Only ticked items go on the quote.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
