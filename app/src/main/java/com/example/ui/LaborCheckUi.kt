@@ -47,7 +47,8 @@ fun LaborCheckDialog(
     onSetCushion: ((Double, Boolean) -> Unit)? = null,
     onAskAi: (() -> Unit)? = null,
     rooms: RoomActions? = null,
-    fit: FitActions? = null
+    fit: FitActions? = null,
+    onSeeEgress: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
@@ -56,6 +57,7 @@ fun LaborCheckDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("On $quoteTitle:", style = MaterialTheme.typography.bodyMedium)
                 FitCheckPart(check.fit, fit.takeIf { showMoney })
+                check.egress?.let { EgressGapPart(it, onSeeEgress.takeIf { showMoney }, fit?.onKeep.takeIf { showMoney }) }
                 if (rooms != null && showMoney) RoomQuestions(check, check.questions, rooms)
                 LaborCheckSection(check, showMoney, onSetCrewCost, onUseHours.takeIf { showMoney }, onAddDump.takeIf { showMoney }, onSetRate.takeIf { showMoney }, onOkayHours.takeIf { showMoney }, onTypeHours.takeIf { showMoney }, onSetCushion.takeIf { showMoney }, onAskAi.takeIf { showMoney }, rooms.takeIf { showMoney })
             }

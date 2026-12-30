@@ -5,7 +5,8 @@ import java.util.Locale
 
 /**
  * Lines that are fees or services, not materials, so no sales tax is charged on them:
- * permits, plan review, inspection fees, engineering, dumpsters / roll-offs and landfill fees.
+ * permits, plan review, inspection fees, engineering, dumpsters / roll-offs, landfill fees,
+ * and an excavator or concrete cutter hired with its operator.
  * Decided from the item name, so it works the same on every phone with no new setting.
  */
 object TaxRules {
@@ -19,7 +20,9 @@ object TaxRules {
         Regex("""\broll[- ]?offs?\b"""),
         Regex("""\blandfill\b"""),
         Regex("""\btipping fees?\b"""),
-        Regex("""\bdisposal fees?\b""")
+        Regex("""\bdisposal fees?\b"""),
+        Regex("""\bexcavator (with|and) (an? )?(operator|laborer)\b"""),
+        Regex("""\bconcrete cutter\b""")
     )
 
     fun isNonTaxable(item: EstimateLineItemEntity): Boolean = isNonTaxableName(item.itemName)

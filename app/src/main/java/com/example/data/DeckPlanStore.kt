@@ -46,6 +46,15 @@ object DeckPlanStore {
         prefs?.edit()?.apply { if (plan == null) remove("concrete_$estimateId") else putString("concrete_$estimateId", plan.encode()) }?.apply()
     }
 
+    /** Egress windows, the same way, plus the excavator's price for the next quote. */
+    fun loadEgress(estimateId: Long): com.example.domain.EgressPlan? = prefs?.getString("egress_$estimateId", null)?.let { com.example.domain.EgressPlan.parse(it) }
+    fun saveEgress(estimateId: Long, plan: com.example.domain.EgressPlan?) {
+        prefs?.edit()?.apply {
+            if (plan == null) remove("egress_$estimateId") else putString("egress_$estimateId", plan.encode()).putString("egress_dig", plan.digPrice.toString())
+        }?.apply()
+    }
+    fun egressDigPrice(): Double = prefs?.getString("egress_dig", null)?.toDoubleOrNull() ?: com.example.domain.EgressPlan.DIG_PRICE
+
     /** Roof plans and floor lists, the same way. */
     fun loadRoof(estimateId: Long): com.example.domain.RoofPlan? = prefs?.getString("roof_$estimateId", null)?.let { com.example.domain.RoofPlan.parse(it) }
     fun saveRoof(estimateId: Long, plan: com.example.domain.RoofPlan?) {
