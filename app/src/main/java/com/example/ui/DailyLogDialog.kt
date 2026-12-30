@@ -105,6 +105,8 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
         DailyLog.jobs(d, estimates, labor, s.lines, changeOrders, s.receipts, s.photos, s.quickNotes, s.voiceMemos, quotedHours, saved, now)
     }
     val jobs = remember(day, estimates, labor, changeOrders, quotedHours, sources, saved, now) { jobsOn(day) }
+    val clients by viewModel.clientsList.collectAsState()
+    var newJob by rememberSaveable { mutableStateOf(false) }
     var showWeek by rememberSaveable { mutableStateOf(false) }
     val weekDays = WeeklyLog.days(day)
     val week = remember(showWeek, weekDays, estimates, labor, changeOrders, quotedHours, sources, saved, now) {
@@ -147,6 +149,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                 jobs = jobs,
                 canAdd = estimates.filter { e -> !e.isArchived && e.estimateStatus() == EstimateStatus.WON_IN_PROGRESS && e.id !in jobIds },
                 saved = saved,
+                onNewJob = { newJob = true },
                 onSave = viewModel::saveDailyLogAnswer,
                 listen = { onText ->
                     heard = onText
@@ -180,6 +183,11 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
             )
         }
     }
+    if (newJob) NewTmJobDialog(
+        clients = clients,
+        onAdd = { job -> newJob = false; val on = day; viewModel.addTmJob(job) { viewModel.saveDailyLogAnswer(DailyLog.Key(on, it, null), "1") } },
+        onDismiss = { newJob = false }
+    )
 }
 
 /** Pictures that are on this phone. One taken on somebody else's phone may only be a small preview here. */
@@ -221,7 +229,8 @@ internal fun DailyLogContent(
     onSend: (Boolean) -> Unit,
     photoCount: Int,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNewJob: () -> Unit = {}
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val list = jobs.orEmpty()
@@ -264,7 +273,7 @@ internal fun DailyLogContent(
                 Text("No hours, receipts or photos on any job this day.", style = MaterialTheme.typography.bodyMedium)
             }
             list.forEach { j -> JobCard(j, day, saved, onOpen = { ask(j to it) }, onRemove = { onSave(DailyLog.Key(day, j.id, null), "") }) }
-            if (jobs != null) AddJob(canAdd) { onSave(DailyLog.Key(day, it, null), "1") }
+            if (jobs != null) AddJob(canAdd, onNewJob) { onSave(DailyLog.Key(day, it, null), "1") }
         }
         HorizontalDivider()
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -325,14 +334,14 @@ private fun UsedLines(used: List<MaterialUse.Used>) = used.forEach {
 }
 
 @Composable
-private fun AddJob(jobs: List<EstimateEntity>, onAdd: (Long) -> Unit) {
-    if (jobs.isEmpty()) return
+private fun AddJob(jobs: List<EstimateEntity>, onNewJob: () -> Unit, onAdd: (Long) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     if (!picking) {
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("daily_log_add_job")) { Text("Add another job") }
         return
     }
     Text("Which job?", style = MaterialTheme.typography.titleMedium)
+    NewTmJobRow("daily_log_new_tm") { picking = false; onNewJob() }
     jobs.forEach { e ->
         OutlinedButton(onClick = { picking = false; onAdd(e.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(DailyLog.jobTitle(e)) }
     }

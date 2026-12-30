@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.data.ClientEntity
 import com.example.data.LaborEntryEntity
 import com.example.data.ProjectPhotoCategory
 import com.example.domain.CalendarPlanner
@@ -183,7 +184,7 @@ fun TimeClockDialog(
                             Text(if (runningHere != null) "On the clock at" else "Clocking into", style = MaterialTheme.typography.labelSmall)
                             Text(jobTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2)
                             if (isNewTmTarget) {
-                                Text("New Time & Materials job (no job yet for this client)", style = MaterialTheme.typography.labelSmall)
+                                Text("New time and material job, added when you clock in", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         if (canChangeTarget) Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -355,7 +356,7 @@ fun TimeClockDialog(
 /** What the clock goes onto: an existing job, or a new T&M job for a client. */
 sealed class ClockTarget {
     data class Job(val estimateId: Long) : ClockTarget()
-    data class NewTm(val clientId: Long?, val clientName: String, val address: String) : ClockTarget()
+    data class NewTm(val job: NewTmJob) : ClockTarget()
 }
 
 data class ClockJobOption(val id: Long, val title: String, val subtitle: String, val clientId: Long?, val clientName: String)
@@ -365,10 +366,12 @@ data class ClockClientOption(val id: Long, val name: String, val address: String
 fun ClockTargetPickerDialog(
     jobs: List<ClockJobOption>,
     clients: List<ClockClientOption>,
+    savedClients: List<ClientEntity>,
     onPick: (ClockTarget) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var newJob by rememberSaveable { mutableStateOf(false) }
     var clientForChoice by remember { mutableStateOf<ClockClientOption?>(null) }
     val q = query.trim().lowercase()
     val shownJobs = jobs.filter { q.isEmpty() || "${it.title} ${it.subtitle}".lowercase().contains(q) }
@@ -391,7 +394,7 @@ fun ClockTargetPickerDialog(
                     Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
                         jobsFor(chosen).forEach { j -> PickRow(j.title, j.subtitle) { onPick(ClockTarget.Job(j.id)) } }
                         PickRow("+ New T&M job for ${chosen.name}", chosen.address.ifBlank { "Billed by the hour + materials" }) {
-                            onPick(ClockTarget.NewTm(chosen.id, chosen.name, chosen.address))
+                            onPick(ClockTarget.NewTm(NewTmJob("", chosen.id, chosen.name, chosen.address)))
                         }
                     }
                     TextButton(onClick = { clientForChoice = null }) { Text("Back") }
@@ -402,6 +405,7 @@ fun ClockTargetPickerDialog(
                         label = { Text("Search jobs or clients") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
                     Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
+                        NewTmJobRow("clock_new_tm") { newJob = true }
                         if (shownJobs.isNotEmpty()) {
                             Text("Jobs", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
                             shownJobs.take(40).forEach { j -> PickRow(j.title, j.subtitle) { onPick(ClockTarget.Job(j.id)) } }
@@ -415,17 +419,12 @@ fun ClockTargetPickerDialog(
                                     if (theirJobs.isEmpty()) "No job yet — clocks in as a new Time & Materials job"
                                     else "${theirJobs.size} open job(s)"
                                 ) {
-                                    if (theirJobs.isEmpty()) onPick(ClockTarget.NewTm(c.id, c.name, c.address)) else clientForChoice = c
+                                    if (theirJobs.isEmpty()) onPick(ClockTarget.NewTm(NewTmJob("", c.id, c.name, c.address))) else clientForChoice = c
                                 }
                             }
                         }
                         if (shownJobs.isEmpty() && shownClients.isEmpty()) {
                             Text("Nothing matches.", style = MaterialTheme.typography.bodyMedium)
-                            if (q.isNotEmpty()) {
-                                PickRow("+ New T&M job for \"${query.trim()}\"", "Creates the job and client name") {
-                                    onPick(ClockTarget.NewTm(null, query.trim(), ""))
-                                }
-                            }
                         }
                     }
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Cancel") }
@@ -433,6 +432,11 @@ fun ClockTargetPickerDialog(
             }
         }
     }
+    if (newJob) NewTmJobDialog(
+        clients = savedClients, startName = query.trim(),
+        onAdd = { job -> newJob = false; onPick(ClockTarget.NewTm(job)) },
+        onDismiss = { newJob = false }
+    )
 }
 
 @Composable

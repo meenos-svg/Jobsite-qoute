@@ -6174,34 +6174,40 @@ class JobSiteViewModel(
         }
     }
 
+    /** Adds a time and material job that has no quote, already going, then hands back its id. */
+    fun addTmJob(job: NewTmJob, onAdded: (Long) -> Unit = {}) {
+        viewModelScope.launch { createTmJob(job)?.let(onAdded) }
+    }
+
+    /** Clocks into a new time and material job: adds it, then starts the clock on it. */
+    fun clockInNewTmJob(job: NewTmJob, task: String = "") {
+        viewModelScope.launch { createTmJob(job)?.let { clockIn(it, task) } }
+    }
+
     /**
-     * Clocks into a NEW Time & Materials job for a client who has no job yet: creates the job
-     * ("T&M – client", Won / In Progress), marks it T&M (admins directly; for crew an admin's phone
-     * does it automatically), opens it and starts the clock.
+     * Makes the job Won / In Progress and opens it. Admins mark it T&M directly; for crew an admin's
+     * phone does it from the "T&M – " title.
      */
-    fun clockInNewTmJob(clientId: Long?, clientName: String, address: String, task: String = "") {
-        viewModelScope.launch {
-            val name = clientName.trim().ifBlank { "Client" }
-            val newId = repository.createNewEstimate(
-                projectTitle = (EstimateEntity.TM_TITLE_PREFIX + name).take(200),
-                clientId = clientId,
-                clientName = name,
-                jobAddress = address.trim(),
-                createdByName = resolveCurrentUserDisplayLabel(),
-                createdByUid = resolveCurrentActorUid()
-            )
-            if (newId <= 0L) return@launch
-            repository.updateEstimateStatus(
-                estimateId = newId,
-                status = EstimateStatus.WON_IN_PROGRESS,
-                updatedByName = resolveCurrentUserDisplayLabel(),
-                updatedByUid = resolveCurrentActorUid()
-            )
-            repository.setEstimateTimeAndMaterials(newId, true)
-            if (uiState.value.cloudSyncState.isAdmin) cloudSyncCoordinator?.pushJobBillingNow(newId)
-            _snackbarEvents.tryEmit("New Time & Materials job for $name.")
-            clockIn(newId, task)
-        }
+    private suspend fun createTmJob(job: NewTmJob): Long? {
+        val newId = repository.createNewEstimate(
+            projectTitle = job.title,
+            clientId = job.clientId,
+            clientName = job.clientName.trim(),
+            jobAddress = job.address.trim(),
+            createdByName = resolveCurrentUserDisplayLabel(),
+            createdByUid = resolveCurrentActorUid()
+        )
+        if (newId <= 0L) return null
+        repository.updateEstimateStatus(
+            estimateId = newId,
+            status = EstimateStatus.WON_IN_PROGRESS,
+            updatedByName = resolveCurrentUserDisplayLabel(),
+            updatedByUid = resolveCurrentActorUid()
+        )
+        repository.setEstimateTimeAndMaterials(newId, true)
+        if (uiState.value.cloudSyncState.isAdmin) cloudSyncCoordinator?.pushJobBillingNow(newId)
+        _snackbarEvents.tryEmit("Added ${job.title}.")
+        return newId
     }
 
     /**

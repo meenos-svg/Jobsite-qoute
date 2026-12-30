@@ -63,6 +63,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -145,6 +146,10 @@ fun CalendarTabScreen(
     var newWalkthrough by rememberSaveable { mutableStateOf(false) }
     val clients by viewModel.clientsList.collectAsState()
     var jobDialogFor by remember { mutableStateOf<EstimateEntity?>(null) }
+    var newJobToSchedule by rememberSaveable { mutableStateOf(false) }
+    var addedJobId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The new job takes a moment to reach the list
+    LaunchedEffect(addedJobId, estimates) { estimates.firstOrNull { it.id == addedJobId }?.let { jobDialogFor = it; addedJobId = null } }
     var pickJobToSchedule by rememberSaveable { mutableStateOf(false) }
     var showDefaults by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
@@ -413,7 +418,7 @@ fun CalendarTabScreen(
             title = { Text("Which job?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 420.dp)) {
-                    if (candidates.isEmpty()) Text("No open jobs or estimates.")
+                    NewTmJobRow("calendar_new_tm") { pickJobToSchedule = false; newJobToSchedule = true }
                     candidates.forEach { e ->
                         Column(
                             Modifier.fillMaxWidth().clickable { pickJobToSchedule = false; jobDialogFor = e }.padding(vertical = 10.dp)
@@ -431,6 +436,12 @@ fun CalendarTabScreen(
             confirmButton = { TextButton(onClick = { pickJobToSchedule = false }) { Text("Cancel") } }
         )
     }
+
+    if (newJobToSchedule) NewTmJobDialog(
+        clients = clients,
+        onAdd = { job -> newJobToSchedule = false; viewModel.addTmJob(job) { addedJobId = it } },
+        onDismiss = { newJobToSchedule = false; pickJobToSchedule = true }
+    )
 
     jobDialogFor?.let { est ->
         JobScheduleDialog(
