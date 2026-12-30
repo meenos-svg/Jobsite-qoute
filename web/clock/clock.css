@@ -29,6 +29,8 @@ button:disabled { opacity: .55; cursor: default; }
 .job:has(input:checked) { border-color: var(--amber); }
 .job input { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--amber); flex: none; }
 .job span { min-width: 0; overflow-wrap: anywhere; } .job small { display: block; color: var(--muted); font-size: 15px; }
+#newJob label.field { margin-top: 8px; }
+#typeIt { padding-left: 0; text-align: left; }
 label.field { display: block; font-weight: 600; margin-top: 16px; }
 textarea, select, input[type=text], input[type=email], input[type=password] { display: block; width: 100%; font: inherit; font-weight: 400; color: inherit; margin-top: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 #inviteCode { letter-spacing: 4px; text-transform: uppercase; }

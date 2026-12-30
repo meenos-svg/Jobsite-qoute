@@ -4,13 +4,28 @@ const LOOKUP = 'https://nominatim.openstreetmap.org';
 const SAVED = 'jobsiteClockPlaces';
 const GAP_MS = 1100;
 
-/** { gps: 'ok' | 'denied' | 'unavailable', lat, lng, accuracyM } */
+const GOOD_M = 25;
+const SETTLE_MS = 8000;
+
+/**
+ * { gps: 'ok' | 'denied' | 'unavailable', lat, lng, accuracyM }. A phone's first answer is often a guess from cell towers
+ * that can be blocks off, so this waits a few seconds for a close one and takes the best it got.
+ */
 export function whereAmI() {
   return new Promise((done) => {
     if (!navigator.geolocation) { done({ gps: 'unavailable' }); return; }
-    navigator.geolocation.getCurrentPosition(
-      (p) => done({ gps: 'ok', lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: Math.round(p.coords.accuracy || 0) }),
-      (e) => done({ gps: e.code === 1 ? 'denied' : 'unavailable' }),
+    let best = null;
+    let watch;
+    let settle;
+    const finish = (v) => { clearTimeout(settle); navigator.geolocation.clearWatch(watch); done(v); };
+    watch = navigator.geolocation.watchPosition(
+      (p) => {
+        const got = { gps: 'ok', lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: Math.round(p.coords.accuracy || 0) };
+        if (!best) settle = setTimeout(() => finish(best), SETTLE_MS);
+        if (!best || got.accuracyM < best.accuracyM) best = got;
+        if (best.accuracyM <= GOOD_M) finish(best);
+      },
+      (e) => finish(best || { gps: e.code === 1 ? 'denied' : 'unavailable' }),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
   });
