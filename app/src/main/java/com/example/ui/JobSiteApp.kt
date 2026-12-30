@@ -776,8 +776,7 @@ fun JobSiteApp(
                 viewModel.prepareForSignOut()
                 onSignOut()
             },
-            onDismiss = { showAccountSheet = false },
-            onGenerateTrainingNotes = { viewModel.generateTrainingNotesExport() }
+            onDismiss = { showAccountSheet = false }
         )
     }
 

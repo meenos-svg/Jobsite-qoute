@@ -83,7 +83,6 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure Firebase App Check with launch intent before UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
-        com.example.data.LocalAi.init(applicationContext)
         com.example.data.DeckPlanStore.init(applicationContext)
         com.example.data.DeckRulesStore.init(applicationContext)
         com.example.data.AppUpdateCheckWorker.schedule(applicationContext)

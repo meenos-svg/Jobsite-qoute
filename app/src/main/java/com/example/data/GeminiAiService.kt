@@ -46,11 +46,11 @@ private const val FAST_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val SCOPE_MAX_OUTPUT_TOKENS = 8192
 private const val LABOR_HOURS_MAX_TOKENS = 16384
 internal const val LABOR_MATH_FIELD = "Your short math for labor_hours in minutes: count x time each, then each extra and what it is for, like \"34 studs x 5 min + 20 min layout\"; empty string when labor_hours is 0"
-private val SCOPE_EXTRACTION_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(120_000L)
-private val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS: Long get() = LocalAi.scaleTimeout(70_000L)
-private val PRIMARY_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
-private val FALLBACK_STREAM_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(45_000L)
-private val AI_TIMEOUT_MS: Long get() = LocalAi.scaleTimeout(90_000L)
+private const val SCOPE_EXTRACTION_TIMEOUT_MS = 120_000L
+private const val SCOPE_PRIMARY_WAIT_BEFORE_FALLBACK_MS = 70_000L
+private const val PRIMARY_STREAM_TIMEOUT_MS = 90_000L
+private const val FALLBACK_STREAM_TIMEOUT_MS = 45_000L
+private const val AI_TIMEOUT_MS = 90_000L
 internal const val BATCH_ITEM_TIMEOUT_MS = 15_000L
 // AI Find (Add Item): each store search gets this long on the main model, then one try on the fast model.
 private const val ITEM_LOOKUP_PRIMARY_TIMEOUT_MS = 40_000L
@@ -387,8 +387,7 @@ class GeminiAiService {
      * No silent fallback: if the key's server can't be reached, the request fails with a clear
      * network message instead of switching to the built-in AI (which needs App Check approval).
      */
-    private fun requestApiKeyIfReachable(): String? =
-        getActiveCustomApiKey() ?: LocalAi.NO_GEMINI_KEY.takeIf { LocalAi.isOn }
+    private fun requestApiKeyIfReachable(): String? = getActiveCustomApiKey()
 
     /**
      * Tests either a candidate BYOK key (when supplied), the currently active Admin custom key,
@@ -960,12 +959,11 @@ class GeminiAiService {
         /** Only ask what's missing; builds no list. */
         questionsOnly: Boolean = false
     ): List<ExtractedLineItem> = withContext(Dispatchers.IO) {
-        // Show the AI the Price Book items that fit this job, not just the first ones in the book. The phone AI reads
-        // a shorter list so its answer stays quick.
+        // Show the AI the Price Book items that fit this job, not just the first ones in the book.
         val shownPriceBook = com.example.domain.PriceBookMatcher.relevantFor(
             jobText = listOf(projectTitle, scopeNotes, photoCaptions.joinToString(" ")).joinToString(" "),
             priceBook = priceBook,
-            limit = if (LocalAi.isOn) 40 else 80
+            limit = 80
         )
         val jobText = listOf(projectTitle, scopeNotes, photoCaptions.joinToString(" ")).joinToString(" ")
         val maxLineItems = com.example.domain.EstimatingRules.maxLineItemsFor(jobText) +
@@ -2284,7 +2282,7 @@ class GeminiAiService {
             com.example.domain.PriceBookMatcher.relevantFor(
                 jobText = cleanInstruction + " " + existingLines.joinToString(" ") { it.itemName },
                 priceBook = priceBook,
-                limit = if (LocalAi.isOn) 50 else 120
+                limit = 120
             ).joinToString("\n") { pb ->
                 "- lowes_item_number=\"${pb.lowes_item_number}\" | name=\"${pb.itemName}\" | category=\"${pb.category}\" | unit=\"${pb.unit}\" | unit_cost=${pb.unitCost} | default_labor_hrs=${pb.defaultLaborHrs}"
             }

@@ -3,19 +3,18 @@ package com.example.domain
 import java.util.Locale
 
 /**
- * The numbers and parts the deck check works from. [DEFAULT] is the built-in set; [fromVerax] takes Phillip's
- * checked cards from Verax (the "deck" zone, read through Verax's Local API, GET /v1/cards) and keeps the built-in
- * value for anything Verax has no card for, so the check works the same when Verax is off.
+ * The numbers and parts the deck check works from. [DEFAULT] is the built-in set; [fromRules] puts Phillip's
+ * saved deck rules (data/DeckRulesStore) over it and keeps the built-in value for anything with no rule.
  */
 data class DeckFacts(
     /** 4x4 deck posts are limited to this height (AWC DCA 6: 8 ft). Taller ones become 6x6. */
     val max4x4PostFt: Double = 8.0,
     /**
      * Framing depth used only when the quote names no beam or joist size (beam + joist, about 15 in). It changes
-     * with every build, so it is JobSite's own fallback, never a Verax card: [DeckChecker] works it out per job.
+     * with every build, so it is JobSite's own fallback, never a saved rule: [DeckChecker] works it out per job.
      */
     val framingDepthFt: Double = 1.25,
-    /** Dressed depth in inches of 2x lumber by its nominal depth (a 2x8 is 7-1/4 in). Verax cards may confirm these. */
+    /** Dressed depth in inches of 2x lumber by its nominal depth (a 2x8 is 7-1/4 in). A saved rule can change these. */
     val lumberDepthIn: Map<Int, Double> = mapOf(6 to 5.5, 8 to 7.25, 10 to 9.25, 12 to 11.25),
     val stockLengthsFt: List<Int> = listOf(8, 10, 12, 14, 16, 18, 20),
     val cap6: String = "LPC6Z",
@@ -37,12 +36,12 @@ data class DeckFacts(
     /** Baluster width: Phillip's balusters are 1-1/4 in. */
     val balusterWidthIn: Double = 1.25,
     val handrailBracketsPerFlight: Int = 3,
-    /** Takeoff rules by decking material ([DeckTakeoff]). Verax cards "<word>decking <kind>" change them. */
+    /** Takeoff rules by decking material ([DeckTakeoff]). Saved rules "<word>decking <kind>" change them. */
     val decking: Map<Decking, DeckingRule> = Decking.entries.associateWith { it.builtIn },
-    /** Takeoff rules by railing type. Verax cards "<word>rail <kind>" change them. */
+    /** Takeoff rules by railing type. Saved rules "<word>rail <kind>" change them. */
     val railing: Map<Railing, RailRule> = Railing.entries.associateWith { it.builtIn },
-    /** The facts that came from Verax cards ("4x4 max height", "6x6 cap", ...); empty when all are built in. */
-    val fromVeraxNames: List<String> = emptyList()
+    /** The facts that came from saved rules ("4x4 max height", "6x6 cap", ...); empty when all are built in. */
+    val fromRuleNames: List<String> = emptyList()
 ) {
     /** Balusters on center: width + gap, the gap never over the code limit. */
     val balusterSpacingIn: Double get() = balusterWidthIn + minOf(balusterGapIn, balusterMaxGapIn)
@@ -51,7 +50,7 @@ data class DeckFacts(
     fun sourceLine(): String? {
         // only the rules that differ from the built-in value are worth naming
         val mine = allRules(this).toMap()
-        val changed = allRules(DEFAULT).filter { (name, c) -> name in fromVeraxNames && mine[name]?.text != c.text }.map { it.first }
+        val changed = allRules(DEFAULT).filter { (name, c) -> name in fromRuleNames && mine[name]?.text != c.text }.map { it.first }
         return if (changed.isEmpty()) null else "Your deck rules: ${changed.joinToString(", ")}. The rest are built in."
     }
 
@@ -103,7 +102,7 @@ data class DeckFacts(
         companion object { fun of(word: String?): Railing = entries.firstOrNull { it.word == word } ?: WOOD }
     }
 
-    /** One card from Verax: thing / kind / value (+ unit), and whether Phillip OK'd it. */
+    /** One saved deck rule: thing / kind / value (+ unit), and whether Phillip OK'd it. */
     data class Card(val thing: String, val kind: String, val value: String, val unit: String = "", val checked: Boolean = true) {
         val text: String get() = if (unit.isBlank()) value.trim() else "${value.trim()} ${unit.trim()}"
     }
@@ -111,7 +110,7 @@ data class DeckFacts(
     companion object {
         val DEFAULT = DeckFacts()
 
-        /** Verax's one-word names for 2x lumber. */
+        /** The rules' one-word names for 2x lumber. */
         val LUMBER = listOf(6 to "twobysix", 8 to "twobyeight", 10 to "twobyten", 12 to "twobytwelve")
 
         /** A length in feet from "8 feet", "8" + "ft", "15 inches" or "1.25 ft"; null if it isn't one. */
@@ -127,15 +126,15 @@ data class DeckFacts(
 
         private fun inches(text: String): Double? = feet(text)?.times(12.0)
 
-        /** A part number like "LPC6Z" ("lpc6z" from Verax is upper-cased); null for anything else. */
+        /** A part number like "LPC6Z" ("lpc6z" is upper-cased); null for anything else. */
         private fun part(text: String): String? = text.trim().uppercase(Locale.US).takeIf { Regex("""^[A-Z]{2,5}\d{1,3}[A-Z]{0,3}$""").matches(it) }
 
         /**
-         * Builds the facts from Verax cards. Only checked cards are used. A card whose value can't be read, or that
+         * Builds the facts from the saved rules. Only checked cards are used. A card whose value can't be read, or that
          * breaks a hard limit (a 4x4 max height over 8 ft, a cap made for another post size), is skipped and the
          * built-in value stays.
          */
-        fun fromVerax(cards: List<Card>, base: DeckFacts = DEFAULT): DeckFacts {
+        fun fromRules(cards: List<Card>, base: DeckFacts = DEFAULT): DeckFacts {
             var f = base
             val names = mutableListOf<String>()
             fun card(thing: String, kind: String) = cards.firstOrNull { it.checked && it.thing == thing && it.kind == kind }
@@ -197,10 +196,10 @@ data class DeckFacts(
             }
             // wood rail posts are at most one (longest) rail section apart
             f = f.copy(railing = f.railing + (Railing.WOOD to f.railing(Railing.WOOD).copy(postSpacingFt = f.railSectionsFt.maxOrNull()?.toDouble() ?: 8.0)))
-            return f.copy(fromVeraxNames = names)
+            return f.copy(fromRuleNames = names)
         }
 
-        /** Every fact as the Verax card it would be (thing, kind, value), with the name [fromVerax] gives it. */
+        /** Every fact as the rule it would be (thing, kind, value), with the name [fromRules] gives it. */
         fun asCards(f: DeckFacts = DEFAULT): List<Pair<String, Card>> {
             fun n(x: Double) = if (x % 1.0 == 0.0) x.toInt().toString() else x.toString()
             return listOf(
@@ -222,7 +221,7 @@ data class DeckFacts(
 
         /**
          * Every rule the deck rules screen can edit, with its name: [asCards] plus each decking and railing type's own
-         * numbers. Same names [fromVerax] gives, so a saved rule maps back to its row.
+         * numbers. Same names [fromRules] gives, so a saved rule maps back to its row.
          */
         fun allRules(f: DeckFacts = DEFAULT): List<Pair<String, Card>> {
             fun n(x: Double) = if (x % 1.0 == 0.0) x.toInt().toString() else x.toString()
@@ -244,12 +243,6 @@ data class DeckFacts(
                 )
             }
             return asCards(f) + decking + rails
-        }
-
-        /** The built-in facts Verax has no checked card for: what JobSite suggests to Verax's OK pile. */
-        fun missing(cards: List<Card>): List<Card> {
-            val have = fromVerax(cards).fromVeraxNames.toSet()
-            return asCards().filter { (name, _) -> name !in have }.map { it.second }
         }
     }
 }

@@ -15,7 +15,7 @@ data class DeckCheckResult(
     val additions: List<ProposedScopeAddition> = emptyList(),
     val updates: List<ProposedScopeQuantityUpdate> = emptyList(),
     val warnings: List<String> = emptyList(),
-    /** Where the deck facts came from when some were Verax cards ([DeckFacts.sourceLine]); null when all built in. */
+    /** Where the deck facts came from when some were saved rules ([DeckFacts.sourceLine]); null when all built in. */
     val factsNote: String? = null,
     /** The deck plan the takeoff used; null when the quote didn't say how big the deck is. */
     val plan: DeckPlan? = null,
@@ -71,7 +71,7 @@ data class DeckCheckResult(
  * rails, handrails) and the check adds what's missing or raises what's short. Decking and railing types have their
  * own rules ([DeckFacts.Decking], [DeckFacts.Railing]).
  *
- * The numbers and part names come from [DeckFacts]: Phillip's checked Verax cards when Verax is reachable, the
+ * The numbers and part names come from [DeckFacts]: Phillip's saved deck rules, else the
  * built-in set otherwise.
  */
 object DeckChecker {
