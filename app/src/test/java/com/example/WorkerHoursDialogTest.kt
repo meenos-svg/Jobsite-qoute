@@ -135,7 +135,7 @@ class WorkerHoursDialogTest {
         compose.setContent {
             PunchEditDialog(
                 entry = LaborEntryEntity(id = 8, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = began), jobTitle = "Back deck",
-                onSave = { start, end, _, _ -> saved = start to end }, onDelete = null, onDismiss = {}
+                onSave = { start, end, _, _, _ -> saved = start to end }, onDelete = null, onDismiss = {}
             )
         }
         compose.onNodeWithText("Save").performClick()
@@ -143,6 +143,21 @@ class WorkerHoursDialogTest {
         compose.onNodeWithTag("punch_clock_out").performScrollTo().performClick()
         compose.onNodeWithText("Save").performClick()
         compose.runOnIdle { assertTrue((saved!!.second ?: 0L) > began) }
+    }
+
+    @Test
+    fun officeTimeCanBeMadeYardTime() {
+        var job = 0L
+        val now = System.currentTimeMillis()
+        compose.setContent {
+            PunchEditDialog(
+                entry = LaborEntryEntity(id = 8, estimateId = EstimateEntity.OFFICE_ID, workerUid = "a", workerName = "Mike", startedAt = now - 3_600_000L, endedAt = now - 60_000L), jobTitle = "Office",
+                onSave = { _, _, _, _, id -> job = id }, onDelete = null, onDismiss = {}
+            )
+        }
+        compose.onNodeWithTag("punch_place_${EstimateEntity.YARD_ID}").performClick()
+        compose.onNodeWithText("Save").performClick()
+        compose.runOnIdle { assertEquals(EstimateEntity.YARD_ID, job) }
     }
 
     @Test

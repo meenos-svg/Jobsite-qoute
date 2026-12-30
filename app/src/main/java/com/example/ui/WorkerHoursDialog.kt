@@ -98,7 +98,7 @@ fun WorkerHoursDialog(
     var adding by rememberSaveable { mutableStateOf(false) }
     val now = remember { System.currentTimeMillis() }
     val weekStart = WorkerHours.weekStart(now, weeksAway)
-    val titles = remember(estimates) { (estimates + EstimateEntity.office()).associate { it.id to it.hoursTitle() } }
+    val titles = remember(estimates) { (estimates + EstimateEntity.offJobs()).associate { it.id to it.hoursTitle() } }
     val visible = remember(entries, isAdmin, myUid) { if (isAdmin) entries else entries.filter { it.workerUid == myUid } }
     val week = remember(visible, weekStart, titles) { WorkerHours.week(visible, weekStart, { titles[it] ?: "Job" }) }
     val dayFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
@@ -202,7 +202,7 @@ fun WorkerHoursDialog(
                                 val over = j.soFar - j.quoted
                                 Text(
                                     when {
-                                        j.estimateId == EstimateEntity.OFFICE_ID -> "${formatHours(j.soFar)} h so far, never billed"
+                                        EstimateEntity.isOffJob(j.estimateId) -> "${formatHours(j.soFar)} h so far, never billed"
                                         j.timeAndMaterial -> "${formatHours(j.soFar)} h so far, time and material"
                                         j.quoted <= 0.0 -> "${formatHours(j.soFar)} h so far, no hours in the quote"
                                         over > 0.0 -> "${formatHours(j.soFar)} h so far, ${formatHours(over)} over the ${formatHours(j.quoted)} quoted"
@@ -382,7 +382,7 @@ private fun AddWorkerHoursDialog(
                     )
                 }
                 Text("Job", style = MaterialTheme.typography.labelLarge)
-                val picked = if (jobId == EstimateEntity.OFFICE_ID) EstimateEntity.office() else estimates.firstOrNull { it.id == jobId }
+                val picked = (estimates + EstimateEntity.offJobs()).firstOrNull { it.id == jobId }
                 if (picked != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(picked.hoursTitle(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -395,7 +395,7 @@ private fun AddWorkerHoursDialog(
                             singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if ("office meetings shop time".contains(jobQuery.trim().lowercase())) OfficeRow("worker_hours_office") { jobId = EstimateEntity.OFFICE_ID }
+                    OffJobRows(jobQuery, "worker_hours") { jobId = it }
                     jobs.take(6).forEach { e ->
                         Column(Modifier.fillMaxWidth().clickable { jobId = e.id }.padding(vertical = 8.dp)) {
                             Text(e.hoursTitle(), style = MaterialTheme.typography.bodyLarge, maxLines = 1)

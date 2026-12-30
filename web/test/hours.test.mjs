@@ -3,7 +3,7 @@ process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, namesTown, lunchSince, OFFICE_ID, OFFICE_SINCE, LUNCH, hoursTyped } from '../js/hours.js';
+import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, namesTown, lunchSince, OFF_JOB, OFFICE_SINCE, LUNCH, hoursTyped } from '../js/hours.js';
 
 const HOUR = 3600000;
 const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
@@ -140,9 +140,9 @@ test('at lunch: only from a lunch punch, and only until they clock back in or th
   assert.deepEqual(notes('Lunch. The GPS is wrong'), [['Out for lunch', false], ['Under 0.1 mi from the job. They said: The GPS is wrong'.replace('Under', 'under'), true]]);
 });
 
-test('the clock page keeps its own copy of the office job number and the lunch word', () => {
+test('the clock page keeps its own copy of the office and yard numbers and the lunch word', () => {
   const page = readFileSync(new URL('../clock/clock.js', import.meta.url), 'utf8');
-  assert.ok(page.includes(`localId: ${OFFICE_ID},`));
+  Object.entries(OFF_JOB).forEach(([id, o]) => assert.ok(page.includes(`localId: ${id}, projectTitle: '${o.title}'`)));
   assert.ok(page.includes(`const OFFICE_SINCE = ${OFFICE_SINCE};`));
   assert.ok(page.includes(`const LUNCH = '${LUNCH}';`));
 });

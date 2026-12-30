@@ -55,9 +55,9 @@ class JobSiteRepository(
     private val calendarEventDao = database.calendarEventDao()
     private val changeOrderDao = database.changeOrderDao()
 
-    /** With the Office job in it. Only cloud sync wants that: a job missing from its list is deleted for the whole company. */
+    /** With the Office and Yard jobs in it. Only cloud sync wants that: a job missing from its list is deleted for the whole company. */
     val everyEstimate: Flow<List<EstimateEntity>> = estimateDao.observeAllEstimates()
-    val allEstimates: Flow<List<EstimateEntity>> = everyEstimate.map { list -> list.filterNot { it.isOffice } }.distinctUntilChanged()
+    val allEstimates: Flow<List<EstimateEntity>> = everyEstimate.map { list -> list.filterNot { it.isOffJob } }.distinctUntilChanged()
     val allLineItems: Flow<List<EstimateLineItemEntity>> = estimateDao.observeAllLineItems()
     val allReceipts: Flow<List<JobReceiptEntity>> = jobReceiptDao.observeAllReceipts()
     val allChangeOrders: Flow<List<ChangeOrderEntity>> = changeOrderDao.observeAllChangeOrders()
@@ -1456,10 +1456,8 @@ class JobSiteRepository(
     suspend fun getRunningLaborEntries(workerUid: String): List<LaborEntryEntity> = laborEntryDao.getRunningForWorker(workerUid)
     suspend fun getLaborEntry(id: Long): LaborEntryEntity? = laborEntryDao.getById(id)
     suspend fun upsertLaborEntry(entry: LaborEntryEntity) {
-        // The first office punch makes the Office job
-        if (entry.estimateId == EstimateEntity.OFFICE_ID && estimateDao.getEstimateById(EstimateEntity.OFFICE_ID) == null) {
-            estimateDao.insertEstimate(EstimateEntity.office())
-        }
+        // The first office or yard punch makes that job
+        EstimateEntity.offJob(entry.estimateId)?.let { if (estimateDao.getEstimateById(it.id) == null) estimateDao.insertEstimate(it) }
         laborEntryDao.upsert(entry)
     }
     fun scheduleClockReminder(entry: LaborEntryEntity, jobTitle: String) =

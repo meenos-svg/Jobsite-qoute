@@ -205,8 +205,8 @@ export function makeWriter(db, ctx) {
       return { client: saved, estPatches };
     },
 
-    /** The Office job that hours for meetings and shop time go on, made the first time it's needed. */
-    async ensureOffice(localId, projectTitle, approvedAtMs) {
+    /** The Office or Yard job, made the first time hours go on it. */
+    async ensureOffJob(localId, projectTitle, approvedAtMs) {
       const ref = doc(db, ...companyPath(), 'estimates', `est_${localId}`);
       if ((await getDoc(ref)).exists()) return;
       await setDoc(ref, {

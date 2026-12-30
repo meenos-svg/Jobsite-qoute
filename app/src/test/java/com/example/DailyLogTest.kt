@@ -141,6 +141,30 @@ class DailyLogTest {
     }
 
     @Test
+    fun officeAndYardTimeShowOnTheirOwnAndNeverHoldUpTheLog() {
+        val office = EstimateEntity.OFFICE_ID
+        val yard = EstimateEntity.YARD_ID
+        val punches = listOf(
+            punch("Mike", yard, 6.5, 7.0, note = "Loading tools"), punch("Mike", 1, 7.0, 11.0), punch("Mike", office, 12.0, 12.5, note = "Meeting — Schedule"),
+            punch("Sam", yard, 6.5, 7.0, note = "Added manually"), punch("Ann", office, -16.0, -15.0, note = "Shop")
+        )
+        val now = start + 17 * hour
+        val off = DailyLog.offJob(day, punches, now)
+        assertEquals(listOf(office to "Mike 0.50, Meeting: Schedule", yard to "Mike 0.50, Loading tools", yard to "Sam 0.50"), off.map { it.jobId to it.text })
+        val text = DailyLog.report("", day, jobs(punches), emptyMap(), off)
+        listOf("1 job, 2 on the clock, 5.50 hours\nHours by person: Mike 5.00, Sam 0.50\n", "\n\nOFFICE\n- Mike 0.50, Meeting: Schedule\n\nYARD\n- Mike 0.50, Loading tools\n- Sam 0.50")
+            .forEach { assertTrue("Missing \"$it\" in:\n$text", text.contains(it)) }
+        // Only office time that day: nothing to answer, so it can go
+        assertTrue(DailyLog.canSend(day, emptyList(), emptyMap(), off))
+        val days = WeeklyLog.days(day)
+        val week = days.associateWith { DailyLog.offJob(it, punches, now) }
+        assertTrue(WeeklyLog.canSend(days.associateWith { emptyList() }, emptyMap(), week))
+        assertFalse(WeeklyLog.canSend(days.associateWith { jobs(punches, on = it) }, emptyMap(), week))
+        val weekly = WeeklyLog.report("", days, days.associateWith { emptyList() }, emptyMap(), week)
+        assertTrue(weekly, weekly.contains("Hours by person: Ann 1.00, Mike 1.00, Sam 0.50\n\nOFFICE: 1.50 hours\n- Mon: Ann 1.00, Shop\n- Tue: Mike 0.50, Meeting: Schedule\n\nYARD: 1.00 hours\n- Tue: Mike 0.50, Loading tools"))
+    }
+
+    @Test
     fun receiptsGoOnTheDayPrintedOnThem() {
         val r = JobReceiptEntity(estimateId = 1, vendorName = "Lowe's", createdAt = start + hour)
         assertEquals("2026-12-28", DailyLog.receiptDay(r.copy(receiptDate = "12/28/2026")))

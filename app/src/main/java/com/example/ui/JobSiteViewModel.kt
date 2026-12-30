@@ -2000,7 +2000,7 @@ class JobSiteViewModel(
             val currentActiveId = uiState.value.activeEstimate?.id
             val currentEst = allAfter.firstOrNull { it.id == currentActiveId }
             if (currentEst != null && currentEst.isArchived) {
-                val nextActive = allAfter.firstOrNull { !it.isArchived && !it.isOffice }
+                val nextActive = allAfter.firstOrNull { !it.isArchived && !it.isOffJob }
                 if (nextActive != null) {
                     repository.setActiveEstimate(nextActive.id)
                 } else {
@@ -6215,8 +6215,7 @@ class JobSiteViewModel(
         resolveCurrentUserDisplayLabel().ifBlank { "Me" }
 
     private fun clockJobTitle(estimateId: Long): String =
-        if (estimateId == EstimateEntity.OFFICE_ID) EstimateEntity.OFFICE_TITLE
-        else uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }
+        EstimateEntity.offJob(estimateId)?.projectTitle ?: uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }
             ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
 
     /** The punch this phone's owner went to lunch from; see [WorkerHours.atLunch]. */
@@ -6351,11 +6350,11 @@ class JobSiteViewModel(
         }
     }
 
-    /** Office time for whoever's phone this is. It goes in ahead of a clock that's running, so the two don't sit on top of each other. */
-    fun addOfficeTime(minutes: Int, what: String) {
+    /** Office or yard time ([place]) for whoever's phone this is. It goes in ahead of a clock that's running, so the two don't sit on top of each other. */
+    fun addOffJobTime(place: Long, minutes: Int, note: String) {
         viewModelScope.launch {
             val running = repository.getRunningLaborEntries(currentLaborWorkerUid()).minOfOrNull { it.startedAt }
-            addManualLaborHours(EstimateEntity.OFFICE_ID, minutes / 60.0, running ?: System.currentTimeMillis(), what)
+            addManualLaborHours(place, minutes / 60.0, running ?: System.currentTimeMillis(), note)
         }
     }
 
@@ -6375,7 +6374,7 @@ class JobSiteViewModel(
      * Corrects a punch: start/end times, unpaid lunch/break and note. Your own punches, or anyone's
      * for admins. [endMs] null keeps a running clock running; an end time on one clocks them out.
      */
-    fun editLaborEntry(entry: LaborEntryEntity, startMs: Long, endMs: Long?, breakMinutes: Int, note: String) {
+    fun editLaborEntry(entry: LaborEntryEntity, startMs: Long, endMs: Long?, breakMinutes: Int, note: String, estimateId: Long = entry.estimateId) {
         val isMine = entry.workerUid == currentLaborWorkerUid()
         if (!isMine && !requireAdminPermission("edit other people's time")) return
         val now = System.currentTimeMillis()
@@ -6395,6 +6394,7 @@ class JobSiteViewModel(
                 return@launch
             }
             val updated = entry.copy(
+                estimateId = estimateId,
                 startedAt = startMs,
                 endedAt = endMs ?: entry.endedAt,
                 breakMinutes = breakMinutes.coerceIn(0, 720),

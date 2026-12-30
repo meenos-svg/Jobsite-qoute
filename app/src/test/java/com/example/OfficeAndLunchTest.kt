@@ -17,7 +17,10 @@ import com.example.data.JobSiteRepository
 import com.example.data.LaborEntryEntity
 import com.example.data.LunchBreak
 import com.example.data.SettingsStore
-import com.example.ui.OfficeTimeDialog
+import com.example.ui.ClockJobOption
+import com.example.ui.ClockTarget
+import com.example.ui.ClockTargetPickerDialog
+import com.example.ui.OffJobTimeDialog
 import com.example.ui.TimeClockDialog
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -44,10 +47,11 @@ class OfficeAndLunchTest {
         val first = LaborEntryEntity(estimateId = EstimateEntity.OFFICE_ID, workerUid = "a", workerName = "Mike", startedAt = now - 60_000L, endedAt = now)
         repo.upsertLaborEntry(first)
         repo.upsertLaborEntry(first.copy(id = first.id + 1))
-        assertEquals(2, repo.getAllLaborEntriesSnapshot().size)
+        repo.upsertLaborEntry(first.copy(id = first.id + 2, estimateId = EstimateEntity.YARD_ID))
+        assertEquals(3, repo.getAllLaborEntriesSnapshot().size)
         assertEquals(emptyList<Long>(), repo.allEstimates.first().map { it.id })
         // Cloud sync has to see it: a job missing from its list is deleted for everyone, hours and all
-        assertEquals(listOf(EstimateEntity.OFFICE_ID), repo.everyEstimate.first().map { it.id })
+        assertEquals(setOf(EstimateEntity.OFFICE_ID, EstimateEntity.YARD_ID), repo.everyEstimate.first().map { it.id }.toSet())
         db.close()
     }
 
@@ -63,7 +67,7 @@ class OfficeAndLunchTest {
 
     @Composable
     private fun Clock(entry: LaborEntryEntity, onLunch: Boolean) = TimeClockDialog(
-        jobTitle = "Back deck", isNewTmTarget = false, canChangeTarget = onLunch, onChangeTarget = {}, jobEntries = listOf(entry), myUid = "a",
+        jobTitle = "Back deck", isNewTmTarget = false, onChangeTarget = { tapped += "pick" }, jobEntries = listOf(entry), myUid = "a",
         myRunning = entry.takeIf { it.isRunning }, myRunningJobTitle = null, taskOptions = listOf("Framing"), estimatedHours = 0.0,
         onClockIn = { tapped += "in" }, onClockOut = { tapped += "out" }, onSetTask = { _, _ -> }, onAddManual = { _, _ -> }, onEditPunch = {},
         onAddPunch = null, onOpenJob = null, onDismiss = {}, onShowHours = {}, seesEveryone = false,
@@ -80,13 +84,48 @@ class OfficeAndLunchTest {
     }
 
     @Test
+    fun aJobCanBeSwitchedWhileTheClockRuns() {
+        val running = LaborEntryEntity(id = 5, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = now - 60_000L)
+        compose.setContent { Clock(running, onLunch = false) }
+        compose.onNodeWithTag("clock_target").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("pick"), tapped) }
+    }
+
+    @Test
+    fun searchFindsAJobByNameOrAddress() {
+        var picked: ClockTarget? = null
+        compose.setContent {
+            ClockTargetPickerDialog(
+                jobs = listOf(ClockJobOption(1, "Back deck", "Won • 71 Mechanic St", null, "Ann"), ClockJobOption(2, "Bathroom", "Won • 9 High St", null, "Bo")),
+                clients = emptyList(), savedClients = emptyList(), onPick = { picked = it }, onDismiss = {}
+            )
+        }
+        compose.onNodeWithTag("clock_yard").assertExists()
+        compose.onNodeWithTag("clock_search").performTextInput("mechanic deck")
+        compose.onNodeWithText("Bathroom").assertDoesNotExist()
+        compose.onNodeWithText("Back deck").performClick()
+        compose.runOnIdle { assertEquals(ClockTarget.Job(1), picked) }
+    }
+
+    @Test
     fun officeTimeIsJustTheMinutes() {
         var added: Pair<Int, String>? = null
-        compose.setContent { OfficeTimeDialog(onAdd = { m, w -> added = m to w }, onDismiss = {}) }
-        compose.onNodeWithTag("office_add").assertIsNotEnabled()
-        compose.onNodeWithTag("office_minutes").performTextInput("35")
+        compose.setContent { OffJobTimeDialog(EstimateEntity.OFFICE_ID, onAdd = { m, w -> added = m to w }, onDismiss = {}) }
+        compose.onNodeWithTag("off_job_add").assertIsNotEnabled()
+        compose.onNodeWithTag("off_job_minutes").performTextInput("35")
         compose.onNodeWithText("Add 35 min").performClick()
         compose.runOnIdle { assertEquals(35 to "Meeting", added) }
+    }
+
+    @Test
+    fun yardTimeCanSayWhatFor() {
+        var added: Pair<Int, String>? = null
+        compose.setContent { OffJobTimeDialog(EstimateEntity.YARD_ID, onAdd = { m, w -> added = m to w }, onDismiss = {}) }
+        compose.onNodeWithText("Add yard time").assertExists()
+        compose.onNodeWithTag("off_job_minutes").performTextInput("20")
+        compose.onNodeWithTag("off_job_detail").performScrollTo().performTextInput("Block and mortar")
+        compose.onNodeWithText("Add 20 min").performClick()
+        compose.runOnIdle { assertEquals(20 to "Loading tools — Block and mortar", added) }
     }
 
     @Test

@@ -45,7 +45,9 @@ internal fun WeeklyLogContent(
     onShowDaily: () -> Unit,
     onSend: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Office and yard time, by day. */
+    offJob: Map<String, List<DailyLog.OffJob>> = emptyMap()
 ) {
     val jobs = WeeklyLog.jobs(week.orEmpty())
     val unfinished = WeeklyLog.unfinished(week.orEmpty(), saved)
@@ -62,7 +64,9 @@ internal fun WeeklyLogContent(
         }
         HorizontalDivider()
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (week != null && jobs.isEmpty()) Text("No hours, receipts or photos on any job this week.", style = MaterialTheme.typography.bodyMedium)
+            val offJobLines = WeeklyLog.offJobLines(offJob)
+            DailyLog.peopleText(WeeklyLog.crew(week.orEmpty(), offJob)).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (week != null && jobs.isEmpty() && offJobLines.isEmpty()) Text("No hours, receipts or photos on any job this week.", style = MaterialTheme.typography.bodyMedium)
             jobs.forEach { job ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -77,6 +81,7 @@ internal fun WeeklyLogContent(
                     }
                 }
             }
+            offJobLines.forEach { (title, hours, lines) -> OffJobCard("$title: ${DailyLog.hrs(hours)} hours", lines) }
         }
         HorizontalDivider()
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,7 +91,7 @@ internal fun WeeklyLogContent(
                 }
             }
             OutlinedButton(
-                onClick = onSend, enabled = WeeklyLog.canSend(week.orEmpty(), saved),
+                onClick = onSend, enabled = WeeklyLog.canSend(week.orEmpty(), saved, offJob),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("weekly_log_send")
             ) { Text(if (unfinished.isEmpty()) "Send the week" else "Send (finish every day first)") }
         }

@@ -6,11 +6,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
@@ -53,7 +56,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -76,7 +81,7 @@ import java.util.Locale
 /** Common kinds of work; the job's own line-item categories are offered first. */
 val DEFAULT_LABOR_TASKS = listOf(
     "Demo", "Framing", "Drywall", "Plumbing", "Electrical", "Paint", "Flooring", "Tile",
-    "Roofing", "Siding", "Cleanup", "Material pickup", "Travel", "Meeting", "Shop", "Other"
+    "Roofing", "Siding", "Cleanup", "Material pickup", "Loading", "Travel", "Meeting", "Shop", "Other"
 )
 
 private const val TASK_SEPARATOR = " — "
@@ -106,7 +111,6 @@ fun TimeClockDialog(
     jobTitle: String,
     /** True while the clock target is a new T&M job that will be created on Clock in. */
     isNewTmTarget: Boolean,
-    canChangeTarget: Boolean,
     onChangeTarget: () -> Unit,
     jobEntries: List<LaborEntryEntity>,
     myUid: String,
@@ -134,8 +138,8 @@ fun TimeClockDialog(
     lunchJobTitle: String = "",
     onStartLunch: () -> Unit = {},
     onBackFromLunch: () -> Unit = {},
-    /** Opens the quick office time box. */
-    onAddOfficeTime: () -> Unit = {}
+    /** Opens the quick box for office or yard time. */
+    onAddOffJobTime: (Long) -> Unit = {}
 ) {
     var filingChangeOrder by rememberSaveable { mutableStateOf(false) }
     val runningHere = myRunning?.takeIf { r -> jobEntries.any { it.id == r.id } }
@@ -181,8 +185,13 @@ fun TimeClockDialog(
                     Text("Time clock", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     InfoTip(HelpTopics.LaborTime)
                 }
-                OutlinedButton(onClick = onAddOfficeTime, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("clock_add_office_time")) {
-                    Text("Add office time")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EstimateEntity.offJobs().forEach { place ->
+                        OutlinedButton(
+                            onClick = { onAddOffJobTime(place.id) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("clock_add_${place.projectTitle.lowercase()}_time")
+                        ) { Text("Add ${place.projectTitle.lowercase()} time", textAlign = TextAlign.Center) }
+                    }
                 }
                 if (lunch != null) {
                     val left = lunch.endedAt ?: now
@@ -191,13 +200,13 @@ fun TimeClockDialog(
                         Text("Back from lunch")
                     }
                     Text(
-                        "Puts you back on the clock at $lunchJobTitle. For a different job, tap Change.",
+                        "Puts you back on the clock at $lunchJobTitle. For a different job, tap the job below.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Surface(
-                    onClick = { if (canChangeTarget) onChangeTarget() },
-                    enabled = canChangeTarget,
+                    onClick = onChangeTarget,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth().testTag("clock_target")
@@ -210,14 +219,15 @@ fun TimeClockDialog(
                                 Text("New time and material job, added when you clock in", style = MaterialTheme.typography.labelSmall)
                             }
                         }
-                        if (canChangeTarget) Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(if (runningHere != null) "Switch" else "Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                 }
 
                 if (myRunning != null && runningHere == null) {
                     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium) {
                         Text(
-                            "You're on the clock at ${myRunningJobTitle ?: "another job"}. Clocking in here stops that one.",
+                            "You're on the clock at ${myRunningJobTitle ?: "another job"}. Switching stops that one and starts this one at the same time.",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -285,7 +295,8 @@ fun TimeClockDialog(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (selectedTask.isBlank()) "Clock in" else "Clock in · $selectedTask")
+                        val start = if (myRunning != null) "Switch to this job" else "Clock in"
+                        Text(if (selectedTask.isBlank()) start else "$start · $selectedTask")
                     }
                 }
 
@@ -400,8 +411,10 @@ fun ClockTargetPickerDialog(
     var newJob by rememberSaveable { mutableStateOf(false) }
     var clientForChoice by remember { mutableStateOf<ClockClientOption?>(null) }
     val q = query.trim().lowercase()
-    val shownJobs = jobs.filter { q.isEmpty() || "${it.title} ${it.subtitle}".lowercase().contains(q) }
-    val shownClients = clients.filter { q.isEmpty() || "${it.name} ${it.address}".lowercase().contains(q) }
+    // Every word typed, in any order: "deck mechanic" finds the deck on Mechanic St
+    fun found(text: String) = q.split(Regex("\\s+")).all { text.lowercase().contains(it) }
+    val shownJobs = jobs.filter { found("${it.title} ${it.subtitle}") }
+    val shownClients = clients.filter { found("${it.name} ${it.address}") }
     fun jobsFor(c: ClockClientOption) = jobs.filter {
         it.clientId == c.id || (it.clientName.isNotBlank() && it.clientName.trim().equals(c.name.trim(), ignoreCase = true))
     }
@@ -428,10 +441,10 @@ fun ClockTargetPickerDialog(
                     Text("Clock into…", style = MaterialTheme.typography.titleLarge)
                     OutlinedTextField(
                         value = query, onValueChange = { query = it.take(60) },
-                        label = { Text("Search jobs or clients") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                        label = { Text("Search by name or address") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("clock_search")
                     )
                     Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
-                        if (q.isEmpty() || "office meetings shop time".contains(q)) OfficeRow("clock_office") { onPick(ClockTarget.Job(EstimateEntity.OFFICE_ID)) }
+                        OffJobRows(q, "clock") { onPick(ClockTarget.Job(it)) }
                         NewTmJobRow("clock_new_tm") { newJob = true }
                         if (shownJobs.isNotEmpty()) {
                             Text("Jobs", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
@@ -466,33 +479,39 @@ fun ClockTargetPickerDialog(
     )
 }
 
-/** Office time in one box: how many minutes, and you're done. It's always for whoever's phone this is, today. */
+/** Office or yard time in one box: how many minutes, and you're done. It's always for whoever's phone this is, today. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OfficeTimeDialog(onAdd: (minutes: Int, what: String) -> Unit, onDismiss: () -> Unit) {
+fun OffJobTimeDialog(place: Long, onAdd: (minutes: Int, note: String) -> Unit, onDismiss: () -> Unit) {
+    val kinds = if (place == EstimateEntity.YARD_ID) listOf("Loading tools", "Loading materials") else listOf("Meeting", "Shop")
     var typed by rememberSaveable { mutableStateOf("") }
-    var what by rememberSaveable { mutableStateOf("Meeting") }
+    var what by rememberSaveable { mutableStateOf(kinds.first()) }
+    var detail by rememberSaveable { mutableStateOf("") }
     val minutes = typed.toIntOrNull() ?: 0
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add office time") },
+        title = { Text("Add ${EstimateEntity.offJob(place)?.projectTitle.orEmpty().lowercase()} time") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = typed, onValueChange = { v -> typed = v.filter { it.isDigit() }.take(3) }, label = { Text("Minutes") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().testTag("office_minutes")
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().testTag("off_job_minutes")
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(15, 30, 45, 60).forEach { m -> FilterChip(selected = minutes == m, onClick = { typed = "$m" }, label = { Text("$m") }) }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Meeting", "Shop").forEach { w -> FilterChip(selected = what == w, onClick = { what = w }, label = { Text(w) }) }
+                    kinds.forEach { w -> FilterChip(selected = what == w, onClick = { what = w }, label = { Text(w) }) }
                 }
-                Text("Counts as your hours today. Never billed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = detail, onValueChange = { detail = it.take(200) }, label = { Text("What for? (optional)") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences), modifier = Modifier.fillMaxWidth().testTag("off_job_detail")
+                )
+                Text("Counts as your hours today, and shows in the daily log. Never billed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
-            Button(enabled = minutes in 1..720, onClick = { onAdd(minutes, what) }, modifier = Modifier.testTag("office_add")) {
+            Button(enabled = minutes in 1..720, onClick = { onAdd(minutes, laborNote(what, detail)) }, modifier = Modifier.testTag("off_job_add")) {
                 Text(if (minutes > 0) "Add $minutes min" else "Add")
             }
         },
@@ -500,12 +519,18 @@ fun OfficeTimeDialog(onAdd: (minutes: Int, what: String) -> Unit, onDismiss: () 
     )
 }
 
-/** For meetings and shop time, in every list hours can go on. */
+/** Office and Yard, in every list hours can go on. [query] is what's typed in the list's search box. */
 @Composable
-internal fun OfficeRow(tag: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(vertical = 8.dp).testTag(tag), verticalArrangement = Arrangement.Center) {
-        Text(EstimateEntity.OFFICE_TITLE, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        Text("Meetings and shop time. Never billed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun OffJobRows(query: String, tag: String, onPick: (Long) -> Unit) = listOf(
+    EstimateEntity.office() to "Meetings and shop time",
+    EstimateEntity.yard() to "Loading tools and materials"
+).filter { (job, what) -> "${job.projectTitle} $what".contains(query.trim(), ignoreCase = true) }.forEach { (job, what) ->
+    Column(
+        Modifier.fillMaxWidth().clickable { onPick(job.id) }.heightIn(min = 52.dp).padding(vertical = 8.dp).testTag("${tag}_${job.projectTitle.lowercase()}"),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(job.projectTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text("$what. Never billed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -670,8 +695,8 @@ fun ClockOutWrapUpDialog(
                     label = { Text("What did you get done?") }, minLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("wrapup_work")
                 )
-                // Office time has no job for materials and photos to go on
-                if (entry.estimateId != EstimateEntity.OFFICE_ID) {
+                // Office and yard time have no job for materials and photos to go on
+                if (!EstimateEntity.isOffJob(entry.estimateId)) {
                     OutlinedTextField(
                         value = used, onValueChange = { used = it.take(180) },
                         label = { Text("Materials / things used") },
@@ -724,8 +749,8 @@ fun ClockOutWrapUpDialog(
         PunchEditDialog(
             entry = entry,
             jobTitle = jobTitle,
-            onSave = { start, _, brk, note ->
-                viewModel.editLaborEntry(entry, start, null, brk, note)
+            onSave = { start, _, brk, note, jobId ->
+                viewModel.editLaborEntry(entry, start, null, brk, note, jobId)
                 breakMin = brk
                 editStart = false
             },
@@ -772,7 +797,7 @@ private fun LunchCheckbox(selected: Int, onSelect: (Int) -> Unit) {
 fun PunchEditDialog(
     entry: LaborEntryEntity?,
     jobTitle: String,
-    onSave: (startMs: Long, endMs: Long?, breakMinutes: Int, note: String) -> Unit,
+    onSave: (startMs: Long, endMs: Long?, breakMinutes: Int, note: String, jobId: Long) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
     canClockOut: Boolean = true
@@ -788,6 +813,7 @@ fun PunchEditDialog(
         mutableStateOf(entry?.breakMinutes ?: 0)
     }
     var note by remember { mutableStateOf(entry?.note ?: "") }
+    var jobId by remember { mutableStateOf(entry?.estimateId ?: 0L) }
     var confirmDelete by remember { mutableStateOf(false) }
     var clockingOut by remember { mutableStateOf(false) }
     val running = entry?.isRunning == true && !clockingOut
@@ -808,7 +834,12 @@ fun PunchEditDialog(
         title = { Text(if (entry == null) "Add a missed punch" else "Edit punch") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(jobTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Office and yard time are easy to mix up, so one can be made the other
+                if (EstimateEntity.isOffJob(jobId)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EstimateEntity.offJobs().forEach { place ->
+                        FilterChip(selected = jobId == place.id, onClick = { jobId = place.id }, label = { Text(place.projectTitle) }, modifier = Modifier.testTag("punch_place_${place.id}"))
+                    }
+                } else Text(jobTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (entry != null && entry.workerName.isNotBlank()) {
                     Text(entry.workerName, style = MaterialTheme.typography.labelLarge)
                 }
@@ -840,7 +871,7 @@ fun PunchEditDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = problem == null, onClick = { onSave(startMs, endMs, breakMin, note) }) { Text("Save") }
+            TextButton(enabled = problem == null, onClick = { onSave(startMs, endMs, breakMin, note, jobId) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

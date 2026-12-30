@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.EstimateEntity
 import com.example.domain.DailyLog.Key
 import com.example.domain.DailyLog.Question
 import java.text.SimpleDateFormat
@@ -27,7 +28,17 @@ object WeeklyLog {
     fun unfinished(week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>): List<Pair<String, Int>> =
         week.toSortedMap().map { (day, jobs) -> day to DailyLog.unanswered(day, jobs, saved).size }.filter { it.second > 0 }
 
-    fun canSend(week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>) = week.values.any { it.isNotEmpty() } && unfinished(week, saved).isEmpty()
+    fun canSend(week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>, offJob: Map<String, List<DailyLog.OffJob>> = emptyMap()) =
+        (week.values.any { it.isNotEmpty() } || offJob.values.any { it.isNotEmpty() }) && unfinished(week, saved).isEmpty()
+
+    /** The week's office time, then yard time: what it's called, its hours, and a line for each person each day. */
+    fun offJobLines(offJob: Map<String, List<DailyLog.OffJob>>): List<Triple<String, Double, List<String>>> = EstimateEntity.offJobs().mapNotNull { place ->
+        val all = offJob.toSortedMap().flatMap { (day, list) -> list.filter { it.jobId == place.id }.map { day to it } }
+        if (all.isEmpty()) null else Triple(place.projectTitle, all.sumOf { it.second.who.hours }, all.map { (day, o) -> "${shortDay(day)}: ${o.text}" })
+    }
+
+    fun crew(week: Map<String, List<DailyLog.Job>>, offJob: Map<String, List<DailyLog.OffJob>>) =
+        week.values.flatten().flatMap { it.crew } + offJob.values.flatten().map { it.who }
 
     fun shortDay(day: String): String = SimpleDateFormat("EEE", Locale.US).format(Date(DailyLog.dayStart(day)))
     fun title(days: List<String>) = "${DailyLog.longDate(days.first()).substringBeforeLast(",")} to ${DailyLog.longDate(days.last())}"
@@ -59,11 +70,13 @@ object WeeklyLog {
         job.days.sumOf { it.second.photos.size }.takeIf { it > 0 }?.let { add("Photos taken: $it") }
     }
 
-    fun report(companyName: String, days: List<String>, week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>): String = buildString {
+    fun report(companyName: String, days: List<String>, week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>, offJob: Map<String, List<DailyLog.OffJob>> = emptyMap()): String = buildString {
         val jobs = jobs(week)
+        val crew = crew(week, offJob)
         appendLine("Weekly log: ${title(days)}")
         if (companyName.isNotBlank()) appendLine(companyName.trim())
-        appendLine("${jobs.size} job${if (jobs.size == 1) "" else "s"}, ${DailyLog.hrs(jobs.sumOf { it.hours })} hours")
+        appendLine("${jobs.size} job${if (jobs.size == 1) "" else "s"}, ${DailyLog.hrs(crew.sumOf { it.hours })} hours")
+        if (crew.isNotEmpty()) appendLine(DailyLog.peopleText(crew))
         jobs.forEach { job ->
             appendLine()
             appendLine(job.latest.title.uppercase(Locale.US))
@@ -72,6 +85,11 @@ object WeeklyLog {
                 val indent = line.length - line.trimStart().length
                 appendLine(if (indent == 0) line else " ".repeat(indent - 2) + "- " + line.trimStart())
             }
+        }
+        offJobLines(offJob).forEach { (title, hours, lines) ->
+            appendLine()
+            appendLine("${title.uppercase(Locale.US)}: ${DailyLog.hrs(hours)} hours")
+            lines.forEach { appendLine("- $it") }
         }
     }.trim()
 }
