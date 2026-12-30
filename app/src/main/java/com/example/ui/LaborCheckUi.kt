@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.EstimateLineItemEntity
 import com.example.data.HoursCushion
 import com.example.domain.AiHours
@@ -52,6 +53,8 @@ fun LaborCheckDialog(
 ) {
     AlertDialog(
         onDismissRequest = onGoBack,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.fillMaxWidth(0.94f),
         title = { Text(if (check.needsALook) "Labor needs a look" else "Is the labor right?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

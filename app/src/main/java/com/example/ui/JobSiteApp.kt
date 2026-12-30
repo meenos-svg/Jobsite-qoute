@@ -308,7 +308,10 @@ fun JobSiteApp(
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            // These two have Send at the bottom, so messages sit above it instead of covering it
+            snackbarHost = {
+                SnackbarHost(snackbarHostState, Modifier.padding(bottom = if (state.selectedTab in listOf(AppTab.ESTIMATE, AppTab.PROPOSAL)) 92.dp else 0.dp))
+            },
             // The Estimate tab has its own top with the job's name on it, so it doesn't get two
             topBar = {
                 if (state.selectedTab != AppTab.ESTIMATE) TopAppBar(
@@ -547,7 +550,7 @@ fun JobSiteApp(
                                     onOpenSettings = { showBusinessSettings = true },
                                     onOpenAccount = { showAccountSheet = true }
                                 )
-                                AppTab.PROPOSAL -> ProposalTabScreen(state = state, viewModel = viewModel)
+                                AppTab.PROPOSAL -> ProposalTabScreen(state = state, viewModel = viewModel, onOpenSettings = { showBusinessSettings = true })
                                 AppTab.PROFIT_LOSS -> if (state.cloudSyncState.isAdmin) {
                                     ProfitLossTabScreen(
                                         state = state,

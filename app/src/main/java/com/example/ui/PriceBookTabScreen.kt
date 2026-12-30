@@ -479,7 +479,7 @@ private fun resolveDocumentDisplayName(context: android.content.Context, uri: Ur
 }.getOrNull()
 
 @Composable
-private fun AiErrorStrip(message: String, onDismiss: () -> Unit) {
+internal fun AiErrorStrip(message: String, onDismiss: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         shape = MaterialTheme.shapes.medium,

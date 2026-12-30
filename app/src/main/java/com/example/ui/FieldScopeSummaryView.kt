@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.FactCheck
-import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
@@ -31,7 +30,6 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +67,6 @@ import com.example.data.ChangeOrderEntity
 import com.example.data.ChangeOrderItem
 import com.example.data.ChangeOrderStatus
 import com.example.data.EstimateEntity
-import com.example.data.EstimateStatus
 import com.example.data.GlobalSettings
 import com.example.data.PriceBookIdNormalizer
 import com.example.data.PriceBookItemEntity
@@ -996,9 +994,9 @@ fun FieldScopeSummaryView(
         Text(attributionText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("field_scope_attribution_badge"))
 
         if (editingSiteNotes && onEditSiteNotes != null) {
-            ScopeTextEditDialog(
-                title = "Edit Field Site Notes",
-                fieldLabel = "Field Site Notes",
+            ScopeTextPage(
+                title = "Edit the site notes",
+                fieldLabel = "Site notes",
                 initialText = estimate?.scopeNotes.orEmpty(),
                 testTagPrefix = "edit_site_notes",
                 onDismiss = { editingSiteNotes = false },
@@ -1009,9 +1007,9 @@ fun FieldScopeSummaryView(
             )
         }
         if (editingNarrative && onEditScopeNarrative != null) {
-            ScopeTextEditDialog(
-                title = "Edit Scope Narrative",
-                fieldLabel = "Scope Narrative",
+            ScopeTextPage(
+                title = "Edit the scope of work",
+                fieldLabel = "Scope of work",
                 initialText = com.example.domain.ScopeFreshness.strip(estimate?.proposalScopeNarrative.orEmpty()),
                 testTagPrefix = "edit_scope_narrative",
                 onDismiss = { editingNarrative = false },
@@ -1042,10 +1040,10 @@ private fun ScopeTextEditButton(testTag: String, onClick: () -> Unit) {
 
 /**
  * Lets an admin fix wording the AI or a teammate got wrong. The draft is kept for as long as the
- * dialog is open, so a background sync of the estimate doesn't wipe what's being typed.
+ * page is open, so a background sync of the estimate doesn't wipe what's being typed.
  */
 @Composable
-private fun ScopeTextEditDialog(
+internal fun ScopeTextPage(
     title: String,
     fieldLabel: String,
     initialText: String,
@@ -1053,37 +1051,18 @@ private fun ScopeTextEditDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    var draftText by remember { mutableStateOf(initialText) }
+    var draftText by rememberSaveable { mutableStateOf(initialText) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = draftText,
-                onValueChange = { draftText = it },
-                label = { Text(fieldLabel) },
-                minLines = 10,
-                maxLines = 18,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("${testTagPrefix}_text_field")
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(draftText.trim()) },
-                modifier = Modifier.testTag("${testTagPrefix}_save_button")
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
+    QuoteToolPage(title, onDismiss) {
+        OutlinedTextField(
+            value = draftText, onValueChange = { draftText = it }, label = { Text(fieldLabel) }, minLines = 8,
+            modifier = Modifier.fillMaxWidth().testTag("${testTagPrefix}_text_field")
+        )
+        Button(
+            onClick = { onSave(draftText.trim()) }, shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("${testTagPrefix}_save_button")
+        ) { Text("Save", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+    }
 }
 
 private fun buildMaterialPullListText(

@@ -1785,6 +1785,11 @@ class JobSiteViewModel(
         }
     }
 
+    /** For a quote that just went out. The checks already ran on the way, so they don't ask again. */
+    fun markJustSent(estimateId: Long) {
+        if (!isClosedOutLocked(estimateId)) saveEstimateStatus(estimateId, EstimateStatus.PROPOSAL_SENT)
+    }
+
     private fun saveEstimateStatus(estimateId: Long, status: EstimateStatus) {
         if (_unlockedQuoteId.value == estimateId) lockQuoteAgain()
         val actorName = resolveCurrentUserDisplayLabel()
