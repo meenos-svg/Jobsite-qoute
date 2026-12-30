@@ -82,7 +82,7 @@ object HelpTopics {
     )
     val RatesMarkupsTax = HelpTopic(
         "rates_markups_tax", "Rates, markups & tax",
-        "Your hourly labor rate, the markup added to materials and labor, and sales tax. Turn on Just this quote for an emergency job or a different rate; off, they're your company rates and move every draft. A quote keeps its rates once it's sent."
+        "Your hourly labor rate, your plumbing rate, the markup added to materials and labor, and sales tax. Turn on Just this quote for an emergency job or a different rate; off, they're your company rates and move every draft. A quote keeps its rates once it's sent."
     )
     val EmergencyMultiplier = HelpTopic(
         "emergency_multiplier", "Emergency rate",

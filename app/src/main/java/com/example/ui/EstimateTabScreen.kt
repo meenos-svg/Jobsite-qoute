@@ -575,7 +575,7 @@ fun EstimateTabScreen(
                                     ReadOnlyLineItemCard(calcLine = calcLine, laborReason = laborReasons[calcLine.item.id])
                                 } else EditableLineItemCard(
                                     calcLine = calcLine,
-                                    hourlyRate = state.calculation.effectiveHourlyRate.toDouble(),
+                                    hourlyRate = calcLine.hourlyRate.toDouble(),
                                     isAdmin = isAdmin,
                                     laborReason = laborReasons[calcLine.item.id],
                                     duplicateFlag = duplicateFlags[calcLine.item.id],
@@ -886,7 +886,7 @@ fun EstimateTabScreen(
                     total = state.calculation.grandTotal,
                     changeOrders = state.changeOrdersSummary,
                     margin = if (margin.price.signum() > 0) {
-                        { QuoteMarginChip(margin, state.activeMarginHealth.targetMarginPct, onSaveWorkerCost = { viewModel.setCrewCostPerHour(it) }) }
+                        { QuoteMarginChip(margin, state.activeMarginHealth.targetMarginPct, crewCostPerHour, onSaveWorkerCost = { viewModel.setCrewCostPerHour(it) }) }
                     } else null,
                     onCheck = if (!isSentLocked && state.lineItems.isNotEmpty()) {
                         { viewModel.runDeckCheck() }
@@ -1443,11 +1443,10 @@ fun EstimateTabScreen(
                         },
                         onUpdateSettings = { updated ->
                             val est = activeEstimate
-                            if (est != null && !est.isTimeAndMaterials && (est.hasOwnRates || isEditingSentEstimate)) {
-                                viewModel.setQuoteOwnRates(est.id, updated)
-                            } else {
-                                viewModel.updateSettings(updated)
-                            }
+                            viewModel.updateQuoteRates(
+                                est, before = state.quoteSettings, updated = updated,
+                                justThisQuote = est != null && !est.isTimeAndMaterials && (est.hasOwnRates || isEditingSentEstimate)
+                            )
                         }
                     )
                 }
@@ -2518,7 +2517,7 @@ internal fun EditableLineItemCard(
                     LaborReasonNote(laborReason, item.laborHours, item.qty)
 
                     Text(
-                        text = "Billed qty includes waste rounded up • Labor calculated @ $${EstimateCalculator.formatDecimal(hourlyRate, 0)}/hr",
+                        text = "Billed qty includes waste rounded up • Labor calculated @ $${EstimateCalculator.formatDecimal(hourlyRate)}/hr${if (calcLine.isPlumbing) ", your plumbing rate" else ""}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

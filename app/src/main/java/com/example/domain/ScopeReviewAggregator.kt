@@ -140,6 +140,8 @@ object ScopeReviewAggregator {
         val emergencyMult = bd(settings.safeEmergencyMultiplier)
         val effectiveHourlyRate = baseHourly.multiply(emergencyMult).setScale(2, RoundingMode.HALF_UP)
 
+        val plumbingRate = settings.plumbingLaborRate?.let { bd(it.coerceAtLeast(0.0)).multiply(emergencyMult).setScale(2, RoundingMode.HALF_UP) }
+
         val calculatedById = LinkedHashMap<String, CalculatedStagedScopeItem>(items.size)
         var includedCount = 0
         var unpricedIncluded = 0
@@ -160,7 +162,8 @@ object ScopeReviewAggregator {
 
             val billedQty = EstimateCalculator.computeBilledQty(safeQty, safeWaste)
             val lineMat = bd(billedQty.toDouble()).multiply(bd(safeCost)).setScale(2, RoundingMode.HALF_UP)
-            val lineLab = bd(safeHours).multiply(effectiveHourlyRate).setScale(2, RoundingMode.HALF_UP)
+            val rate = plumbingRate?.takeIf { PlumbingRate.isPlumbing(item.category, item.itemName) } ?: effectiveHourlyRate
+            val lineLab = bd(safeHours).multiply(rate).setScale(2, RoundingMode.HALF_UP)
 
             calculatedById[item.draftId] = CalculatedStagedScopeItem(
                 item = item,

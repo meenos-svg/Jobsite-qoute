@@ -5,7 +5,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.example.data.EstimateEntity
 import com.example.data.EstimateLineItemEntity
 import com.example.data.EstimateStatus
@@ -98,6 +100,17 @@ class QuoteMarginTest {
         rule.setContent { QuoteMarginChip(QuoteMargin.of(calc, 0.0), 15.0) { saved = it } }
         rule.onNodeWithTag("admin_estimate_margin_badge").performClick()
         rule.onNodeWithTag("labor_check_cost").performTextInput("55")
+        rule.onNodeWithTag("labor_check_save_cost").performClick()
+        assertEquals(55.0, saved, 0.0)
+    }
+
+    @Test
+    fun tappingTheMarginChangesACostThatsAlreadySaved() {
+        var saved = 0.0
+        rule.setContent { QuoteMarginChip(QuoteMargin.of(calc, 75.0), 15.0, 75.0) { saved = it } }
+        rule.onNodeWithTag("admin_estimate_margin_badge").performClick()
+        rule.onNodeWithTag("labor_check_cost").assertTextContains("75")
+        rule.onNodeWithTag("labor_check_cost").performTextReplacement("55")
         rule.onNodeWithTag("labor_check_save_cost").performClick()
         assertEquals(55.0, saved, 0.0)
     }

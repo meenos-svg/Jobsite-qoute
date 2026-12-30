@@ -148,9 +148,11 @@ data class EstimateEntity(
      * so later company rate changes don't move its total. A draft follows the company unless it was given its own.
      */
     fun ratesFor(settings: GlobalSettings): GlobalSettings = when {
-        isClosedOut || hasOwnRates -> QuoteRates.apply(lockedRates, settings)
-        isTimeAndMaterials || estimateStatus() == EstimateStatus.DRAFT -> settings
-        else -> QuoteRates.apply(lockedRates, settings)
+        isClosedOut || hasOwnRates -> QuoteRates.apply(lockedRates, settings).copy(plumbingLaborRate = QuoteRates.plumbing(lockedRates))
+        isTimeAndMaterials -> settings
+        // A quote from before there was a plumbing rate has none saved, and keeps charging one rate for everything
+        estimateStatus() == EstimateStatus.DRAFT -> settings.copy(plumbingLaborRate = QuoteRates.plumbing(lockedRates))
+        else -> QuoteRates.apply(lockedRates, settings).copy(plumbingLaborRate = QuoteRates.plumbing(lockedRates))
     }.copy(hoursCushion = if (isTimeAndMaterials) HoursCushion.NONE else hoursCushion)
 
     /** Saved with the quote even while its rates follow the company. A time and material job bills the hours worked, so it never uses one. */
@@ -766,7 +768,12 @@ data class GlobalSettings(
     val contractorLogoPath: String = "",
     val contractorLogoDataUrl: String = "",
     /** Belongs to one quote, never to the company: [EstimateEntity.ratesFor] puts it in and [SettingsStore] doesn't save it. */
-    val hoursCushion: HoursCushion = HoursCushion.NONE
+    val hoursCushion: HoursCushion = HoursCushion.NONE,
+    /**
+     * What an hour of plumbing is charged at (see PlumbingRate); null = the same as any other work. Saved with each quote.
+     * On the company settings it's what new quotes start with, kept on this phone.
+     */
+    val plumbingLaborRate: Double? = null
 ) {
     val cleanLicenses: List<String>
         get() = contractorLicenses.map { it.trim() }.filter { it.isNotBlank() }
@@ -845,7 +852,8 @@ data class HoursCushion(val pct: Double = 0.0, val handSet: Map<Long, Double> = 
  * "rate|emergency|material %|labor %|tax %|materials only|sent at|own|saved at".
  * Quotes closed out before the last three were added have only the first six.
  * An hours cushion rides on the last part, "saved at~10~line:hours,line:hours": older app versions refuse a tenth part
- * and would lose the quote's rates with it.
+ * and would lose the quote's rates with it. The plumbing rate rides in that list too, as "p:92.0": older versions skip
+ * anything there that isn't a line's number.
  */
 object QuoteRates {
     fun encode(s: GlobalSettings): String = listOf(
@@ -855,8 +863,13 @@ object QuoteRates {
     /** [sentAtMs] null = never sent. [own] = the contractor gave this quote its own rates. */
     fun lock(s: GlobalSettings, sentAtMs: Long?, own: Boolean, nowMs: Long): String =
         "${encode(s)}|${sentAtMs ?: 0L}|$own|$nowMs" + s.hoursCushion.let { c ->
-            if (c == HoursCushion.NONE) "" else "~${c.pct}~" + c.handSet.entries.joinToString(",") { "${it.key}:${it.value}" }
+            val entries = c.handSet.entries.map { "${it.key}:${it.value}" } + listOfNotNull(s.plumbingLaborRate?.let { "p:$it" })
+            if (c == HoursCushion.NONE && entries.isEmpty()) "" else "~${c.pct}~" + entries.joinToString(",")
         }
+
+    /** The quote's own plumbing rate, null when it charges one rate for everything. */
+    fun plumbing(rates: String): Double? = part(rates, 8)?.split("~")?.takeIf { it.size == 3 }?.get(2)?.split(",")
+        ?.firstOrNull { it.startsWith("p:") }?.removePrefix("p:")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
 
     fun cushion(rates: String): HoursCushion {
         val parts = part(rates, 8)?.split("~")?.takeIf { it.size == 3 } ?: return HoursCushion.NONE
