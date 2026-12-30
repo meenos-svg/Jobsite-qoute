@@ -3,6 +3,7 @@ package com.example.ui
 import com.example.data.EstimateStatus
 import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
+import com.example.widget.ClockWidget
 import com.example.domain.WorkerHours
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -306,6 +307,16 @@ fun JobSiteApp(
     // Nothing open yet: go straight to picking a job or client
     val openClock = { if (clockTarget == null) showClockTargetPicker = true else showTimeClock = true }
 
+    // The home screen widget opens the clock, or straight to picking a job
+    val fromWidget by ClockWidget.asked.collectAsState()
+    LaunchedEffect(fromWidget) {
+        when (fromWidget ?: return@LaunchedEffect) {
+            ClockWidget.Open.CLOCK -> showTimeClock = true
+            ClockWidget.Open.PICK_JOB -> showClockTargetPicker = true
+        }
+        ClockWidget.asked.value = null
+    }
+
     // Price Book and P&L open from More, except when the Estimate screen sent him there
     var backTab by rememberSaveable { mutableStateOf(AppTab.MORE) }
     val goBack: (() -> Unit)? = when (state.selectedTab) {
@@ -562,7 +573,8 @@ fun JobSiteApp(
                                     onOpenSettings = { showBusinessSettings = true },
                                     onOpenAccount = { showAccountSheet = true },
                                     lastBackupMs = remember(showBackup) { viewModel.lastBackupMs },
-                                    onOpenBackup = { showBackup = true }
+                                    onOpenBackup = { showBackup = true },
+                                    onAddClockWidget = remember { if (ClockWidget.canAdd(clockContext)) ({ ClockWidget.add(clockContext) }) else null }
                                 )
                                 AppTab.PROPOSAL -> ProposalTabScreen(state = state, viewModel = viewModel, onOpenSettings = { showBusinessSettings = true })
                                 AppTab.PROFIT_LOSS -> if (state.cloudSyncState.isAdmin) {

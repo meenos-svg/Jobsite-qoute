@@ -13,5 +13,10 @@
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Clock in", "description": "Clock in, or come back from lunch", "url": "/clock/?do=in", "icons": [{ "src": "shortcut-in.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Start lunch", "description": "Punch out for lunch", "url": "/clock/?do=lunch", "icons": [{ "src": "shortcut-lunch.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Clock out", "description": "Done for the day", "url": "/clock/?do=out", "icons": [{ "src": "shortcut-out.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }

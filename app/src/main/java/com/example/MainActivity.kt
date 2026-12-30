@@ -4,7 +4,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.example.ui.theme.OutdoorModeState
 import com.example.ui.theme.LocalOutdoorMode
 import com.example.ui.theme.DisplayPreferences
+import android.content.Intent
 import android.os.Bundle
+import com.example.widget.ClockWidget
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -86,6 +88,10 @@ class MainActivity : ComponentActivity() {
         com.example.data.DeckPlanStore.init(applicationContext)
         com.example.data.DeckRulesStore.init(applicationContext)
         com.example.data.AppUpdateCheckWorker.schedule(applicationContext)
+        com.example.data.PunchSender.sendWaiting(applicationContext)
+        ClockWidget.watch(applicationContext)
+        // Turning the phone sideways starts the screen over with the same tap; that isn't a new one
+        if (savedInstanceState == null) ClockWidget.opened(intent)
 
         enableEdgeToEdge()
 
@@ -103,6 +109,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        ClockWidget.opened(intent)
     }
 }
 

@@ -37,6 +37,11 @@ const OFFICE_SINCE = 1767225600000;
 const LUNCH = 'Lunch';
 const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, offJobsSaved: [], entries: null, unsent: false, busy: '', error: '', pickedJob: null, picking: false, search: '', switching: false, newLogin: false };
 let stops = [];
+// Holding down the app's icon offers Clock in, Start lunch and Clock out (manifest.webmanifest), which open the page with
+// ?do=. Taken out of the address right away, so reloading the page doesn't punch again.
+let shortcut = new URLSearchParams(location.search).get('do') || '';
+if (shortcut) window.history.replaceState(null, '', location.pathname);
+let punchesCurrent = false;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const jobTitle = (j) => j?.projectTitle || j?.jobAddress || 'Job';
@@ -114,6 +119,7 @@ function listenCompany(cid, uid, fail) {
     onSnapshot(query(col('laborEntries'), where('workerUid', '==', uid)), { includeMetadataChanges: true }, (snap) => {
       S.entries = snap.docs.map((d) => ({ _id: d.id, ...d.data() })).sort((a, b) => b.startedAtMs - a.startedAtMs);
       S.unsent = snap.metadata.hasPendingWrites;
+      punchesCurrent = !snap.metadata.fromCache;
       render();
     }, fail),
   );
@@ -348,6 +354,33 @@ async function switchJob(entry, job, task) {
   } finally { S.busy = ''; render(); }
 }
 
+const SHORTCUT_WAIT = 6000;
+/**
+ * Does what was picked by holding down the app's icon, once their punches are here. The copy on the phone can be behind (the
+ * office may have clocked them out), so it waits a few seconds for the newest, but not when there's no signal.
+ */
+async function runShortcut() {
+  if (!shortcut || !S.ready) return;
+  if (!S.user || S.error || (S.profile !== undefined && !S.profile?.companyId)) { shortcut = ''; return; }
+  if (!S.entries || !S.jobs || (!punchesCurrent && navigator.onLine && performance.now() < SHORTCUT_WAIT)) return;
+  const what = shortcut;
+  shortcut = '';
+  const entry = running();
+  const lunch = atLunch();
+  if (what === 'in') {
+    if (entry) { toast(`You're already on the clock at ${jobTitle(jobOf(entry))}.`); return; }
+    if (lunch && jobOf(lunch)) { clockIn(jobOf(lunch), draft().lunchTask || ''); return; }
+    const last = jobFor(S.entries[0]?.estimateLocalId);
+    if (!last) return;
+    const answer = await question('Clock in', 'Same job as last time?', [{ label: jobTitle(last), last }, { label: 'A different job' }]);
+    if (answer?.last) clockIn(last, '');
+  } else if (what === 'lunch' || what === 'out') {
+    if (entry) clockOut(entry, what === 'lunch');
+    else toast(lunch ? 'You\'re at lunch, so you\'re already off the clock.' : 'You\'re not on the clock.');
+  }
+}
+if (shortcut) setTimeout(runShortcut, SHORTCUT_WAIT + 100);
+
 // ---------------- screens ----------------
 function signInHtml() {
   const isNew = S.newLogin;
@@ -480,6 +513,7 @@ function render() {
   }
   if (caret) { const box = document.getElementById(typingIn); box?.focus({ preventScroll: true }); box?.setSelectionRange(...caret); }
   tick();
+  runShortcut();
 }
 
 function tick() {

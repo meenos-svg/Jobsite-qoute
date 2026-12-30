@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,8 @@ internal fun MoreTabScreen(
     onOpenAccount: () -> Unit,
     lastBackupMs: Long = 0L,
     onOpenBackup: () -> Unit = {},
+    /** Null once the clock is on the home screen, or when the phone can't add it from here. */
+    onAddClockWidget: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).testTag("more_tab_screen")) {
@@ -67,6 +70,7 @@ internal fun MoreTabScreen(
         ) { onOpen(AppTab.PRICE_BOOK) }
         if (isAdmin) MoreRow(Icons.Default.BarChart, "P&L", "Profit by job, overhead and your target margin", "more_profit_loss") { onOpen(AppTab.PROFIT_LOSS) }
         MoreRow(Icons.Default.Schedule, if (isAdmin) "Worker hours" else "My hours", if (isAdmin) "Who's on the clock now, and hours by week" else "Your hours by day and week", "more_worker_hours", onClick = onOpenWorkerHours)
+        onAddClockWidget?.let { MoreRow(Icons.Default.Widgets, "Clock on your home screen", "Clock in, lunch and clock out without opening the app", "more_clock_widget", onClick = it) }
         MoreRow(Icons.AutoMirrored.Filled.Assignment, "Daily log", "Today's jobs, or the whole week", "more_daily_log", onClick = onOpenDailyLog)
         MoreRow(Icons.Default.Settings, "Business settings", "Name, logo, phone, licenses and team", "more_settings", onClick = onOpenSettings)
         if (isAdmin) MoreRow(Icons.Default.Save, "Back up everything", lastBackupLabel(lastBackupMs), "more_backup", onClick = onOpenBackup)
