@@ -294,36 +294,8 @@
     <string name="job_checklist_mark_na">N/A</string>
 
     <!-- Hub Dashboard -->
-    <string name="hub_weather_title">Local Jobsite Weather</string>
-    <string name="hub_weather_location_prompt">Enable location for live temperature, rain chance &amp; wind at your current site, or enter a city/ZIP.</string>
-    <string name="hub_weather_denied_prompt">Location permission is off. Enable location or enter a city/ZIP to check local weather.</string>
-    <string name="hub_weather_enable_location">Enable Location</string>
-    <string name="hub_weather_enter_city_zip">City / ZIP</string>
-    <string name="hub_weather_set_location_cd">Change weather location</string>
-    <string name="hub_weather_offline_title">Weather Unavailable Offline</string>
-    <string name="hub_weather_offline_body">Connect to check current temperature, precip chance, and wind.</string>
-    <string name="hub_weather_manual_dialog_title">Set Weather Location</string>
-    <string name="hub_weather_manual_dialog_body">Enter a city, state, or ZIP code to load current temperature, high/low, precip chance, and wind.</string>
-    <string name="hub_accepted_jobs_title">Accepted &amp; Active Jobs</string>
-    <string name="hub_accepted_jobs_subtitle">Won / In Progress jobs ordered by scheduled date • Tap to open</string>
-    <string name="hub_accepted_jobs_empty">No active jobs yet. Mark an approved quote Won in Estimate or Proposal to start tracking it here.</string>
-    <string name="hub_go_to_estimate">Open Estimate Workspace</string>
-    <string name="hub_set_date">Set Date</string>
-    <string name="hub_set_scheduled_date_cd">Set or update scheduled job date</string>
     <string name="hub_schedule_picker_title">Schedule Target Job Date</string>
     <string name="hub_schedule_clear">Clear Date</string>
-    <string name="hub_quick_note_title">Quick Field Note &amp; Estimate Prompt</string>
-    <string name="hub_quick_note_subtitle">Dictate or jot shorthand, save to a job, or send straight to Scope</string>
-    <string name="hub_target_job_label">Target Job</string>
-    <string name="hub_new_walkthrough_option">+ New Walkthrough Note</string>
-    <string name="hub_quick_note_input_label">Shorthand field note</string>
-    <string name="hub_quick_note_placeholder">e.g., 14x18 composite deck, 6x6 posts, LED stair lights, demo old steps…</string>
-    <string name="hub_quick_note_dictate_cd">Dictate quick field note</string>
-    <string name="hub_save_note_to_job">Save Note</string>
-    <string name="hub_send_to_estimate_scope">Send to Scope</string>
-    <string name="hub_quick_photo_title">Quick Job Photo</string>
-    <string name="hub_quick_photo_subtitle">Capture or import Before, During &amp; After photos directly to a job gallery</string>
-    <string name="hub_photo_job_label">Attach Photo to Job</string>
 
     <!-- Business Info & Settings -->
     <string name="business_settings_title">Business Info &amp; Settings</string>

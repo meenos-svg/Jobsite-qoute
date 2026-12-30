@@ -66,22 +66,6 @@ fun InfoTip(topic: HelpTopic, modifier: Modifier = Modifier) {
  */
 object HelpTopics {
     // --- Hub ---
-    val HubWeather = HelpTopic(
-        "hub_weather", "Jobsite weather",
-        "Current conditions and today's high/low for your location. Use it to plan outdoor work, concrete pours and material deliveries."
-    )
-    val AcceptedJobs = HelpTopic(
-        "accepted_jobs", "Accepted & active jobs",
-        "Quotes marked Won / In Progress show here, sorted by scheduled date. Tap one to open it. Mark a quote Won from the Estimate screen to add it."
-    )
-    val QuickNote = HelpTopic(
-        "quick_note", "Quick field note",
-        "Jot down what you see on site. Notes are saved even with no signal and can be used by AI to draft scope line items."
-    )
-    val QuickPhoto = HelpTopic(
-        "quick_photo", "Quick job photo",
-        "Snap a photo and file it to a job in one step. Photos upload automatically when you're back online."
-    )
     val ChangeOrders = HelpTopic(
         "change_orders", "Change orders",
         "Extra work added after the client approved the quote. File the form first, then clock into it from the time clock: those hours fill in its labor. Each change order is priced and approved separately, and approved ones update the revised contract total."
