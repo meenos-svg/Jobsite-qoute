@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.compose.ui.test.performTextReplacement
+import com.example.data.PriceBookItemEntity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -222,7 +224,7 @@ class EstimateScreenTest {
     fun everythingElseIsUnderAddOrTheDots() {
         start()
         rule.onNodeWithTag("quote_add_button").performClick()
-        listOf("estimate_add_item_button", "quote_walk_through_button", "quote_ai_estimate_button", "quote_inline_scan_barcode_button", "quote_inline_scan_receipt_button", "quote_import_material_pdf_button", "quote_use_template_button")
+        listOf("estimate_add_item_button", "quote_type_item_button", "quote_walk_through_button", "quote_ai_estimate_button", "quote_inline_scan_barcode_button", "quote_inline_scan_receipt_button", "quote_import_material_pdf_button", "quote_use_template_button")
             .forEach { rule.onNodeWithTag(it).assertExists() }
         popupPicture("add-menu")
         rule.onNodeWithTag("estimate_add_item_button").performClick()
@@ -379,6 +381,91 @@ class EstimateScreenTest {
         rule.runOnUiThread { vm.jumpToFieldScopeSummary() }
         rule.waitForIdle()
         rule.onNodeWithTag("scope_words").assertIsDisplayed()
+    }
+
+    @Test
+    fun thePriceBookOpensOnSearchAndTheItems() {
+        start()
+        runBlocking {
+            val old = System.currentTimeMillis() - 40 * 86_400_000L
+            listOf(
+                PriceBookItemEntity("1000221", "2x4x8 stud", "Framing", "each", 3.98, 0.33, old, "Lowe's"),
+                PriceBookItemEntity("1000333", "2x6x10 stud", "Framing", "each", 7.42, 0.4, System.currentTimeMillis(), "AI Find: Lowe's"),
+                PriceBookItemEntity("CUSTOM-4F2A", "Dumpster, 15 yard", "Demo", "each", 0.0, 0.0, old, "Manual Entry")
+            ).forEach { repo.upsertPriceBookItem(it) }
+        }
+        vm.selectTab(AppTab.PRICE_BOOK)
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.priceBook.any { it.lowes_item_number == "1000333" } }
+        rule.waitForIdle()
+        picture("price-book")
+        rule.onNodeWithTag("pricebook_search_input").assertIsDisplayed()
+        rule.onNodeWithTag("add_pricebook_item_button").assertIsDisplayed()
+        rule.onNodeWithTag("batch_refresh_prices_button").assertIsDisplayed()
+        // Scanning, importing and backups wait behind the three dots
+        val rare = listOf("pricebook_scan_barcode_button", "scan_receipt_button", "import_pricebook_pdf_button", "import_pricebook_csv_button",
+            "export_pricebook_csv_button", "export_pricebook_json_button", "import_pricebook_json_button", "pricebook_info_button")
+        rare.forEach(::gone)
+        rule.onNodeWithTag("pricebook_more_button").performClick()
+        rare.forEach { rule.onNodeWithTag(it).assertExists() }
+        popupPicture("price-book-dots")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        vm.selectTab(AppTab.PRICE_BOOK)
+        rule.waitForIdle()
+
+        // Words in any order, and the results are right under the search
+        rule.onNodeWithTag("pricebook_search_input").performTextInput("stud 2x6")
+        rule.waitForIdle()
+        gone("batch_refresh_prices_button")
+        rule.onNodeWithTag("pricebook_check_number_1000333", useUnmergedTree = true).assertIsDisplayed()
+        picture("price-book-search")
+        rule.onNodeWithTag("pricebook_item_1000333").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        popupPicture("price-book-item")
+        rule.onNodeWithTag("pricebook_price_input").performTextReplacement("8.10")
+        rule.onNodeWithTag("pricebook_edit_save_button").performScrollTo().performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.priceBook.any { it.lowes_item_number == "1000333" && it.unitCost == 8.10 } }
+
+        // Deleting asks first
+        rule.onNodeWithTag("pricebook_item_1000333").performClick()
+        rule.onNodeWithTag("pricebook_delete_button").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(vm.uiState.value.priceBook.any { it.lowes_item_number == "1000333" })
+        rule.onNodeWithText("Cancel").performClick()
+
+        // What wasn't found carries over to Add
+        rule.onNodeWithTag("pricebook_search_input").performTextReplacement("Copper gutter")
+        rule.onNodeWithTag("add_pricebook_item_button").performClick()
+        rule.onNodeWithTag("pricebook_name_input").assertTextContains("Copper gutter")
+    }
+
+    @Test
+    fun anItemCanBeTypedInByHand() {
+        start()
+        // The Find button already says what needs looking up, so the Price Book note doesn't say it again
+        rule.onNodeWithTag("quote_look_up_all_button").assertExists()
+        gone("estimate_pricebook_sync_banner")
+        rule.onNodeWithTag("quote_add_button").performClick()
+        rule.onNodeWithText("Type it in myself").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("type_item_add").assertIsNotEnabled()
+        rule.onNodeWithTag("type_item_name").performTextInput("Vinyl plank flooring")
+        rule.onNodeWithTag("type_item_category").assertTextContains("Flooring")
+        rule.onNodeWithTag("type_item_qty").performTextInput("253")
+        rule.onNodeWithTag("type_item_unit").performTextReplacement("sq ft")
+        rule.onNodeWithTag("type_item_price").performTextInput("2.89")
+        rule.onNodeWithTag("type_item_labor").performTextInput("12")
+        rule.onNodeWithTag("type_item_waste").assertTextContains("10")
+        rule.onNodeWithTag("type_item_waste").performTextReplacement("12")
+        rule.onNodeWithTag("type_item_number").performTextInput("5551234")
+        popupPicture("type-item")
+        rule.onNodeWithTag("type_item_save").performScrollTo().performClick()
+        rule.onNodeWithTag("type_item_add").performScrollTo().performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.lineItems.size == 6 }
+        val line = vm.uiState.value.lineItems.first { it.itemName == "Vinyl plank flooring" }
+        assertEquals(listOf<Any?>("Flooring", 253.0, "sq ft", 12.0, 2.89, 12.0, "5551234"),
+            listOf(line.category, line.qty, line.unit, line.wastePct, line.unitMaterialCost, line.laborHours, line.matchedSkuCode))
+        assertEquals(true, vm.numberMarks.value["5551234"])
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.priceBook.any { it.lowes_item_number == "5551234" && it.unitCost == 2.89 } }
     }
 
     @Test

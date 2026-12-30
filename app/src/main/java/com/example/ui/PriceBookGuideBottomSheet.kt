@@ -208,25 +208,25 @@ fun PriceBookGuideBottomSheet(
                         PriceBookToolRow(
                             icon = Icons.Default.QrCodeScanner,
                             tint = VerifiedTealLight,
-                            name = "Scan Barcode",
+                            name = "Scan a barcode",
                             description = "Snap in-store shelf tags & Lowe's labels to add or update fast."
                         )
                         PriceBookToolRow(
                             icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             tint = SafetyAmberBright,
-                            name = "Scan Receipt",
+                            name = "Scan a receipt",
                             description = "Capture supply receipts to update saved costs from real purchases."
                         )
                         PriceBookToolRow(
                             icon = Icons.Default.TableView,
                             tint = ProfitGreenBright,
-                            name = "CSV Import",
+                            name = "Bring in a spreadsheet",
                             description = "Upload or paste bulk Lowe's item spreadsheets in one step."
                         )
                         PriceBookToolRow(
                             icon = Icons.Default.Add,
                             tint = JobsiteDarkInk,
-                            name = "+ Add Item",
+                            name = "Add",
                             description = "Manually enter custom, local-yard, or non-Lowe's materials."
                         )
                     }

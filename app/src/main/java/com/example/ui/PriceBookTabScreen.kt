@@ -1,12 +1,10 @@
 package com.example.ui
 
-import androidx.compose.material.icons.filled.PictureAsPdf
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,8 +12,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,34 +27,32 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -94,9 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,8 +101,11 @@ import com.example.data.ConstructionCategories
 import com.example.data.PriceBookIdNormalizer
 import com.example.data.PriceBookItemEntity
 import com.example.data.ReceiptScanOutcome
+import com.example.data.StarterPriceBook
 import com.example.domain.EstimateCalculator
 import com.example.domain.LaborDefaults
+import com.example.domain.NumberCheck
+import com.example.domain.OldPrices
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
 import com.example.ui.theme.ProfitGreen
@@ -119,12 +114,12 @@ import com.example.ui.theme.ProfitGreenContainer
 import com.example.ui.theme.ProfitGreenDarkContainer
 import com.example.ui.theme.ProfitGreenOnContainer
 import com.example.ui.theme.ProfitGreenOnDarkContainer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PriceBookTabScreen(
@@ -140,6 +135,7 @@ fun PriceBookTabScreen(
     var selectedCategory by remember { mutableStateOf("All") }
     var editingItem by remember { mutableStateOf<PriceBookItemEntity?>(null) }
     var pendingDeleteItem by remember { mutableStateOf<PriceBookItemEntity?>(null) }
+    var showMenu by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showPriceBookInfoSheet by remember { mutableStateOf(false) }
 
@@ -261,488 +257,139 @@ fun PriceBookTabScreen(
     }
 
     val now = remember(state.priceBook) { System.currentTimeMillis() }
-    val staleBookCount = remember(state.priceBook, now) { state.priceBook.count { it.isStale(now) } }
     val oldOnQuote = state.priceBookSync.oldOnQuote
+    val isOnline = state.priceBookSync.isOnline
     val numberMarks by viewModel.numberMarks.collectAsState()
+    val lookingUp = state.priceLookupAiState as? AiTaskState.Loading
+    val scanning = state.receiptScanAiState as? AiTaskState.Loading
 
     val categories = remember(state.priceBook) {
         listOf("All") + state.priceBook.map { it.category }.distinct().sorted()
     }
-
     val filteredItems = remember(state.priceBook, searchQuery, selectedCategory) {
-        val q = searchQuery.trim().lowercase()
-        state.priceBook.filter { item ->
-            val catMatch = selectedCategory == "All" || item.category.equals(selectedCategory, ignoreCase = true)
-            val queryMatch = q.isEmpty() ||
-                item.itemName.lowercase().contains(q) ||
-                item.category.lowercase().contains(q) ||
-                item.lowes_item_number.lowercase().contains(q) ||
-                item.displayBadge.lowercase().contains(q)
-            catMatch && queryMatch
+        state.priceBook.filter {
+            (selectedCategory == "All" || it.category.equals(selectedCategory, ignoreCase = true)) && priceBookMatches(it, searchQuery)
         }
     }
+    // Items that take time to install but have no labor yet would quote at $0 labor
+    val missingLaborCount = remember(state.priceBook) {
+        state.priceBook.count { it.defaultLaborHrs <= 0.0 && !LaborDefaults.needsNoLabor(it.category, it.unit, it.itemName) }
+    }
+    val menu = listOfNotNull(
+        QuoteMenuItem("Scan a barcode", Icons.Default.QrCodeScanner, "pricebook_scan_barcode_button") {
+            viewModel.openBarcodeScanner(BarcodeScanDestination.PRICE_BOOK_PREFERRED)
+        },
+        QuoteMenuItem("Scan a receipt", Icons.AutoMirrored.Filled.ReceiptLong, "scan_receipt_button", enabled = scanning == null && lookingUp == null) {
+            receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        QuoteMenuItem("Bring in a price list (PDF)", Icons.Default.PictureAsPdf, "import_pricebook_pdf_button", enabled = scanning == null) {
+            pricePdfLauncher.launch(arrayOf("application/pdf"))
+        },
+        QuoteMenuItem("Bring in a spreadsheet (CSV)", Icons.Default.UploadFile, "import_pricebook_csv_button") { viewModel.openPriceBookCsvImportModal() },
+        if (isAdmin && missingLaborCount > 0) {
+            QuoteMenuItem("Fill in missing labor ($missingLaborCount)", Icons.Default.Schedule, "pricebook_fill_missing_labor_button") { viewModel.fillMissingPriceBookLabor() }
+        } else null,
+        QuoteMenuItem("Save as a spreadsheet (CSV)", Icons.Default.TableView, "export_pricebook_csv_button") { exportCsvLauncher.launch("jobsite_price_book.csv") },
+        QuoteMenuItem("Back up the Price Book", Icons.Default.Download, "export_pricebook_json_button") { exportJsonLauncher.launch("jobsite_price_book.json") },
+        QuoteMenuItem("Restore a backup", Icons.Default.Upload, "import_pricebook_json_button") { importJsonLauncher.launch(arrayOf("application/json", "text/plain")) },
+        QuoteMenuItem("How the Price Book works", Icons.Outlined.Info, "pricebook_info_button") { showPriceBookInfoSheet = true }
+    )
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag("pricebook_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 0. Price Book Sync & Offline Availability Status Banner
-        item(key = "sync_status_card") {
-            PriceBookSyncStatusCard(
-                sync = state.priceBookSync,
-                onRefreshNow = { state.activeEstimate?.let { viewModel.refreshQuotePrices(it.id) } }
-            )
-        }
-
-        // 1. Lookup & Receipt Hub Card
-        item(key = "lookup_hub") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f, fill = false),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.pricebook_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                }
-                                val infoCd = stringResource(R.string.pricebook_info_cd)
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClick = { showPriceBookInfoSheet = true }
-                                        )
-                                        .semantics { contentDescription = infoCd }
-                                        .testTag("pricebook_info_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Info,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "${state.priceBook.size} saved items • $staleBookCount older than ${com.example.data.PriceBookItemEntity.PRICE_FRESH_DAYS} days, looked up when a quote needs them",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    val isRefreshing = state.priceLookupAiState is AiTaskState.Loading
-                    val isScanning = state.receiptScanAiState is AiTaskState.Loading
-                    val quotaUsed = state.cloudSyncState.dailyBatchRefreshUsed
-                    val quotaLimit = state.cloudSyncState.dailyBatchRefreshLimit
-                    val quotaRemaining = state.cloudSyncState.dailyBatchRefreshRemaining
-                    val isQuotaExhausted = state.cloudSyncState.isDailyBatchRefreshLimitReached
-
-                    // Daily batch refresh soft advisory indicator (never blocks paid-tier refreshes)
-                    Surface(
-                        color = if (isQuotaExhausted) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+        item(key = "search") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isEmpty()) null else {
+                            { IconButton(onClick = { searchQuery = "" }, modifier = Modifier.testTag("pricebook_search_clear")) { Icon(Icons.Default.Close, contentDescription = "Clear the search") } }
                         },
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("batch_refresh_quota_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isQuotaExhausted) {
-                                    "Soft daily guideline reached ($quotaUsed/$quotaLimit) • Refreshes remain enabled"
-                                } else {
-                                    "Company Price Book • $quotaRemaining of $quotaLimit daily refreshes left"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isQuotaExhausted) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "$quotaUsed/$quotaLimit",
-                                style = MonoNumberSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isQuotaExhausted) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                }
-                            )
+                        placeholder = { Text(stringResource(R.string.pricebook_search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("pricebook_search_input")
+                    )
+                    Box {
+                        IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp).testTag("pricebook_more_button")) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More for the Price Book")
                         }
-                    }
-
-                    if (isRefreshing) {
-                        val loadingMessage = state.priceLookupAiState.statusMessage
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("batch_refresh_progress_banner")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = loadingMessage,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-
-                            val stopCd = stringResource(R.string.pricebook_batch_stop_cd)
-                            Button(
-                                onClick = { viewModel.cancelBatchRefreshPrices() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError
-                                ),
-                                shape = MaterialTheme.shapes.medium,
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                modifier = Modifier
-                                    .height(50.dp)
-                                    .semantics { contentDescription = stopCd }
-                                    .testTag("batch_refresh_stop_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = stringResource(R.string.pricebook_batch_stop),
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    } else {
-                        Button(
-                            onClick = { state.activeEstimate?.let { viewModel.refreshQuotePrices(it.id) } },
-                            enabled = !isScanning && oldOnQuote > 0,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("batch_refresh_prices_button")
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (oldOnQuote > 0) "Look up $oldOnQuote item(s) on open quote" else stringResource(R.string.pricebook_batch_refresh),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                viewModel.openBarcodeScanner(BarcodeScanDestination.PRICE_BOOK_PREFERRED)
-                            },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("pricebook_scan_barcode_button")
-                        ) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Scan Barcode / QR",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = {
-                                receiptPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            enabled = !isScanning && !isRefreshing,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("scan_receipt_button")
-                        ) {
-                            if (isScanning) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Scanning…", maxLines = 1)
-                            } else {
-                                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Scan Receipt",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    if (isRefreshing || isScanning) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-
-                    AnimatedVisibility(visible = state.priceLookupAiState is AiTaskState.Error) {
-                        val msg = (state.priceLookupAiState as? AiTaskState.Error)?.message.orEmpty()
-                        AiErrorStrip(msg) { viewModel.dismissPriceLookupError() }
-                    }
-
-                    AnimatedVisibility(visible = state.receiptScanAiState is AiTaskState.Error) {
-                        val msg = (state.receiptScanAiState as? AiTaskState.Error)?.message.orEmpty()
-                        AiErrorStrip(msg) { viewModel.dismissReceiptError() }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = { pricePdfLauncher.launch(arrayOf("application/pdf")) },
-                            enabled = state.receiptScanAiState !is AiTaskState.Loading,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("import_pricebook_pdf_button")
-                        ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("PDF Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        FilledTonalButton(
-                            onClick = { viewModel.openPriceBookCsvImportModal() },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("import_pricebook_csv_button")
-                        ) {
-                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pricebook_csv_import),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    // Items that take time to install but have no labor yet would quote at $0 labor
-                    val missingLaborCount = remember(state.priceBook) {
-                        state.priceBook.count { it.defaultLaborHrs <= 0.0 && !LaborDefaults.needsNoLabor(it.category, it.unit, it.itemName) }
-                    }
-                    if (isAdmin && missingLaborCount > 0) {
-                        OutlinedButton(
-                            onClick = { viewModel.fillMissingPriceBookLabor() },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("pricebook_fill_missing_labor_button")
-                        ) {
-                            Text("Fill missing labor ($missingLaborCount)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    val receiptAiState = state.receiptScanAiState
-                    if (receiptAiState is AiTaskState.Loading) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = receiptAiState.statusMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { showAddDialog = true },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("add_pricebook_item_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.pricebook_add_item),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { exportCsvLauncher.launch("jobsite_price_book.csv") },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("export_pricebook_csv_button")
-                        ) {
-                            Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Export CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { exportJsonLauncher.launch("jobsite_price_book.json") },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("export_pricebook_json_button")
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Back up (JSON)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { importJsonLauncher.launch(arrayOf("application/json", "text/plain")) },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("import_pricebook_json_button")
-                        ) {
-                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Restore (JSON)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        QuoteMenu(showMenu, menu) { showMenu = false }
                     }
                 }
-            }
-        }
-
-        // 2. Search & Category Filter
-        item(key = "search_filter") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                    placeholder = { Text(stringResource(R.string.pricebook_search_hint)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pricebook_search_input")
-                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(categories) { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat) }
-                        )
+                        FilterChip(selected = selectedCategory == cat, onClick = { selectedCategory = cat }, label = { Text(cat) })
                     }
                 }
             }
         }
 
-        // 3. Price Book Items
-        items(filteredItems, key = { it.lowes_item_number }) { item ->
-            PriceBookItemCard(
-                item = item,
-                isStale = item.isStale(now),
-                checkNumber = com.example.domain.NumberCheck.unchecked(item, numberMarks),
-                isAdmin = isAdmin,
-                onEdit = { editingItem = item },
-                onDelete = { pendingDeleteItem = item }
-            )
+        // Only here while something is running, went wrong or needs him
+        if (lookingUp != null || scanning != null) item(key = "working") {
+            Column(Modifier.fillMaxWidth().testTag("pricebook_working"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text((lookingUp ?: scanning)?.statusMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    if (lookingUp != null) TextButton(
+                        onClick = { viewModel.cancelBatchRefreshPrices() },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("batch_refresh_stop_button")
+                    ) { Text(stringResource(R.string.pricebook_batch_stop), color = MaterialTheme.colorScheme.error) }
+                }
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+        (state.priceLookupAiState as? AiTaskState.Error)?.let { item(key = "lookup_error") { AiErrorStrip(it.message) { viewModel.dismissPriceLookupError() } } }
+        (state.receiptScanAiState as? AiTaskState.Error)?.let { item(key = "receipt_error") { AiErrorStrip(it.message) { viewModel.dismissReceiptError() } } }
+        if (!isOnline) item(key = "offline") {
+            Text("No signal. Your saved prices still work.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        if (oldOnQuote > 0 && lookingUp == null && searchQuery.isBlank()) item(key = "old_prices") {
+            Button(
+                onClick = { state.activeEstimate?.let { viewModel.refreshQuotePrices(it.id) } },
+                enabled = scanning == null && isOnline,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("batch_refresh_prices_button")
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Update old prices on the open job ($oldOnQuote)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        item(key = "count") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    val all = filteredItems.size == state.priceBook.size
+                    Text(
+                        if (all) "Your items (${filteredItems.size})" else "Found ${filteredItems.size} of ${state.priceBook.size}",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("pricebook_count")
+                    )
+                    if (all) Text("Tap one to change it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = { showAddDialog = true }, shape = MaterialTheme.shapes.medium, modifier = Modifier.heightIn(min = 48.dp).testTag("add_pricebook_item_button")) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.pricebook_add_item), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        items(filteredItems, key = { it.lowes_item_number }) { item ->
+            PriceBookItemRow(item = item, isStale = item.isStale(now), checkNumber = NumberCheck.unchecked(item, numberMarks), onOpen = { editingItem = item })
+        }
         item { Spacer(Modifier.height(16.dp)) }
     }
 
     if (showAddDialog) {
-        PriceBookEditDialog(
+        PriceBookItemPage(
             initial = null,
+            // What was searched for and not found is most likely what's being added
+            startName = if (filteredItems.isEmpty()) searchQuery.trim() else "",
             onDismiss = { showAddDialog = false },
             onSave = { newItem, _ ->
                 viewModel.upsertPriceBookItem(newItem)
@@ -752,8 +399,9 @@ fun PriceBookTabScreen(
     }
 
     editingItem?.let { item ->
-        PriceBookEditDialog(
+        PriceBookItemPage(
             initial = item,
+            onDelete = if (isAdmin) ({ editingItem = null; pendingDeleteItem = item }) else null,
             onDismiss = { editingItem = null },
             onSave = { updated, previousId ->
                 viewModel.upsertPriceBookItem(updated, previousItemId = previousId)
@@ -858,274 +506,147 @@ private fun AiErrorStrip(message: String, onDismiss: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PriceBookItemCard(
-    item: PriceBookItemEntity,
-    isStale: Boolean,
-    checkNumber: Boolean,
-    isAdmin: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val dateLabel = remember(item.lastUpdated) {
-        SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(item.lastUpdated))
-    }
+/** Every word typed has to be in the name, category or item number, in any order: "stud 2x4" finds "2x4x8 stud". */
+internal fun priceBookMatches(item: PriceBookItemEntity, search: String): Boolean {
+    val about = "${item.itemName} ${item.category} ${item.displayBadge}".lowercase()
+    return search.lowercase().split(' ').all { it.isBlank() || it in about }
+}
 
+/** How good this price is, in a few words. */
+internal fun priceAge(item: PriceBookItemEntity, isStale: Boolean): String {
+    val day = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(item.lastUpdated))
+    return when {
+        item.unitCost <= 0.0 -> "No price yet"
+        StarterPriceBook.NEVER_CHECKED in item.sourceNote -> "Price never checked"
+        OldPrices.NO_LOWES_PRICE in item.sourceNote -> "Lowe's didn't show a price"
+        isStale -> "Old price, from $day"
+        else -> "Price from $day"
+    }
+}
+
+@Composable
+private fun PriceBookItemRow(item: PriceBookItemEntity, isStale: Boolean, checkNumber: Boolean, onOpen: () -> Unit) {
     Card(
+        onClick = onOpen,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("pricebook_item_${item.lowes_item_number}")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    StatusChip(
-                        text = item.displayBadge,
-                        container = if (item.isCustomItemId) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        },
-                        content = if (item.isCustomItemId) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        }
-                    )
-                    CopyItemNumber(item.lowes_item_number)
-                    if (checkNumber) StatusChip(
-                        text = "Check this number",
-                        container = MaterialTheme.colorScheme.errorContainer,
-                        content = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    StatusChip(
-                        text = item.category,
-                        container = MaterialTheme.colorScheme.surfaceVariant,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isStale) {
-                        StatusChip(
-                            text = if (item.unitCost <= 0.0) "Unpriced" else "Stale",
-                            container = MaterialTheme.colorScheme.primaryContainer,
-                            content = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.itemName, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    text = item.itemName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    priceAge(item, isStale), style = MaterialTheme.typography.bodySmall,
+                    color = if (item.unitCost <= 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    text = "${if (LaborDefaults.isEstimate(item)) "Labor (est.)" else "Labor"}: ${EstimateCalculator.formatDecimal(item.defaultLaborHrs)} hr/${item.unit} • Updated $dateLabel • ${item.sourceNote}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                if (!item.isCustomItemId) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.displayBadge, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CopyItemNumber(item.lowes_item_number)
+                }
+                if (checkNumber) Text(
+                    "Check this item number", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("pricebook_check_number_${item.lowes_item_number}")
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = EstimateCalculator.formatCurrency(item.unitCost),
-                    style = MonoNumberMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "/ ${item.unit}",
-                    style = MonoNumberSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Price Book item", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (isAdmin) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("pricebook_delete_${item.lowes_item_number}")
-                        ) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Price Book item", tint = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
+                Text(EstimateCalculator.formatCurrency(item.unitCost), style = MonoNumberMedium)
+                Text("/ ${item.unit}", style = MonoNumberSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
+/** One item on its own page: name and price first, then the rest. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PriceBookEditDialog(
+private fun PriceBookItemPage(
     initial: PriceBookItemEntity?,
+    startName: String = "",
+    onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (entity: PriceBookItemEntity, previousItemId: String?) -> Unit
 ) {
-    var lowes_item_number by remember { mutableStateOf(initial?.lowes_item_number.orEmpty()) }
-    var name by remember { mutableStateOf(initial?.itemName.orEmpty()) }
+    var itemNumber by remember { mutableStateOf(initial?.lowes_item_number.orEmpty()) }
+    var name by remember { mutableStateOf(initial?.itemName ?: startName) }
     var category by remember { mutableStateOf(initial?.category ?: "Framing") }
     var catExpanded by remember { mutableStateOf(false) }
-    var unit by remember { mutableStateOf(initial?.unit ?: "board") }
+    var unit by remember { mutableStateOf(initial?.unit ?: "each") }
     var unitExpanded by remember { mutableStateOf(false) }
-    var unitCost by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.unitCost ?: 0.0)) }
-    var defaultLabor by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.defaultLaborHrs ?: 0.25)) }
+    var unitCost by remember { mutableStateOf(initial?.let { EstimateCalculator.formatDecimal(it.unitCost) }.orEmpty()) }
+    var labor by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.defaultLaborHrs ?: 0.25)) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (initial == null) "Add Price Book Item" else "Edit ${initial.displayBadge}"
+    QuoteToolPage(if (initial == null) "Add an item" else "Change this item", onDismiss) {
+        OutlinedTextField(
+            value = name, onValueChange = { name = it }, label = { Text("Item name") },
+            modifier = Modifier.fillMaxWidth().testTag("pricebook_name_input")
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = unitCost, onValueChange = { unitCost = it }, label = { Text("Price") }, prefix = { Text("$") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
+                modifier = Modifier.weight(1f).testTag("pricebook_price_input")
             )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            ExposedDropdownMenuBox(expanded = unitExpanded, onExpandedChange = { unitExpanded = it }, modifier = Modifier.weight(1f)) {
                 OutlinedTextField(
-                    value = lowes_item_number,
-                    onValueChange = { lowes_item_number = it },
-                    label = { Text("Lowe's Item #") },
-                    placeholder = { Text("e.g. 00142891 (blank for CUSTOM-XXXX)") },
-                    supportingText = {
-                        Text("Primary ID — leading zeros preserved. Leave blank to auto-generate CUSTOM-XXXX for non-Lowe's materials.")
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pricebook_lowes_item_number_input")
+                    value = unit, onValueChange = { unit = it }, label = { Text("For one") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = unitExpanded) }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable)
                 )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Material / Item Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                ExposedDropdownMenuBox(
-                    expanded = catExpanded,
-                    onExpandedChange = { catExpanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = category,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Category") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = catExpanded) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    )
-                    ExposedDropdownMenu(
-                        expanded = catExpanded,
-                        onDismissRequest = { catExpanded = false }
-                    ) {
-                        ConstructionCategories.ALL.forEach { cat ->
-                            DropdownMenuItem(
-                                text = { Text(cat) },
-                                onClick = {
-                                    category = cat
-                                    catExpanded = false
-                                }
-                            )
-                        }
-                    }
+                ExposedDropdownMenu(expanded = unitExpanded, onDismissRequest = { unitExpanded = false }) {
+                    ConstructionCategories.UNITS.forEach { u -> DropdownMenuItem(text = { Text(u) }, onClick = { unit = u; unitExpanded = false }) }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExposedDropdownMenuBox(
-                        expanded = unitExpanded,
-                        onExpandedChange = { unitExpanded = it },
-                        modifier = Modifier.weight(1.1f)
-                    ) {
-                        OutlinedTextField(
-                            value = unit,
-                            onValueChange = { unit = it },
-                            label = { Text("Unit") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = unitExpanded) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryEditable)
-                        )
-                        ExposedDropdownMenu(
-                            expanded = unitExpanded,
-                            onDismissRequest = { unitExpanded = false }
-                        ) {
-                            ConstructionCategories.UNITS.forEach { u ->
-                                DropdownMenuItem(
-                                    text = { Text(u) },
-                                    onClick = {
-                                        unit = u
-                                        unitExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = unitCost,
-                        onValueChange = { unitCost = it },
-                        label = { Text("Unit Cost $") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(0.9f)
-                    )
-                }
-                OutlinedTextField(
-                    value = defaultLabor,
-                    onValueChange = { defaultLabor = it },
-                    label = { Text("Default Labor Hrs / Unit") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val trimmedName = name.trim().ifBlank { "Custom Material" }
-                    val resolvedId = PriceBookIdNormalizer.resolveOrGenerate(
-                        raw = lowes_item_number,
-                        seed = "$category|$trimmedName"
-                    )
-                    onSave(
-                        PriceBookItemEntity(
-                            lowes_item_number = resolvedId,
-                            itemName = trimmedName,
-                            category = category,
-                            unit = unit.trim().ifBlank { "each" },
-                            unitCost = (unitCost.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                            defaultLaborHrs = (defaultLabor.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                            lastUpdated = System.currentTimeMillis(),
-                            sourceNote = "Manual Entry"
-                        ),
-                        initial?.lowes_item_number
-                    )
-                },
-                modifier = Modifier.testTag("pricebook_edit_save_button")
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
-    )
+        OutlinedTextField(
+            value = labor, onValueChange = { labor = it }, label = { Text("Labor hours for one") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth(),
+            supportingText = if (initial == null || !LaborDefaults.isEstimate(initial)) null else ({ Text("These hours are the app's guess.") })
+        )
+        ExposedDropdownMenuBox(expanded = catExpanded, onExpandedChange = { catExpanded = it }) {
+            OutlinedTextField(
+                value = category, onValueChange = {}, readOnly = true, label = { Text("Type of work") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = catExpanded) },
+                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
+            )
+            ExposedDropdownMenu(expanded = catExpanded, onDismissRequest = { catExpanded = false }) {
+                ConstructionCategories.ALL.forEach { cat -> DropdownMenuItem(text = { Text(cat) }, onClick = { category = cat; catExpanded = false }) }
+            }
+        }
+        OutlinedTextField(
+            value = itemNumber, onValueChange = { itemNumber = it }, label = { Text("Lowe's item number") },
+            supportingText = { Text("Leave it blank if it isn't from Lowe's.") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("pricebook_lowes_item_number_input")
+        )
+        if (initial != null) Text(
+            "Last changed ${SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(initial.lastUpdated))}. From: ${initial.sourceNote}",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Button(
+            onClick = {
+                val trimmedName = name.trim().ifBlank { "Custom Material" }
+                onSave(
+                    PriceBookItemEntity(
+                        lowes_item_number = PriceBookIdNormalizer.resolveOrGenerate(raw = itemNumber, seed = "$category|$trimmedName"),
+                        itemName = trimmedName,
+                        category = category,
+                        unit = unit.trim().ifBlank { "each" },
+                        unitCost = (unitCost.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                        defaultLaborHrs = (labor.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                        lastUpdated = System.currentTimeMillis(),
+                        sourceNote = "Manual Entry"
+                    ),
+                    initial?.lowes_item_number
+                )
+            },
+            enabled = name.isNotBlank(),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("pricebook_edit_save_button")
+        ) { Text(stringResource(R.string.action_save), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+        if (onDelete != null) TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pricebook_delete_button")) {
+            Text("Delete this item", color = MaterialTheme.colorScheme.error)
+        }
+    }
 }
 
 @Composable
@@ -2021,130 +1542,3 @@ private fun ReceiptSyncChecklistRow(
         }
     }
 }
-
-@Composable
-private fun PriceBookSyncStatusCard(
-    sync: PriceBookSyncSummary,
-    onRefreshNow: () -> Unit
-) {
-    val (containerColor, contentColor, borderColor, statusIcon) = when (sync.state) {
-        PriceBookSyncState.SYNCED -> QuadStyle(
-            container = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-            content = MaterialTheme.colorScheme.onTertiaryContainer,
-            border = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f),
-            icon = if (sync.isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff
-        )
-        PriceBookSyncState.PENDING -> QuadStyle(
-            container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-            content = MaterialTheme.colorScheme.onPrimaryContainer,
-            border = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-            icon = if (sync.isOnline) Icons.Default.Sync else Icons.Default.CloudOff
-        )
-        PriceBookSyncState.NEEDS_REFRESH -> QuadStyle(
-            container = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-            content = MaterialTheme.colorScheme.onErrorContainer,
-            border = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
-            icon = Icons.Default.SyncProblem
-        )
-    }
-
-    val lastUpdatedLabel = remember(sync.lastUpdatedMs) {
-        sync.lastUpdatedMs?.let { ts ->
-            SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(ts))
-        } ?: "Not synced yet"
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, borderColor),
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("pricebook_sync_status_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (sync.isActivelySyncing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.5.dp,
-                        color = contentColor
-                    )
-                } else {
-                    Icon(
-                        imageVector = statusIcon,
-                        contentDescription = "Price Book sync status: ${sync.label}",
-                        tint = contentColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Shared Price Book: ${sync.label}",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = contentColor,
-                            modifier = Modifier.testTag("pricebook_sync_status_label")
-                        )
-                        StatusChip(
-                            text = if (sync.isOnline) "Live Sync" else "Offline Cache",
-                            container = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            content = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Text(
-                        text = sync.detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = contentColor.copy(alpha = 0.9f)
-                    )
-                    Text(
-                        text = "Last catalog update: $lastUpdatedLabel",
-                        style = MonoNumberSmall,
-                        color = contentColor.copy(alpha = 0.78f)
-                    )
-                }
-                if (sync.state == PriceBookSyncState.NEEDS_REFRESH && sync.isOnline && !sync.isActivelySyncing) {
-                    TextButton(
-                        onClick = onRefreshNow,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("sync_banner_refresh_button")
-                    ) {
-                        Text(
-                            text = "Refresh",
-                            fontWeight = FontWeight.Bold,
-                            color = contentColor
-                        )
-                    }
-                }
-            }
-
-            if (sync.isActivelySyncing) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = contentColor
-                )
-            }
-        }
-    }
-}
-
-private data class QuadStyle(
-    val container: androidx.compose.ui.graphics.Color,
-    val content: androidx.compose.ui.graphics.Color,
-    val border: androidx.compose.ui.graphics.Color,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector
-)
-
