@@ -28,7 +28,7 @@ object AiHours {
      * would pull the answer toward them.
      */
     fun prompt(lines: List<EstimateLineItemEntity>, estimate: EstimateEntity): String = buildString {
-        fun clean(text: String) = TrainingNotesExporter.scrub(text, estimate).replace(Regex("\\s+"), " ").trim()
+        fun clean(text: String) = PrivateDetails.scrub(text, estimate).replace(Regex("\\s+"), " ").trim()
         appendLine("You are an experienced remodeling contractor. Estimate the man-hours each line of this quote takes a skilled small crew.")
         appendLine("A man-hour is one person working one hour: 2 people for 3 hours is 6.")
         appendLine("- Give hours for the line's whole quantity, not for each unit. Count layout, handling, cutting, install and that line's cleanup. Leave out drying time, driving to the job and store runs.")

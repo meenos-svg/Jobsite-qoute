@@ -195,7 +195,7 @@ class DeckTakeoffTest {
         assertEquals(0, t.balusters); assertEquals(0.0, t.railLf, 0.0); assertTrue(t.cableLf > 0.0)
         assertTrue(t.warnings.any { it.contains("Composite decking needs joists 16 in") })
         assertEquals(12, t.stringers.sumOf { it.count }) // 3 ft wide: 4 per flight at 12 in or 16 in
-        val cards = DeckFacts.fromVerax(listOf(DeckFacts.Card("compositedecking", "joistspacing", "12", "inches"), DeckFacts.Card("cablerail", "postspacing", "3", "feet")))
+        val cards = DeckFacts.fromRules(listOf(DeckFacts.Card("compositedecking", "joistspacing", "12", "inches"), DeckFacts.Card("cablerail", "postspacing", "3", "feet")))
         assertEquals(12.0, cards.decking(DeckFacts.Decking.COMPOSITE).maxJoistOcIn, 0.0)
         assertEquals(3.0, cards.railing(DeckFacts.Railing.CABLE).postSpacingFt, 0.0)
     }

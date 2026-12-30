@@ -1025,9 +1025,7 @@ fun EstimateTabScreen(
                 onEditEgress = { egressPlanEditing = result },
                 onCheckAs = { k -> viewModel.runDeckCheck(asKind = k) },
                 onEditRules = { deckRulesEditing = true },
-                onBlueprint = result.plan?.let { plan -> {
-                    coroutineScope.launch { blueprintAsk = plan to com.example.data.LocalAi.deckFacts() }
-                } }
+                onBlueprint = result.plan?.let { plan -> { blueprintAsk = plan to com.example.data.DeckRulesStore.facts() } }
             )
         }
     }

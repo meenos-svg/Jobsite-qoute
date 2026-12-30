@@ -15,22 +15,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.data.DeckRulesStore
 import com.example.domain.DeckFacts
-import kotlinx.coroutines.launch
 
 /**
- * JobSite's own deck rules (24 Dec: the deck check no longer reads them from Verax). One box per rule, starting on the
- * value in use. A value the check can't read, or that breaks a limit, is flagged and the built-in value stays.
+ * JobSite's own deck rules. One box per rule, starting on the value in use. A value the check can't read, or that breaks a limit, is flagged and the built-in value stays.
  */
 @Composable
 fun DeckRulesDialog(onDone: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val built = remember { DeckFacts.allRules(DeckFacts.DEFAULT).toMap() }
     var current by remember { mutableStateOf(DeckRulesStore.facts()) }
     var texts by remember { mutableStateOf(DeckFacts.allRules(current).associate { (name, c) -> name to c.text }) }
@@ -59,7 +55,7 @@ fun DeckRulesDialog(onDone: () -> Unit) {
                 for ((name, c) in rows) {
                     val typed = texts[name].orEmpty()
                     // flag a saved value the check couldn't use (it fell back to the built-in)
-                    val ignored = DeckRulesStore.load().any { it.thing == c.thing && it.kind == c.kind } && name !in current.fromVeraxNames
+                    val ignored = DeckRulesStore.load().any { it.thing == c.thing && it.kind == c.kind } && name !in current.fromRuleNames
                     OutlinedTextField(
                         value = typed,
                         onValueChange = { t -> texts = texts + (name to t) },
@@ -83,15 +79,6 @@ fun DeckRulesDialog(onDone: () -> Unit) {
                         texts = DeckFacts.allRules(current).associate { (name, c) -> name to c.text }
                         note = "All rules back to built-in."
                     }) { Text("All built-in") }
-                    TextButton(onClick = {
-                        scope.launch {
-                            val cards = com.example.data.LocalAi.veraxDeckCards()
-                            note = if (cards == null) "Verax didn't answer. Open Verax with its Local API on, then try again."
-                            else "Copied ${DeckRulesStore.importOnce(cards, force = true)} rule(s) from Verax (yours here were kept)."
-                            current = DeckRulesStore.facts()
-                            texts = DeckFacts.allRules(current).associate { (name, c) -> name to c.text }
-                        }
-                    }) { Text("Copy from Verax") }
                 }
             }
         },

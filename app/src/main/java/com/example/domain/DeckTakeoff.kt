@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 
 /**
  * Works out what a deck needs from its [DeckPlan]: plain math, no AI, the same answer every time. The numbers it
- * leans on (post limits, spacings, stock lengths, part names) come from [DeckFacts], so Verax's checked cards
+ * leans on (post limits, spacings, stock lengths, part names) come from [DeckFacts], so Phillip's deck rules
  * change them; the rest are common framing rules of thumb listed in [Rules], each one shown in the deck check's
  * reasons so it can be checked against local code.
  */

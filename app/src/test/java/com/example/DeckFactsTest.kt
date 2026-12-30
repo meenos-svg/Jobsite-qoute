@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The deck check reading Verax's checked cards, and falling back to its built-in facts. */
+/** The deck check reading the saved deck rules, and falling back to its built-in facts. */
 class DeckFactsTest {
     private val seeds = listOf(
         Card("sixbysix", "cap", "lpc6z"), Card("sixbysix", "base", "abu66z"),
@@ -25,27 +25,26 @@ class DeckFactsTest {
 
     @Test
     fun builtInCardsGiveTheBuiltInFacts() {
-        val f = DeckFacts.fromVerax(seeds)
-        assertEquals(DeckFacts.DEFAULT, f.copy(fromVeraxNames = emptyList()))
-        assertEquals(16, f.fromVeraxNames.size)
-        // framing depth changes with every build: a Verax card for it is ignored
-        assertEquals(DeckFacts.DEFAULT.framingDepthFt, DeckFacts.fromVerax(listOf(Card("deckframing", "depth", "30", "inches"))).framingDepthFt, 0.0)
+        val f = DeckFacts.fromRules(seeds)
+        assertEquals(DeckFacts.DEFAULT, f.copy(fromRuleNames = emptyList()))
+        assertEquals(16, f.fromRuleNames.size)
+        // framing depth changes with every build: a rule for it is ignored
+        assertEquals(DeckFacts.DEFAULT.framingDepthFt, DeckFacts.fromRules(listOf(Card("deckframing", "depth", "30", "inches"))).framingDepthFt, 0.0)
         // rules equal to the built-in values aren't named; a changed one is
         assertNull(f.sourceLine())
         assertNull(DeckFacts.DEFAULT.sourceLine())
-        assertEquals("Your deck rules: baluster gap. The rest are built in.", DeckFacts.fromVerax(listOf(Card("baluster", "gap", "3", "inches"))).sourceLine())
-        assertTrue(DeckFacts.missing(seeds).isEmpty())
+        assertEquals("Your deck rules: baluster gap. The rest are built in.", DeckFacts.fromRules(listOf(Card("baluster", "gap", "3", "inches"))).sourceLine())
     }
 
     @Test
     fun railSectionsAndPostSizeCards() {
-        val f = DeckFacts.fromVerax(listOf(Card("guardpost", "railsections", "6 and 10 ft"), Card("deckpost", "size", "4x4")))
+        val f = DeckFacts.fromRules(listOf(Card("guardpost", "railsections", "6 and 10 ft"), Card("deckpost", "size", "4x4")))
         assertEquals(listOf(6, 10), f.railSectionsFt); assertEquals(4, f.structuralPost)
     }
 
     @Test
     fun cardsChangeTheFacts() {
-        val f = DeckFacts.fromVerax(listOf(Card("fourbyfour", "maxheight", "7", "feet"), Card("guardpost", "spacing", "6", "feet"),
+        val f = DeckFacts.fromRules(listOf(Card("fourbyfour", "maxheight", "7", "feet"), Card("guardpost", "spacing", "6", "feet"),
             Card("sixbysix", "cap", "bc6z")))
         assertEquals(7.0, f.max4x4PostFt, 0.0); assertEquals("BC6Z", f.cap6)
         // the old guard post spacing card is not read: wood rail posts follow the rail sections, at most 8 ft apart
@@ -58,16 +57,16 @@ class DeckFactsTest {
     fun balusterGapUnderTheCodeMax() {
         // Phillip: IRC max gap 4 in; he spaces with a 2x4 block (3.5 in); his balusters are 1-1/4 in -> 4.75 in on center
         assertEquals(4.75, DeckFacts.DEFAULT.balusterSpacingIn, 0.0)
-        val f = DeckFacts.fromVerax(listOf(Card("baluster", "spacing", "4", "inches")))
+        val f = DeckFacts.fromRules(listOf(Card("baluster", "spacing", "4", "inches")))
         assertEquals(4.0, f.balusterMaxGapIn, 0.0); assertEquals(4.75, f.balusterSpacingIn, 0.0)
         // a gap over the code max is held at the max
         assertEquals(5.25, DeckFacts.DEFAULT.copy(balusterGapIn = 4.5).balusterSpacingIn, 0.0)
-        assertEquals(4.25, DeckFacts.fromVerax(listOf(Card("baluster", "gap", "3", "inches"))).balusterSpacingIn, 0.0)
+        assertEquals(4.25, DeckFacts.fromRules(listOf(Card("baluster", "gap", "3", "inches"))).balusterSpacingIn, 0.0)
     }
 
     @Test
     fun badOrUncheckedCardsAreSkipped() {
-        val f = DeckFacts.fromVerax(listOf(
+        val f = DeckFacts.fromRules(listOf(
             Card("fourbyfour", "maxheight", "10", "feet"),          // over the 8 ft limit
             Card("sixbysix", "cap", "lpc4z"),                        // a 4x4 part on a 6x6
             Card("baluster", "spacing", "6", "inches"),               // a 4-inch ball would pass
@@ -75,17 +74,6 @@ class DeckFactsTest {
             Card("guardpost", "spacing", "4", "feet", checked = false),
         ))
         assertEquals(DeckFacts.DEFAULT, f)
-    }
-
-    @Test
-    fun missingFactsAreSuggestedWithTheBuiltInValue() {
-        val m = DeckFacts.missing(listOf(Card("fourbyfour", "maxheight", "8", "feet")))
-        assertEquals(15, m.size)
-        assertEquals("6, 8 ft", m.single { it.thing == "guardpost" && it.kind == "railsections" }.value)
-        assertEquals("6x6", m.single { it.thing == "deckpost" }.value)
-        assertTrue(m.none { it.thing == "deckframing" })
-        assertEquals("7.25 inches", m.single { it.thing == "twobyeight" }.value)
-        assertEquals("LPC6Z", m.single { it.thing == "sixbysix" && it.kind == "cap" }.value)
     }
 
     private var id = 1L
@@ -131,7 +119,7 @@ class DeckFactsTest {
     }
 
     @Test
-    fun deckCheckUsesVeraxFacts() {
+    fun deckCheckUsesSavedRules() {
         val lines = listOf(
             line("4-in x 4-in x 8-ft Ground Contact PT Support Posts", 4.0, note = "Deck elevation 7.5 ft height."),
             line("2-in x 2-in x 42-in Pressure-Treated Wood Deck Balusters", 100.0),
@@ -142,7 +130,7 @@ class DeckFactsTest {
         assertTrue(plain.updates.none { it.newItemName?.contains("6-in x 6-in") == true })
         assertNull(plain.factsNote)
         // Phillip's card says 7 ft: the same posts become 6x6, and the 6x6 cap is the card's part
-        val facts = DeckFacts.fromVerax(listOf(Card("fourbyfour", "maxheight", "7", "feet"), Card("sixbysix", "cap", "bc6z")))
+        val facts = DeckFacts.fromRules(listOf(Card("fourbyfour", "maxheight", "7", "feet"), Card("sixbysix", "cap", "bc6z")))
         val r = DeckChecker.check(lines, clientName = "Pat Smith", facts = facts)
         assertTrue(r.updates.any { it.newItemName?.contains("6-in x 6-in") == true && it.reason.contains("7 ft") })
         assertTrue(r.additions.any { it.itemName.contains("BC6Z") })

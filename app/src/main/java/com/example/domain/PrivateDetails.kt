@@ -1,86 +1,15 @@
 package com.example.domain
 
 import com.example.data.EstimateEntity
-import com.example.data.EstimateLineItemEntity
 import java.util.Locale
 
-/**
- * Writes every estimate as one plain-text example for training the phone AI (Field Brain):
- * the contractor's own site notes, the finished scope, the materials and what to verify on site.
- *
- * Client names, job addresses, phone numbers and emails are taken out, and prices are never
- * written, because a model trained on this text can repeat it word for word.
- */
-object TrainingNotesExporter {
-
-    data class Result(val text: String, val included: Int, val skipped: Int)
+/** Takes the client's name, the address, phone numbers and emails out of a job's text before the AI is asked about it. */
+object PrivateDetails {
 
     const val CLIENT_PLACEHOLDER = "the client"
     const val ADDRESS_PLACEHOLDER = "the property"
     const val PHONE_PLACEHOLDER = "[phone]"
     const val EMAIL_PLACEHOLDER = "[email]"
-
-    fun export(estimates: List<EstimateEntity>, lineItems: List<EstimateLineItemEntity>): Result {
-        val itemsByEstimate = lineItems.groupBy { it.estimateId }
-        val blocks = mutableListOf<String>()
-        var skipped = 0
-        estimates.sortedWith(compareBy({ it.createdAt }, { it.id })).forEach { estimate ->
-            val block = buildExample(estimate, itemsByEstimate[estimate.id].orEmpty())
-            if (block == null) skipped++ else blocks += block
-        }
-        val text = buildString {
-            appendLine("# JobSite Quote training notes: ${blocks.size} jobs")
-            appendLine("# Client names, addresses, phone numbers, emails and prices are left out.")
-            appendLine()
-            blocks.forEachIndexed { index, block ->
-                appendLine("=== JOB ${index + 1} ===")
-                appendLine(block)
-            }
-        }
-        return Result(text = text, included = blocks.size, skipped = skipped)
-    }
-
-    /** One job as text, or null when there is nothing to learn from (no site notes, or no scope and no items). */
-    fun buildExample(estimate: EstimateEntity, items: List<EstimateLineItemEntity>): String? {
-        val notes = scrub(estimate.scopeNotes, estimate).replace(Regex("\\s+"), " ").trim()
-        if (notes.isBlank()) return null
-        val narrative = scrub(ScopeFreshness.strip(estimate.proposalScopeNarrative), estimate)
-            .lines().joinToString("\n") { it.trimEnd() }.trim()
-        val ordered = items.sortedWith(compareBy({ it.sortOrder }, { it.id }))
-        if (narrative.isBlank() && ordered.isEmpty()) return null
-
-        val title = scrub(estimate.projectTitle, estimate).replace(Regex("\\s+"), " ").trim()
-        return buildString {
-            if (title.isNotBlank() && !title.equals(ADDRESS_PLACEHOLDER, ignoreCase = true)) {
-                appendLine("TITLE: $title")
-            }
-            appendLine("NOTE: $notes")
-            if (narrative.isNotBlank()) {
-                appendLine("SCOPE:")
-                appendLine(narrative)
-            }
-            if (ordered.isNotEmpty()) {
-                appendLine("MATERIALS:")
-                ordered.forEach { item ->
-                    val name = scrub(item.itemName, estimate).replace(Regex("\\s+"), " ").trim()
-                    if (name.isBlank()) return@forEach
-                    val parts = mutableListOf("${formatNumber(item.qty)} ${item.unit.trim()}".trim(), name)
-                    if (item.category.isNotBlank()) parts += item.category.trim()
-                    if (item.laborHours > 0.0) parts += "${formatNumber(item.laborHours)} labor hrs"
-                    appendLine("- " + parts.joinToString(" | "))
-                }
-            }
-            val checks = ordered.filter { it.needsVerification }
-            if (checks.isNotEmpty()) {
-                appendLine("WATCH FOR:")
-                checks.forEach { item ->
-                    val name = scrub(item.itemName, estimate).replace(Regex("\\s+"), " ").trim()
-                    val note = scrub(item.verificationNote, estimate).replace(Regex("\\s+"), " ").trim()
-                    appendLine("- " + if (note.isBlank()) "Verify on site: $name" else "$name: $note")
-                }
-            }
-        }.trimEnd()
-    }
 
     /** Takes this job's client name and address out of [raw], then any phone, email or street address left in it. */
     fun scrub(raw: String, estimate: EstimateEntity): String {
@@ -107,10 +36,6 @@ object TrainingNotesExporter {
         text = text.replace("$CLIENT_PLACEHOLDER $CLIENT_PLACEHOLDER", CLIENT_PLACEHOLDER)
         return text.replace(Regex("[ \\t]{2,}"), " ")
     }
-
-    private fun formatNumber(value: Double): String =
-        if (value % 1.0 == 0.0) value.toLong().toString()
-        else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
 
     /** The literal text, matched without caring about letter case or how many spaces sit between words. */
     private fun flexibleLiteral(literal: String): Regex =

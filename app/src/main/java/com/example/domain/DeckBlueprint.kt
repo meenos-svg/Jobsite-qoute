@@ -38,7 +38,7 @@ data class BlueprintAnswers(
 
     /** The answers that are new rules: none is saved for them yet, or the answer differs from it. */
     fun newRules(before: DeckFacts): List<DeckFacts.Card> {
-        val had = before.fromVeraxNames.toSet()
+        val had = before.fromRuleNames.toSet()
         return listOfNotNull(
             cards()[0].takeIf { structuralPost != before.structuralPost || "structural post size" !in had },
             cards()[1].takeIf { railSectionsFt != before.railSectionsFt || "rail sections" !in had },

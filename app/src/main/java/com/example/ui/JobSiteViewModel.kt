@@ -109,7 +109,6 @@ import com.example.domain.ScopeModifierEngine
 import com.example.domain.ScopeReviewAggregator
 import com.example.domain.StagedScopeReviewItem
 import com.example.domain.TemplateApplyMode
-import com.example.domain.TrainingNotesExporter
 import com.example.domain.WeatherDelayAssessment
 import com.example.domain.DailyLog
 import com.example.domain.WorkerHours
@@ -4191,8 +4190,8 @@ class JobSiteViewModel(
         viewModelScope.launch {
             val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
             val lines = repository.getLineItemsSnapshot(targetId)
-            // Verax's checked deck cards when it's running; the built-in facts otherwise
-            val facts = com.example.data.LocalAi.deckFacts()
+            // Phillip's own deck rules over the built-in ones
+            val facts = com.example.data.DeckRulesStore.facts()
             // The deck plan saved by hand for this quote, else the one read from the quote's own notes
             val plan = com.example.data.DeckPlanStore.load(targetId)
                 ?: com.example.domain.DeckPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle)
@@ -4523,10 +4522,6 @@ class JobSiteViewModel(
 
     suspend fun generatePriceBookCsvExport(): String =
         PriceBookCsvImporter.exportToCsv(repository.getPriceBookSnapshot())
-
-    /** Every job's site notes and scope as training text for Field Brain, with client details removed. */
-    suspend fun generateTrainingNotesExport(): TrainingNotesExporter.Result =
-        TrainingNotesExporter.export(repository.getAllEstimatesSnapshot(), repository.getAllLineItemsSnapshot())
 
     fun importPriceBookJson(rawJson: String) {
         viewModelScope.launch {
