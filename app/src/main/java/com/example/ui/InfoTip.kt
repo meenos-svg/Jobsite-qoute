@@ -214,10 +214,6 @@ object HelpTopics {
     )
 
     // --- P&L ---
-    val ProfitLoss = HelpTopic(
-        "profit_loss", "Profit & loss",
-        "Revenue, costs and profit on the jobs you've won. Tap All Estimates or Pending to see the rest. Sales tax is left out because it passes through to the state. Only admins can see this."
-    )
     val MarginHealth = HelpTopic(
         "margin_health", "Profit margins",
         "The share of each job's price left after materials and labor, with labor at what a worker costs you, not the rate you charge. Overhead isn't taken out, so your target has to cover it. Margin isn't markup: a 15% markup only keeps about 13% of the price. Red bars are jobs with a thin margin. Tap one for ways to fix it."

@@ -56,16 +56,8 @@
     <string name="proposal_internal_controls_header">Internal Quote Controls (Hidden from Client PDF &amp; Share)</string>
 
     <!-- Tab 4: Profit & Loss Analytics -->
-    <string name="pnl_title">Profit &amp; Loss Analytics</string>
-    <string name="pnl_subtitle">Live totals for the jobs picked below (excl. pass-through tax)</string>
-    <string name="pnl_kpi_revenue">Total Revenue</string>
-    <string name="pnl_kpi_costs">Total Costs</string>
-    <string name="pnl_kpi_net_profit">Net Profit</string>
     <string name="pnl_chart_title">Monthly Revenue vs. Costs</string>
     <string name="pnl_chart_title_by_job">Job Revenue vs. Costs</string>
-    <string name="pnl_breakdown_title">Job Breakdown</string>
-    <string name="pnl_cost_basis_quoted">Quoted</string>
-    <string name="pnl_cost_basis_actuals">Actuals</string>
     <string name="pnl_chart_mode_monthly">Monthly</string>
     <string name="pnl_chart_mode_by_job">By Job</string>
     <string name="pnl_overhead_breakeven_title">Overhead Break-Even Progress</string>
