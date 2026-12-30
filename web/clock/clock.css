@@ -30,7 +30,7 @@ button:disabled { opacity: .55; cursor: default; }
 .job input { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--amber); flex: none; }
 .job span { min-width: 0; overflow-wrap: anywhere; } .job small { display: block; color: var(--muted); font-size: 15px; }
 label.field { display: block; font-weight: 600; margin-top: 16px; }
-textarea, select, input[type=text] { display: block; width: 100%; font: inherit; font-weight: 400; color: inherit; margin-top: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+textarea, select, input[type=text], input[type=email], input[type=password] { display: block; width: 100%; font: inherit; font-weight: 400; color: inherit; margin-top: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 #inviteCode { letter-spacing: 4px; text-transform: uppercase; }
 table { width: 100%; border-collapse: collapse; } td { padding: 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 td:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 12px; } tr.total td { font-weight: 800; border: 0; }
@@ -39,3 +39,8 @@ dialog::backdrop { background: rgba(15, 23, 42, .6); }
 dialog .choices { display: grid; gap: 8px; }
 #toast { position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); max-width: 528px; margin: auto; background: var(--slate); color: #fff; padding: 14px 16px; border-radius: 12px; display: none; }
 #toast.on { display: block; }
+.install { background: #fff; border: 2px solid var(--amber); border-radius: 12px; padding: 16px; margin-bottom: 24px; }
+.install h2 { margin-top: 0; } .install ol { margin: 0; padding-left: 22px; } .install li + li { margin-top: 8px; }
+.install button, .install .btn { display: block; width: 100%; text-align: center; }
+.btn { background: var(--amber); color: #fff; font-weight: 700; text-decoration: none; border-radius: 12px; padding: 13px 16px; }
+.after .install { margin: 24px 0 0; }
