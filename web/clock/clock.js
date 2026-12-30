@@ -3,6 +3,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
   getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, updateProfile,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where, onSnapshot,
@@ -13,6 +14,7 @@ import { joinCompanyWithInvite, newLocalId } from '../js/edit.js';
 import { laborHours } from '../js/calc.js';
 import { weekStart, siteCheck, formatMiles, sameTmJob, TM_TITLE } from '../js/hours.js';
 import { whereAmI, addressAt, placeOf } from './places.js';
+import { phone, googleWorks, watchInstall, askToInstall, installHtml } from './install.js';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -24,7 +26,7 @@ const $ask = document.getElementById('ask');
 const TASKS = ['Demo', 'Framing', 'Drywall', 'Plumbing', 'Electrical', 'Paint', 'Flooring', 'Tile', 'Roofing', 'Siding', 'Cleanup', 'Material pickup', 'Travel', 'Other'];
 const NEW_JOB = 'new';
 const DRAFT = 'jobsiteClockDraft';
-const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, entries: null, unsent: false, busy: '', error: '', pickedJob: null, switching: false };
+const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, entries: null, unsent: false, busy: '', error: '', pickedJob: null, switching: false, newLogin: false };
 let stops = [];
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -46,6 +48,12 @@ function toast(text) {
 function problemText(err) {
   const code = String(err?.code || '');
   if (code.includes('permission-denied')) return 'The office hasn\'t let this account in. Ask them to check the Team list.';
+  if (code.includes('operation-not-allowed')) return 'Email sign-in isn\'t turned on yet. Tell the office.';
+  if (code.includes('email-already-in-use')) return 'That email already has a login. Go back and sign in, or tap "Forgot password".';
+  if (/invalid-credential|wrong-password|user-not-found/.test(code)) return 'That email and password don\'t match. First time here? Tap "Make a login".';
+  if (code.includes('invalid-email') || code.includes('missing-email')) return 'Check the email address.';
+  if (code.includes('weak-password') || code.includes('password-does-not-meet')) return 'Use a longer password, at least 6 characters.';
+  if (code.includes('too-many-requests')) return 'Too many tries. Wait a few minutes, then try again.';
   if (code.includes('popup-closed') || code.includes('cancelled-popup')) return 'Sign-in was closed before it finished. Try again.';
   if (code.includes('popup-blocked')) return 'The phone blocked the sign-in window. Allow pop-ups for this page, then try again.';
   if (code.includes('network') || code.includes('unavailable')) return 'No signal. Try again when you\'re back online.';
@@ -296,9 +304,21 @@ async function switchJob(entry, job, task) {
 }
 
 // ---------------- screens ----------------
-const signInHtml = () => `<div class="center"><h1>Clock in to your job</h1>
-  <p>Sign in with your Google account. The first time, you'll need the code from the office.</p>
-  <button class="big" id="signIn">Sign in with Google</button><p class="err" id="err" role="alert"></p></div>`;
+function signInHtml() {
+  const isNew = S.newLogin;
+  return `${installHtml()}<h1>${isNew ? 'Make a login' : 'Clock in to your job'}</h1>
+  <p>${isNew ? 'You only do this once. Next you\'ll need the code from the office.' : 'Sign in to start. First time? Make a login.'}</p>
+  <form id="login">
+    ${isNew ? '<label class="field">Your name<input type="text" id="loginName" maxlength="120" autocomplete="name" required></label>' : ''}
+    <label class="field">Email<input type="email" id="loginEmail" maxlength="200" autocomplete="username" required></label>
+    <label class="field">Password<input type="password" id="loginPassword" ${isNew ? 'minlength="6" autocomplete="new-password"' : 'autocomplete="current-password"'} required></label>
+    ${isNew ? '<p class="muted">At least 6 characters.</p>' : ''}
+    <p class="err" id="err" role="alert"></p>
+    <button class="big">${isNew ? 'Make my login' : 'Sign in'}</button></form>
+  <button class="big plain" id="loginSwitch">${isNew ? 'I already have a login' : 'First time? Make a login'}</button>
+  ${isNew ? '' : '<button class="link" id="forgot">Forgot password</button>'}
+  ${googleWorks(phone) ? '<button class="big plain" id="signIn">Sign in with Google</button>' : isNew ? '' : '<p class="muted">Used Google to sign in before? Type that same email and tap "Forgot password" to set a password.</p>'}`;
+}
 
 const joinHtml = () => `<h1>Join your crew</h1><p>Signed in as ${esc(S.user.email || S.user.displayName)}.</p>
   <form id="join"><label class="field">6-character code from the office
@@ -363,6 +383,8 @@ function render() {
   const typingIn = active?.id;
   const caret = active ? [active.selectionStart, active.selectionEnd] : null;
   if (document.activeElement?.id === 'inviteCode' && S.profile === null) return;
+  // The Install button showing up shouldn't wipe out a login someone is typing
+  if (!S.user && [...$app.querySelectorAll('#login input')].some((i) => i.value || i === document.activeElement)) return;
   if (!S.user) $app.innerHTML = signInHtml();
   else if (S.error) $app.innerHTML = `<p class="err">${esc(S.error)}</p><button class="big" id="reload">Try again</button>`;
   else if (S.profile !== undefined && !S.profile?.companyId) $app.innerHTML = joinHtml();
@@ -371,7 +393,7 @@ function render() {
     const entry = running();
     if (!entry) S.switching = false;
     $app.innerHTML = `${!entry ? offClockHtml() : S.switching ? switchHtml(entry) : onClockHtml(entry)}
-      ${S.unsent ? '<p class="muted" role="status">Saved on this phone. Not sent to the office yet.</p>' : ''}${weekHtml()}
+      ${S.unsent ? '<p class="muted" role="status">Saved on this phone. Not sent to the office yet.</p>' : ''}<div class="after">${installHtml()}</div>${weekHtml()}
       <p class="muted" style="margin-top:20px">Forgot to clock in or out? Tell the office and they'll fix it.<br>Addresses © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>`;
   }
   if (caret) { const box = document.getElementById(typingIn); box?.focus({ preventScroll: true }); box?.setSelectionRange(...caret); }
@@ -391,6 +413,19 @@ $app.addEventListener('click', async (ev) => {
   const id = ev.target.closest('button')?.id;
   if (id === 'signIn') {
     try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (err) { const e = document.getElementById('err'); if (e) e.textContent = problemText(err); }
+  } else if (id === 'loginSwitch') {
+    const email = document.getElementById('loginEmail').value;
+    S.newLogin = !S.newLogin;
+    $app.innerHTML = ''; render();
+    document.getElementById('loginEmail').value = email;
+  } else if (id === 'forgot') {
+    const email = document.getElementById('loginEmail').value.trim();
+    const say = (text) => { const e = document.getElementById('err'); if (e) e.textContent = text; };
+    if (!email) { say('Type your email first, then tap "Forgot password".'); return; }
+    try { await sendPasswordResetEmail(auth, email); say(''); toast('If that email has a login, a reset link is on its way. Check spam too.'); } catch (err) { say(problemText(err)); }
+  } else if (id === 'install') { await askToInstall(); render(); }
+  else if (id === 'copyLink') {
+    try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('Link copied. Paste it in Safari.'); } catch { toast(`Type this in Safari: ${location.host}${location.pathname}`); }
   } else if (id === 'reload') location.reload();
   else if (id === 'in') {
     const job = pickedJob();
@@ -419,7 +454,22 @@ $app.addEventListener('input', (ev) => {
   if (ev.target.id === 'details') saveDraft({ details: ev.target.value, id: running()?.localId });
   else if (ev.target.id === 'newName' || ev.target.id === 'newAddress') saveDraft({ [ev.target.id]: ev.target.value });
 });
+async function logIn(form) {
+  const btn = form.querySelector('button');
+  const value = (id) => document.getElementById(id)?.value || '';
+  const [name, email, password] = [value('loginName').trim(), value('loginEmail').trim(), value('loginPassword')];
+  const err = document.getElementById('err');
+  if (S.newLogin && !name) { err.textContent = 'Type your name so the office knows whose hours these are.'; return; }
+  btn.disabled = true; err.textContent = '';
+  try {
+    if (S.newLogin) {
+      const { user } = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(user, { displayName: name });
+    } else await signInWithEmailAndPassword(auth, email, password);
+  } catch (e) { err.textContent = problemText(e); btn.disabled = false; }
+}
 $app.addEventListener('submit', async (ev) => {
+  if (ev.target.id === 'login') { ev.preventDefault(); logIn(ev.target); return; }
   if (ev.target.id !== 'join') return;
   ev.preventDefault();
   const btn = ev.target.querySelector('button');
@@ -434,5 +484,6 @@ document.getElementById('signOutBtn').addEventListener('click', () => {
 });
 window.addEventListener('online', render);
 window.addEventListener('offline', render);
+watchInstall(render);
 onAuthStateChanged(auth, listen);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((err) => console.warn(err));
