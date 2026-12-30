@@ -3,9 +3,7 @@ package com.example.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,9 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -30,23 +26,19 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,20 +55,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AiItemLookupResult
-import com.example.data.ConstructionCategories
 import com.example.data.PriceBookItemEntity
-import com.example.data.EstimateLineItemEntity
 import com.example.domain.EstimateCalculator
 import com.example.domain.ItemList
-import com.example.domain.OldPrices
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
 import java.util.Locale
 
 private enum class AddLineItemMode {
     PRICE_BOOK,
-    AI_FIND,
-    CUSTOM
+    AI_FIND
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,15 +72,8 @@ private enum class AddLineItemMode {
 fun AddLineItemBottomSheet(
     priceBook: List<PriceBookItemEntity>,
     onAddFromPriceBook: (item: PriceBookItemEntity, qty: Double) -> Unit,
-    onAddCustomItem: (
-        category: String,
-        itemName: String,
-        qty: Double,
-        unit: String,
-        unitCost: Double,
-        laborHours: Double,
-        alsoSaveToPriceBook: Boolean
-    ) -> Unit,
+    /** Opens a blank line, with what was searched for as its name. */
+    onTypeIn: (name: String) -> Unit,
     onDismiss: () -> Unit,
     onAiFind: (suspend (query: String, onProgress: (String) -> Unit) -> AiItemLookupResult)? = null,
     onAddAiItem: ((result: AiItemLookupResult, qty: Double, laborHours: Double, alsoSaveToPriceBook: Boolean) -> Unit)? = null,
@@ -102,7 +83,7 @@ fun AddLineItemBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedMode by remember {
         mutableStateOf(
-            if (priceBook.isNotEmpty()) AddLineItemMode.PRICE_BOOK else AddLineItemMode.CUSTOM
+            if (priceBook.isNotEmpty() || !aiFindEnabled) AddLineItemMode.PRICE_BOOK else AddLineItemMode.AI_FIND
         )
     }
 
@@ -114,29 +95,8 @@ fun AddLineItemBottomSheet(
     // AI Find: carries the Price Book search over when the user jumps to it
     var aiFindSeed by remember { mutableStateOf("") }
 
-    // Custom One-Off Mode State
-    var customName by remember { mutableStateOf("") }
-    var customCategory by remember { mutableStateOf(ConstructionCategories.ALL.first()) }
-    var customCategoryExpanded by remember { mutableStateOf(false) }
-    var customQtyText by remember { mutableStateOf("1") }
-    var customUnit by remember { mutableStateOf("each") }
-    var customUnitExpanded by remember { mutableStateOf(false) }
-    var customCostText by remember { mutableStateOf("") }
-    var customLaborText by remember { mutableStateOf("") }
-    var alsoSaveToPriceBook by remember { mutableStateOf(false) }
-
     val filteredPriceBook = remember(priceBook, pbSearchQuery) {
-        val q = pbSearchQuery.trim().lowercase(Locale.US)
-        if (q.isEmpty()) {
-            priceBook.take(40)
-        } else {
-            priceBook.filter { pb ->
-                pb.lowes_item_number.lowercase(Locale.US).contains(q) ||
-                    pb.itemName.lowercase(Locale.US).contains(q) ||
-                    pb.category.lowercase(Locale.US).contains(q) ||
-                    pb.displayBadge.lowercase(Locale.US).contains(q)
-            }.take(40)
-        }
+        priceBook.filter { priceBookMatches(it, pbSearchQuery) }.take(40)
     }
 
     ModalBottomSheet(
@@ -176,11 +136,11 @@ fun AddLineItemBottomSheet(
             }
 
             // Mode Switcher
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            if (aiFindEnabled) SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = selectedMode == AddLineItemMode.PRICE_BOOK,
                     onClick = { selectedMode = AddLineItemMode.PRICE_BOOK },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = if (aiFindEnabled) 3 else 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     modifier = Modifier.testTag("add_item_mode_pricebook")
                 ) {
                     Text(
@@ -189,34 +149,17 @@ fun AddLineItemBottomSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (aiFindEnabled) {
-                    SegmentedButton(
-                        selected = selectedMode == AddLineItemMode.AI_FIND,
-                        onClick = {
-                            aiFindSeed = pbSearchQuery.trim()
-                            selectedMode = AddLineItemMode.AI_FIND
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-                        modifier = Modifier.testTag("add_item_mode_ai_find")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.estimate_add_mode_ai_find),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
                 SegmentedButton(
-                    selected = selectedMode == AddLineItemMode.CUSTOM,
-                    onClick = { selectedMode = AddLineItemMode.CUSTOM },
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = if (aiFindEnabled) 2 else 1,
-                        count = if (aiFindEnabled) 3 else 2
-                    ),
-                    modifier = Modifier.testTag("add_item_mode_custom")
+                    selected = selectedMode == AddLineItemMode.AI_FIND,
+                    onClick = {
+                        aiFindSeed = pbSearchQuery.trim()
+                        selectedMode = AddLineItemMode.AI_FIND
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    modifier = Modifier.testTag("add_item_mode_ai_find")
                 ) {
                     Text(
-                        text = stringResource(R.string.estimate_add_mode_custom),
+                        text = stringResource(R.string.estimate_add_mode_ai_find),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -495,215 +438,11 @@ fun AddLineItemBottomSheet(
                     onFindList = onAiFindList,
                     priceBook = priceBook
                 )
-            } else {
-                // Custom One-Off Item Mode
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it },
-                        label = { Text("Item Name") },
-                        placeholder = { Text("e.g., 5-Gal All-Purpose Joint Compound") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("add_custom_item_name_input")
-                    )
-
-                    ExposedDropdownMenuBox(
-                        expanded = customCategoryExpanded,
-                        onExpandedChange = { customCategoryExpanded = it }
-                    ) {
-                        OutlinedTextField(
-                            value = customCategory,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Category") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customCategoryExpanded) },
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth()
-                                .testTag("add_custom_item_category_field")
-                        )
-                        ExposedDropdownMenu(
-                            expanded = customCategoryExpanded,
-                            onDismissRequest = { customCategoryExpanded = false }
-                        ) {
-                            ConstructionCategories.ALL.forEach { cat ->
-                                DropdownMenuItem(
-                                    text = { Text(cat) },
-                                    onClick = {
-                                        customCategory = cat
-                                        customCategoryExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customQtyText,
-                            onValueChange = { customQtyText = it },
-                            label = { Text("Quantity") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("add_custom_item_qty_input")
-                        )
-
-                        ExposedDropdownMenuBox(
-                            expanded = customUnitExpanded,
-                            onExpandedChange = { customUnitExpanded = it },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            OutlinedTextField(
-                                value = customUnit,
-                                onValueChange = { customUnit = it },
-                                label = { Text("Unit") },
-                                singleLine = true,
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customUnitExpanded) },
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryEditable)
-                                    .fillMaxWidth()
-                                    .testTag("add_custom_item_unit_input")
-                            )
-                            ExposedDropdownMenu(
-                                expanded = customUnitExpanded,
-                                onDismissRequest = { customUnitExpanded = false }
-                            ) {
-                                ConstructionCategories.UNITS.forEach { u ->
-                                    DropdownMenuItem(
-                                        text = { Text(u) },
-                                        onClick = {
-                                            customUnit = u
-                                            customUnitExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val noPrice = customName.isNotBlank() && OldPrices.missing(
-                            EstimateLineItemEntity(
-                                estimateId = 0, category = customCategory, itemName = customName, qty = 1.0, unit = customUnit, wastePct = 0.0,
-                                unitMaterialCost = customCostText.toDoubleOrNull() ?: 0.0, laborHours = customLaborText.toDoubleOrNull() ?: 0.0
-                            )
-                        ) != null
-                        OutlinedTextField(
-                            value = customCostText,
-                            onValueChange = { customCostText = it },
-                            label = { Text("Material Cost ($)") },
-                            supportingText = {
-                                if (noPrice) Text("No price yet, goes on at \$0", color = MaterialTheme.colorScheme.error) else Text("Per unit, before markup")
-                            },
-                            placeholder = { Text("0.00") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("add_custom_item_cost_input")
-                        )
-
-                        OutlinedTextField(
-                            value = customLaborText,
-                            onValueChange = { customLaborText = it },
-                            label = { Text("Labor Hours") },
-                            supportingText = { Text("Total for this line") },
-                            placeholder = { Text("0.0") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("add_custom_item_labor_input")
-                        )
-                    }
-
-                    // Optional Toggle: Also save to Company Price Book
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { alsoSaveToPriceBook = !alsoSaveToPriceBook }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.estimate_add_custom_save_to_pb),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                                Text(
-                                    text = "Saves material & unit price for future quotes across your crew",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = alsoSaveToPriceBook,
-                                onCheckedChange = { alsoSaveToPriceBook = it },
-                                modifier = Modifier.testTag("add_custom_save_pricebook_switch")
-                            )
-                        }
-                    }
-
-                    val parsedCustomQty = customQtyText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
-                    val canSubmitCustom = customName.trim().isNotBlank() && parsedCustomQty > 0.0
-
-                    Button(
-                        onClick = {
-                            if (!canSubmitCustom) return@Button
-                            onAddCustomItem(
-                                customCategory,
-                                customName.trim(),
-                                parsedCustomQty,
-                                customUnit.trim().ifBlank { "each" },
-                                customCostText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                                customLaborText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                                alsoSaveToPriceBook
-                            )
-                        },
-                        enabled = canSubmitCustom,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = MaterialTheme.shapes.medium,
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("add_custom_item_confirm_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.estimate_add_to_quote_cta),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
             }
+            TextButton(
+                onClick = { onTypeIn(pbSearchQuery.trim()) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_item_type_it_in")
+            ) { Text("Type it in myself") }
         }
     }
 }

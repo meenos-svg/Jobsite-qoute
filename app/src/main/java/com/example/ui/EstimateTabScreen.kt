@@ -232,6 +232,8 @@ fun EstimateTabScreen(
     var activeSection by remember { mutableStateOf(defaultSection) }
     var editingLineItem by remember { mutableStateOf<EstimateLineItemEntity?>(null) }
     var showAddLineDialog by remember { mutableStateOf(false) }
+    // The name to start a typed-in line with. Null while that page is closed
+    var typeIn by remember { mutableStateOf<String?>(null) }
     var pendingDuplicateAdd by remember { mutableStateOf<PendingDuplicateAdd?>(null) }
     val notDuplicatePairs by viewModel.notDuplicatePairs.collectAsState()
     val duplicateFlags = remember(state.lineItems, notDuplicatePairs) {
@@ -348,6 +350,7 @@ fun EstimateTabScreen(
     val listen = rememberVoiceTyping("Say the room and what it needs") { viewModel.notifyMessage(it) }
     val addMenu = buildList {
         add(QuoteMenuItem("Find one item", Icons.Default.Search, "estimate_add_item_button") { showAddLineDialog = true })
+        add(QuoteMenuItem("Type it in myself", Icons.Default.Edit, "quote_type_item_button") { typeIn = "" })
         add(QuoteMenuItem("Room by room, with pictures", Icons.Default.Checklist, "quote_walk_through_button") { showWalkThrough = true })
         add(QuoteMenuItem("From photos", Icons.Default.AddAPhoto, "quote_ai_estimate_button", enabled = !aiBusy) { showAiEstimateSheet = true })
         add(QuoteMenuItem("Scan a barcode", Icons.Default.QrCodeScanner, "quote_inline_scan_barcode_button") { viewModel.openBarcodeScanner(BarcodeScanDestination.ESTIMATE_PREFERRED) })
@@ -529,7 +532,7 @@ fun EstimateTabScreen(
                             ) { tool = QuoteTool.AI }
                         }
 
-                        if (!isSentLocked && (state.priceBookSync.state == PriceBookSyncState.NEEDS_REFRESH ||
+                        if (!isSentLocked && !(canEditDetails && toLookUp > 0) && (state.priceBookSync.state == PriceBookSyncState.NEEDS_REFRESH ||
                             (!state.priceBookSync.isOnline && state.priceBookSync.state != PriceBookSyncState.SYNCED))) item(key = "quote_price_book_problem") {
                             PriceBookSyncCompactBanner(sync = state.priceBookSync, onClick = onJumpToPriceBook)
                         }
@@ -1657,35 +1660,7 @@ fun EstimateTabScreen(
                 }
                 showAddLineDialog = false
             },
-            onAddCustomItem = { category, name, qty, unit, unitCost, laborHrs, alsoSaveToPriceBook ->
-                val addAsNew = {
-                    viewModel.addCustomLineItem(
-                        category = category,
-                        itemName = name,
-                        qty = qty,
-                        unit = unit,
-                        unitCost = unitCost,
-                        laborHours = laborHrs,
-                        alsoSaveToPriceBook = alsoSaveToPriceBook
-                    )
-                }
-                val duplicate = DuplicateLineItemChecker.findDuplicate(
-                    existing = state.lineItems,
-                    itemName = name,
-                    unit = unit
-                )
-                if (duplicate != null) {
-                    pendingDuplicateAdd = PendingDuplicateAdd(
-                        existing = duplicate,
-                        addQty = qty,
-                        addLaborHours = laborHrs,
-                        addAsNew = addAsNew
-                    )
-                } else {
-                    addAsNew()
-                }
-                showAddLineDialog = false
-            },
+            onTypeIn = { name -> showAddLineDialog = false; typeIn = name },
             onDismiss = { showAddLineDialog = false },
             onAiFind = { query, onProgress -> viewModel.findItemLowesFirst(query, onProgress) },
             onAiFindList = { entries, onProgress ->
@@ -1719,6 +1694,20 @@ fun EstimateTabScreen(
                 }
                 showAddLineDialog = false
             }
+        )
+    }
+
+    typeIn?.let { startName ->
+        TypeItemPage(
+            startName = startName,
+            priceBook = state.priceBook,
+            onAdd = { typed ->
+                val addAsNew = { viewModel.addTypedItem(typed) }
+                val duplicate = DuplicateLineItemChecker.findDuplicate(state.lineItems, typed.name, typed.unit, typed.itemNumber.ifBlank { null })
+                if (duplicate != null) pendingDuplicateAdd = PendingDuplicateAdd(duplicate, typed.qty, typed.laborHours, addAsNew) else addAsNew()
+                typeIn = null
+            },
+            onClose = { typeIn = null }
         )
     }
 

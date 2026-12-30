@@ -209,7 +209,7 @@ class EstimateScreenTest {
     fun everythingElseIsUnderAddOrTheDots() {
         start()
         rule.onNodeWithTag("quote_add_button").performClick()
-        listOf("estimate_add_item_button", "quote_walk_through_button", "quote_ai_estimate_button", "quote_inline_scan_barcode_button", "quote_inline_scan_receipt_button", "quote_import_material_pdf_button", "quote_use_template_button")
+        listOf("estimate_add_item_button", "quote_type_item_button", "quote_walk_through_button", "quote_ai_estimate_button", "quote_inline_scan_barcode_button", "quote_inline_scan_receipt_button", "quote_import_material_pdf_button", "quote_use_template_button")
             .forEach { rule.onNodeWithTag(it).assertExists() }
         popupPicture("add-menu")
         rule.onNodeWithTag("estimate_add_item_button").performClick()
@@ -421,6 +421,36 @@ class EstimateScreenTest {
         rule.onNodeWithTag("pricebook_search_input").performTextReplacement("Copper gutter")
         rule.onNodeWithTag("add_pricebook_item_button").performClick()
         rule.onNodeWithTag("pricebook_name_input").assertTextContains("Copper gutter")
+    }
+
+    @Test
+    fun anItemCanBeTypedInByHand() {
+        start()
+        // The Find button already says what needs looking up, so the Price Book note doesn't say it again
+        rule.onNodeWithTag("quote_look_up_all_button").assertExists()
+        gone("estimate_pricebook_sync_banner")
+        rule.onNodeWithTag("quote_add_button").performClick()
+        rule.onNodeWithText("Type it in myself").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("type_item_add").assertIsNotEnabled()
+        rule.onNodeWithTag("type_item_name").performTextInput("Vinyl plank flooring")
+        rule.onNodeWithTag("type_item_category").assertTextContains("Flooring")
+        rule.onNodeWithTag("type_item_qty").performTextInput("253")
+        rule.onNodeWithTag("type_item_unit").performTextReplacement("sq ft")
+        rule.onNodeWithTag("type_item_price").performTextInput("2.89")
+        rule.onNodeWithTag("type_item_labor").performTextInput("12")
+        rule.onNodeWithTag("type_item_waste").assertTextContains("10")
+        rule.onNodeWithTag("type_item_waste").performTextReplacement("12")
+        rule.onNodeWithTag("type_item_number").performTextInput("5551234")
+        popupPicture("type-item")
+        rule.onNodeWithTag("type_item_save").performScrollTo().performClick()
+        rule.onNodeWithTag("type_item_add").performScrollTo().performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.lineItems.size == 6 }
+        val line = vm.uiState.value.lineItems.first { it.itemName == "Vinyl plank flooring" }
+        assertEquals(listOf<Any?>("Flooring", 253.0, "sq ft", 12.0, 2.89, 12.0, "5551234"),
+            listOf(line.category, line.qty, line.unit, line.wastePct, line.unitMaterialCost, line.laborHours, line.matchedSkuCode))
+        assertEquals(true, vm.numberMarks.value["5551234"])
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.priceBook.any { it.lowes_item_number == "5551234" && it.unitCost == 2.89 } }
     }
 
     @Test

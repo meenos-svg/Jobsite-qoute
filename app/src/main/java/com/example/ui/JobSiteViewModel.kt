@@ -3583,35 +3583,29 @@ class JobSiteViewModel(
      * Appends a custom one-off line item to the active quote and optionally saves it into
      * the shared Company Price Book (Room + immediate Firestore sync).
      */
-    fun addCustomLineItem(
-        category: String,
-        itemName: String,
-        qty: Double,
-        unit: String,
-        unitCost: Double,
-        laborHours: Double,
-        alsoSaveToPriceBook: Boolean
-    ) {
+    fun addTypedItem(typed: TypedItem) {
         if (!requireAdminPermission("add scope line items")) return
         val current = uiState.value.activeEstimate ?: return
         if (isQuoteLocked(current.id)) return
-        val cleanName = itemName.trim()
+        val cleanName = typed.name.trim()
         if (cleanName.isBlank()) return
-        val cleanCategory = ConstructionCategories.normalizeCategory(category)
-        val cleanUnit = unit.trim().ifBlank { "each" }
-        val cleanQty = qty.takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
-        val cleanUnitCost = unitCost.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
-        val cleanLabor = laborHours.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
-        val wastePct = ConstructionCategories.defaultWastePct(cleanCategory, cleanUnit, cleanName)
+        val cleanCategory = ConstructionCategories.normalizeCategory(typed.category)
+        val cleanUnit = typed.unit.trim().ifBlank { "each" }
+        val cleanQty = typed.qty.takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
+        val cleanUnitCost = typed.unitCost.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+        val cleanLabor = typed.laborHours.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
         val actorName = resolveCurrentUserDisplayLabel()
         val actorUid = resolveCurrentActorUid()
 
         viewModelScope.launch {
             val priceBook = repository.getPriceBookSnapshot()
-            var linkedSku: String? = null
+            val number = PriceBookMatcher.itemNumberToSave(typed.itemNumber, null, priceBook)
+            // He typed the number himself, so it doesn't ask to be checked
+            if (number != null) repository.numberChecks.confirmFor(number, cleanName)
+            var linkedSku: String? = number
             var savedToBook = false
 
-            if (alsoSaveToPriceBook) {
+            if (typed.saveToPriceBook) {
                 val existingIds = priceBook
                     .map { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
                     .toSet()
@@ -3619,7 +3613,7 @@ class JobSiteViewModel(
                     it.itemName.equals(cleanName, ignoreCase = true) &&
                         it.unit.equals(cleanUnit, ignoreCase = true)
                 }
-                val itemId = existingExact?.lowes_item_number ?: PriceBookIdNormalizer.generateCustomId(
+                val itemId = number ?: existingExact?.lowes_item_number ?: PriceBookIdNormalizer.generateCustomId(
                     seed = "$cleanCategory|$cleanName",
                     existingIds = existingIds
                 )
@@ -3635,6 +3629,9 @@ class JobSiteViewModel(
                     sourceNote = "Added from Quote"
                 )
                 repository.upsertPriceBookItems(listOf(newPbItem))
+                // The same item saved before without a number takes this one, so it isn't in there twice
+                existingExact?.lowes_item_number?.takeIf { PriceBookIdNormalizer.isCustomId(it) && it != itemId }
+                    ?.let { repository.renumberPriceBookItems(mapOf(it to itemId)) }
                 runCatching {
                     cloudSyncCoordinator?.pushPriceBookItemsNow(listOf(newPbItem))
                 }.onFailure { err ->
@@ -3642,7 +3639,7 @@ class JobSiteViewModel(
                 }
                 linkedSku = itemId
                 savedToBook = true
-            } else if (cleanUnitCost <= 0.0) {
+            } else if (number == null && cleanUnitCost <= 0.0) {
                 val match = PriceBookMatcher.findBestMatch(cleanName, cleanCategory, priceBook = priceBook)
                 linkedSku = match?.lowes_item_number
             }
@@ -3656,7 +3653,7 @@ class JobSiteViewModel(
                     itemName = cleanName,
                     qty = cleanQty,
                     unit = cleanUnit,
-                    wastePct = wastePct,
+                    wastePct = typed.wastePct,
                     unitMaterialCost = cleanUnitCost,
                     laborHours = cleanLabor,
                     confidence = ConfidenceLevel.HIGH.wireValue,

@@ -404,12 +404,11 @@
 
     <!-- Estimate Quote: Explicit + Add Item & Non-Destructive AI Scope Modifier -->
     <string name="estimate_add_item_button">Add Item</string>
-    <string name="estimate_add_item_sheet_title">Add Line Item</string>
+    <string name="estimate_add_item_sheet_title">Find one item</string>
     <string name="estimate_add_mode_price_book">Price Book</string>
-    <string name="estimate_add_mode_custom">Custom</string>
-    <string name="estimate_add_mode_ai_find">AI Find</string>
+    <string name="estimate_add_mode_ai_find">Lowe\'s</string>
     <string name="estimate_add_pb_search_hint">Search Lowe\'s #, item name, or category</string>
-    <string name="estimate_add_pb_empty">No matching items in Company Price Book. Use AI Find to look it up at Lowe\'s, or Custom to type it in.</string>
+    <string name="estimate_add_pb_empty">That isn\'t in your Price Book.</string>
     <string name="estimate_add_custom_save_to_pb">Also save to Company Price Book</string>
     <string name="estimate_add_to_quote_cta">Add to Quote</string>
     <string name="estimate_inline_scan_barcode">Scan Barcode</string>
