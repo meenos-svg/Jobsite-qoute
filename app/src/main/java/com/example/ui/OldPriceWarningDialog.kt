@@ -21,6 +21,7 @@ fun OldPriceWarningDialog(
     missing: List<String>,
     old: List<String>,
     canRefresh: Boolean,
+    numbers: List<String> = emptyList(),
     onRefresh: () -> Unit,
     onSendAnyway: () -> Unit,
     onDismiss: () -> Unit
@@ -32,6 +33,8 @@ fun OldPriceWarningDialog(
         list(missing).takeIf { missing.isNotEmpty() },
         (if (missing.isEmpty()) oldShown else "Also need a fresh look:\n$oldShown").takeIf { old.isNotEmpty() },
         "These items add \$0 for materials until you price them.".takeIf { missing.isNotEmpty() },
+        ("Item numbers nobody has checked:\n" + list(numbers.take(5)) + (if (numbers.size > 5) "\n…and ${numbers.size - 5} more" else "") +
+            "\nTap an item on the quote to say its number is right or change it.").takeIf { numbers.isNotEmpty() },
         "Refreshing only looks up these. Check the total after, then send.".takeIf { canRefresh }
     ).joinToString("\n\n")
     AlertDialog(
@@ -41,6 +44,7 @@ fun OldPriceWarningDialog(
                 when {
                     missing.size == 1 -> "1 item is missing a price"
                     missing.isNotEmpty() -> "${missing.size} items are missing a price"
+                    old.isEmpty() -> if (numbers.size == 1) "1 item number to check" else "${numbers.size} item numbers to check"
                     old.size == 1 -> "1 price needs a look"
                     else -> "${old.size} prices need a look"
                 }

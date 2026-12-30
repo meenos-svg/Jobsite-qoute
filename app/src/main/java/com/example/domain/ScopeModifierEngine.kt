@@ -158,7 +158,7 @@ object ScopeModifierEngine {
                 qty = proposed.qty,
                 unit = resolvedUnit,
                 wastePct = resolvedWaste,
-                unitMaterialCost = match?.unitCost ?: 0.0,
+                unitMaterialCost = match?.takeUnless { UnitPrice.clash(resolvedUnit, it.unit) }?.unitCost ?: 0.0,
                 laborHours = resolvedLabor,
                 confidence = proposed.confidence,
                 needsVerification = proposed.needsVerification,

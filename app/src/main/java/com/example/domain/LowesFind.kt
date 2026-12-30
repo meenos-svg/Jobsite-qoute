@@ -27,7 +27,7 @@ data class LowesFind(
             ?.let { c -> c.firstOrNull { it.price > 0.0 } ?: c.first() }
 
     /** [sure], unless it's a door whose hand [itemName] doesn't settle. */
-    fun sureFor(itemName: String): LowesCandidate? = sure?.takeIf { DoorHand.fits(itemName, it.title) }
+    fun sureFor(itemName: String): LowesCandidate? = sure?.takeIf { DoorHand.fits(itemName, it.title) && !ProductKind.notTheSame(itemName, it.title) }
 
     /** Why there's no number to use, in plain words. */
     fun why(): String {
@@ -98,6 +98,13 @@ data class LowesFind(
 
         private fun pageId(url: String) = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
 
+        /** Numbers in an answer that look like an Item # but aren't: model numbers and the ones ending the web addresses. */
+        fun notItemNumbers(array: JSONArray?): Set<String> = (0 until (array?.length() ?: 0)).mapNotNull { array?.optJSONObject(it) }
+            .flatMap { listOf(pageId(it.optString("url")), it.optString("model_number")) }.map(PriceBookIdNormalizer::normalize).filter { it.isNotBlank() }.toSet()
+
+        /** True when [number] is only the one ending the web address [url]. */
+        fun isPageNumber(number: String, url: String): Boolean = url.isNotBlank() && PriceBookIdNormalizer.normalize(pageId(url)) == PriceBookIdNormalizer.normalize(number)
+
         /** The usable Lowe's products in an answer, one per Item #. What's left out goes in [rejected], with the reason. */
         fun products(array: JSONArray?, rejected: MutableList<String>, isConfirmed: (number: String, url: String) -> Boolean): List<LowesCandidate> {
             val candidates = mutableListOf<LowesCandidate>()
@@ -113,6 +120,7 @@ data class LowesFind(
                     url.isNotBlank() && !isLowes(url) -> rejected += "#$number is from another store"
                     // The long number at the end of a Lowe's address is easy to mistake for the Item #
                     pageId(url) == number -> rejected += "#$number is only the number in the web address"
+                    PriceBookIdNormalizer.normalize(o.optString("model_number")) == number -> rejected += "#$number is the model number"
                     candidates.none { PriceBookIdNormalizer.sameNumber(it.itemNumber, number) } -> candidates += LowesCandidate(
                         title = title,
                         itemNumber = number,
@@ -133,6 +141,7 @@ data class LowesFind(
             appendLine("The Item # is not the Model #, and not the number at the end of the web address. Several pages can share one Item #.")
             appendLine("List each product of the same size and kind in `products`. If you couldn't see its Item #, leave item_number empty. If no price is shown, use 0. Never guess either one.")
             if (DoorHand.isPrehung(itemName) && DoorHand.of(itemName) == null) appendLine("Left hand and right hand doors are different items: list both.")
+            if (ProductKind.isWetDrywall(itemName)) appendLine(ProductKind.WET_DRYWALL_HINT)
             appendLine("In `note`, say in one short sentence what you saw, including whether the pages opened.")
         }
     }

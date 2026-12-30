@@ -564,10 +564,11 @@ internal object GeminiByokRestClient {
                                 properties = mapOf(
                                     "title" to stringSchema("Product title on lowes.com"),
                                     "item_number" to stringSchema("The number after 'Item #'"),
+                                    "model_number" to stringSchema("The number after 'Model #', or empty string if it wasn't seen"),
                                     "price" to numberSchema("Price in USD for one unit, or 0 if no price was shown"),
                                     "url" to stringSchema("Address of the lowes.com product page")
                                 ),
-                                required = listOf("title", "item_number", "price", "url")
+                                required = listOf("title", "item_number", "model_number", "price", "url")
                             ),
                             description = "Only when asked for: Lowe's products that could be this material, best first"
                         )
@@ -587,10 +588,11 @@ internal object GeminiByokRestClient {
                     properties = mapOf(
                         "title" to stringSchema("Product title on lowes.com"),
                         "item_number" to stringSchema("The number after 'Item #' on the page, or empty string if it wasn't seen"),
+                        "model_number" to stringSchema("The number after 'Model #', or empty string if it wasn't seen"),
                         "price" to numberSchema("Price in USD shown for one, or 0 if no price was shown"),
                         "url" to stringSchema("Address of the lowes.com product page")
                     ),
-                    required = listOf("title", "item_number", "price", "url")
+                    required = listOf("title", "item_number", "model_number", "price", "url")
                 ),
                 description = "Matching Lowe's products, best first"
             ),

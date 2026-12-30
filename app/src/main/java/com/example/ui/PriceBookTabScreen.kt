@@ -75,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +104,7 @@ import com.example.data.ReceiptScanOutcome
 import com.example.data.StarterPriceBook
 import com.example.domain.EstimateCalculator
 import com.example.domain.LaborDefaults
+import com.example.domain.NumberCheck
 import com.example.domain.OldPrices
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
@@ -257,6 +259,7 @@ fun PriceBookTabScreen(
     val now = remember(state.priceBook) { System.currentTimeMillis() }
     val oldOnQuote = state.priceBookSync.oldOnQuote
     val isOnline = state.priceBookSync.isOnline
+    val numberMarks by viewModel.numberMarks.collectAsState()
     val lookingUp = state.priceLookupAiState as? AiTaskState.Loading
     val scanning = state.receiptScanAiState as? AiTaskState.Loading
 
@@ -377,7 +380,7 @@ fun PriceBookTabScreen(
         }
 
         items(filteredItems, key = { it.lowes_item_number }) { item ->
-            PriceBookItemRow(item = item, isStale = item.isStale(now), onOpen = { editingItem = item })
+            PriceBookItemRow(item = item, isStale = item.isStale(now), checkNumber = NumberCheck.unchecked(item, numberMarks), onOpen = { editingItem = item })
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
@@ -522,7 +525,7 @@ internal fun priceAge(item: PriceBookItemEntity, isStale: Boolean): String {
 }
 
 @Composable
-private fun PriceBookItemRow(item: PriceBookItemEntity, isStale: Boolean, onOpen: () -> Unit) {
+private fun PriceBookItemRow(item: PriceBookItemEntity, isStale: Boolean, checkNumber: Boolean, onOpen: () -> Unit) {
     Card(
         onClick = onOpen,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -541,6 +544,10 @@ private fun PriceBookItemRow(item: PriceBookItemEntity, isStale: Boolean, onOpen
                     Text(item.displayBadge, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     CopyItemNumber(item.lowes_item_number)
                 }
+                if (checkNumber) Text(
+                    "Check this item number", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("pricebook_check_number_${item.lowes_item_number}")
+                )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(EstimateCalculator.formatCurrency(item.unitCost), style = MonoNumberMedium)

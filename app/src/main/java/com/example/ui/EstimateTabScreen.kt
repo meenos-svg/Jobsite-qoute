@@ -137,6 +137,7 @@ import com.example.domain.CalculatedLineItem
 import com.example.domain.EstimateCalculator
 import com.example.domain.EstimateTemplateSummary
 import com.example.domain.OldPrices
+import com.example.domain.NumberCheck
 import com.example.domain.QuoteLookup
 import com.example.domain.addSaid
 import com.example.domain.StoreNumbers
@@ -243,6 +244,8 @@ fun EstimateTabScreen(
     val oldPriceDates = remember(state.lineItems, state.priceBook, googlePriceMarks) {
         OldPrices.datesOfOld(state.lineItems, state.priceBook, System.currentTimeMillis(), googlePriceMarks)
     }
+    val numberMarks by viewModel.numberMarks.collectAsState()
+    val uncheckedNumbers = remember(state.lineItems, state.priceBook, numberMarks) { NumberCheck.unchecked(state.lineItems, state.priceBook, numberMarks) }
     val toLookUp = remember(state.lineItems, state.priceBook, googlePriceMarks) {
         QuoteLookup.wanted(state.lineItems, state.priceBook, googlePriceMarks, System.currentTimeMillis()).size
     }
@@ -575,6 +578,10 @@ fun EstimateTabScreen(
                                     duplicateFlag = duplicateFlags[calcLine.item.id],
                                     priceNotFromLowes = notFromLowes[calcLine.item.id],
                                     oldPriceDate = oldPriceDates[calcLine.item.id],
+                                    checkNumber = uncheckedNumbers[calcLine.item.id],
+                                    onNumberWrong = { viewModel.itemNumberIsWrong(calcLine.item) },
+                                    onStillGood = { viewModel.priceStillGood(calcLine.item) },
+                                    onNumberRight = { viewModel.confirmItemNumber(calcLine.item) },
                                     googlePriceDate = GooglePrices.dateOf(calcLine.item, googlePriceMarks),
                                     onNotDuplicate = { others -> viewModel.markNotDuplicate(calcLine.item, others) },
                                     attachedPhotos = itemPhotos,
@@ -2192,6 +2199,10 @@ internal fun EditableLineItemCard(
     priceNotFromLowes: String? = null,
     oldPriceDate: Long? = null,
     googlePriceDate: Long? = null,
+    checkNumber: String? = null,
+    onNumberRight: () -> Unit = {},
+    onNumberWrong: () -> Unit = {},
+    onStillGood: () -> Unit = {},
     onNotDuplicate: (List<EstimateLineItemEntity>) -> Unit = {},
     attachedPhotos: List<ProjectPhotoEntity> = emptyList(),
     onAddPhoto: () -> Unit = {},
@@ -2204,12 +2215,17 @@ internal fun EditableLineItemCard(
 ) {
     val item = calcLine.item
     val noNumber = StoreNumbers.noNumberLabel(item)
+    val byFoot = com.example.domain.UnitPrice.measured(item.unit)
     var expanded by remember(item.id) { mutableStateOf(false) }
     var unitMenuExpanded by remember(item.id) { mutableStateOf(false) }
     var qtyText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.qty)) }
     var wasteText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.wastePct)) }
     var costText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.unitMaterialCost)) }
     var laborText by remember(item.id) { mutableStateOf(EstimateCalculator.formatDecimal(item.laborHours)) }
+
+    // The price it had when it was opened, to catch a gallon's price typed on a line priced by the sq ft
+    val openedAt = remember(item.id, item.unit) { item.unitMaterialCost }
+    fun wholePrice(price: Double) = com.example.domain.UnitPrice.looksWhole(price, item.unit, openedAt)
 
     // Keep text fields synchronized when external updates happen (e.g., Price Book refresh or detail dialog)
     LaunchedEffect(item.unitMaterialCost) {
@@ -2238,7 +2254,8 @@ internal fun EditableLineItemCard(
     }
 
     val facts = lineFacts(calcLine, noNumber, attachedPhotos.size, googlePriceDate.takeIf { oldPriceDate == null })
-    val needs = lineNeeds(item, duplicateFlag != null, oldPriceDate, priceNotFromLowes)
+    val needs = if (expanded) lineNeeds(item, duplicateFlag != null, null, null) // The open card says the rest just below
+        else lineNeeds(item, duplicateFlag != null, oldPriceDate, priceNotFromLowes, checkNumber != null)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2283,6 +2300,8 @@ internal fun EditableLineItemCard(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
+                    if (isAdmin && item.clientItemNumber != null) CheckNumberRow(item.clientItemNumber.orEmpty(), checkNumber, onNumberRight, onNumberWrong)
+
                     if (oldPriceDate != null) {
                         Text(
                             text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is from ${if (googlePriceDate != null) "Google, " else ""}${shortDate(oldPriceDate)}, more than 14 days ago. Check it again.",
@@ -2299,11 +2318,17 @@ internal fun EditableLineItemCard(
                         )
                     } else if (priceNotFromLowes != null) {
                         Text(
-                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. Put your store's price in Unit $ below.",
+                            text = "${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is not Lowe's price: $priceNotFromLowes. " +
+                                if (byFoot) "This line is priced by the ${item.unit}, so don't put a whole can, sheet or box price in Unit $." else "Put your store's price in Unit $ below.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("not_lowes_price_${item.id}")
                         )
+                    }
+                    if (isAdmin && item.unitMaterialCost > 0.0 && (oldPriceDate != null || googlePriceDate != null || priceNotFromLowes != null)) {
+                        OutlinedButton(onClick = onStillGood, modifier = Modifier.testTag("price_still_good_${item.id}")) {
+                            Text("${EstimateCalculator.formatCurrency(item.unitMaterialCost)} is still good")
+                        }
                     }
 
                     if (duplicateFlag != null) {
@@ -2448,7 +2473,7 @@ internal fun EditableLineItemCard(
                             value = costText,
                             onValueChange = { next ->
                                 costText = next
-                                next.toDoubleOrNull()?.let { c ->
+                                next.toDoubleOrNull()?.takeUnless(::wholePrice)?.let { c ->
                                     onUpdateNumbers(item.qty, item.wastePct, c, item.laborHours)
                                 }
                             },
@@ -2464,6 +2489,15 @@ internal fun EditableLineItemCard(
                                 }
                             },
                             modifier = Modifier.weight(0.95f)
+                        )
+                    }
+
+                    costText.toDoubleOrNull()?.takeIf { wholePrice(it) && it != item.unitMaterialCost }?.let { typed ->
+                        Text(
+                            text = "Not saved. ${EstimateCalculator.formatCurrency(typed)} for every ${item.unit} would be ${EstimateCalculator.formatCurrency(typed * item.qty)}. Type the price for one ${item.unit}. If that is the price, put it in Details.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("whole_price_${item.id}")
                         )
                     }
 

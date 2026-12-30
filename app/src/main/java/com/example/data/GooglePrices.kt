@@ -24,6 +24,13 @@ class GooglePrices(context: Context) {
         _marks.value = _marks.value + new
     }
 
+    /** Somebody checked this price, so it's theirs now. */
+    @Synchronized
+    fun remove(line: EstimateLineItemEntity) {
+        prefs.edit().remove(key(line)).apply()
+        _marks.value = _marks.value - key(line)
+    }
+
     @Synchronized
     fun clearAll() {
         prefs.edit().clear().apply()

@@ -23,7 +23,7 @@ object PriceBookMatcher {
         if (priceBook.isEmpty()) return null
 
         // 1. Direct lowes_item_number match
-        findByNumber(skuHint, priceBook)?.let { return it }
+        findByNumber(skuHint, priceBook)?.takeUnless { ProductKind.notTheSame(itemName, it.itemName) || (ProductKind.either(itemName) && !it.isCustomItemId && normalize(it.itemName) != normalize(itemName)) }?.let { return it }
 
         // 2. Exact normalized name match
         val normTarget = normalize(itemName)
@@ -31,6 +31,9 @@ object PriceBookMatcher {
         val candidates = priceBook.filter { DoorHand.mayMatch(itemName, it) }
         val sameName = candidates.filter { normalize(it.itemName) == normTarget }
         (sameName.firstOrNull { !it.isCustomItemId } ?: sameName.firstOrNull())?.let { return it }
+
+        // A name for two products ("Composite / Wood") is nobody's match but its own
+        if (ProductKind.either(itemName)) return null
 
         // 3. Substring containment for close product titles
         val targetTokens = tokenize(itemName)
@@ -42,6 +45,7 @@ object PriceBookMatcher {
         val normCat = category.trim().lowercase()
 
         for (candidate in candidates) {
+            if (ProductKind.notTheSame(itemName, candidate.itemName)) continue
             val candTokens = tokenize(candidate.itemName)
             if (candTokens.isEmpty()) continue
 

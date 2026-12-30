@@ -77,7 +77,7 @@ object EstimateTemplateApplier {
                 priceBook = priceBook
             )
             val resolvedCost = when {
-                pbMatch != null && pbMatch.unitCost > 0.0 -> pbMatch.unitCost
+                pbMatch != null && pbMatch.unitCost > 0.0 && !UnitPrice.clash(tpl.unit.ifBlank { "each" }, pbMatch.unit) -> pbMatch.unitCost
                 else -> tpl.unitMaterialCost.coerceAtLeast(0.0)
             }
             val resolvedId = pbMatch?.lowes_item_number ?: number

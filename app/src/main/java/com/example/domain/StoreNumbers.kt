@@ -86,11 +86,15 @@ object StoreNumbers {
      * Puts what the lookup found on a staged item. The number stays even when the price is missing or looks off; the
      * price then gets flagged for the contractor to check.
      */
-    fun apply(item: StagedScopeReviewItem, found: PriceLookupResult, priceBook: List<PriceBookItemEntity> = emptyList(), nowMs: Long = 0L): StagedScopeReviewItem {
+    fun apply(item: StagedScopeReviewItem, answer: PriceLookupResult, priceBook: List<PriceBookItemEntity> = emptyList(), nowMs: Long = 0L): StagedScopeReviewItem {
+        val found = if (UnitPrice.fits(answer.unitCost, item.unit, item.unitMaterialCost)) answer else answer.copy(unitCost = 0.0)
         // A number nothing ties to Lowe's waits for a tap
         val number = found.discoveredLowesItemNumber.ifBlank { null }
-            ?.takeUnless { n -> found.choices.any { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) && !it.confirmed } }
-        if (number == null && found.unitCost <= 0.0) return item.copy(lowesChoices = found.choices)
+            ?.takeUnless { n -> ProductKind.either(item.itemName) || found.choices.any { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) && !it.confirmed } }
+        // "Composite / Wood" is two products, so what was found is only offered
+        val left = found.discoveredLowesItemNumber.takeIf { n -> number == null && n.isNotBlank() && found.choices.none { PriceBookIdNormalizer.sameNumber(it.itemNumber, n) } }
+        val choices = listOfNotNull(left?.let { LowesCandidate(found.standardSpec.ifBlank { found.itemName }, it, found.unitCost, "", false) }) + found.choices
+        if (number == null && found.unitCost <= 0.0) return item.copy(lowesChoices = choices)
         val before = item.unitMaterialCost
         val note = when {
             found.unitCost <= 0.0 -> NO_STORE_PRICE
@@ -107,7 +111,7 @@ object StoreNumbers {
             matchedPriceBookName = null,
             needsVerification = item.needsVerification || note != null,
             verificationNote = listOfNotNull(item.verificationNote.ifBlank { null }, note).joinToString(" "),
-            lowesChoices = found.choices,
+            lowesChoices = choices,
             costBeforeLowes = before
         )
         return withBookPrice(item, updated, priceBook, nowMs)
@@ -133,7 +137,7 @@ object StoreNumbers {
 
     /** [found] with the Price Book's own price for its number while that's current, as nothing then needs checking. */
     private fun withBookPrice(before: StagedScopeReviewItem, found: StagedScopeReviewItem, priceBook: List<PriceBookItemEntity>, nowMs: Long): StagedScopeReviewItem {
-        val book = PriceBookMatcher.findByNumber(found.lowesItemNumber, priceBook)?.takeIf { !it.isStale(nowMs) && it.unitCost > 0.0 } ?: return found
+        val book = PriceBookMatcher.findByNumber(found.lowesItemNumber, priceBook)?.takeIf { !it.isStale(nowMs) && it.unitCost > 0.0 && !UnitPrice.clash(before.unit, it.unit) } ?: return found
         return found.copy(
             unitMaterialCost = book.unitCost,
             priceSource = ScopePriceSource.PRICE_BOOK,
@@ -239,8 +243,8 @@ object StoreNumbers {
     }
 
     /** The Price Book's own price for [number] while it's still current: it beats one off a web search, which may be another store's. */
-    fun currentPrice(number: String, priceBook: List<PriceBookItemEntity>, nowMs: Long): Double? =
-        PriceBookMatcher.findByNumber(number, priceBook)?.takeUnless { it.isStale(nowMs) }?.unitCost
+    fun currentPrice(number: String, unit: String, priceBook: List<PriceBookItemEntity>, nowMs: Long): Double? =
+        PriceBookMatcher.findByNumber(number, priceBook)?.takeUnless { it.isStale(nowMs) || UnitPrice.clash(unit, it.unit) }?.unitCost
 
     enum class PriceFrom { TYPED, PRICE_BOOK, SEARCH, BEFORE }
 
@@ -249,12 +253,14 @@ object StoreNumbers {
 
     /**
      * Puts the Lowe's item [found] on [line]: its name, its number and the best price there is. [typedPrice] is what the
-     * contractor saw at the store, so it beats the rest. Quantity, hours and notes stay as they are.
+     * contractor saw at the store, so it beats the rest. Quantity, hours and notes stay as they are. A line priced by the
+     * foot only gets the number: its name and price aren't the can's or the box's.
      */
     fun putOnLine(line: EstimateLineItemEntity, found: LowesCandidate, typedPrice: Double?, priceBook: List<PriceBookItemEntity>, nowMs: Long): PutOn {
         val inBook = PriceBookMatcher.findByNumber(found.itemNumber, priceBook)
-        val bookPrice = if (typedPrice != null) null else currentPrice(found.itemNumber, priceBook, nowMs)
-        val newPrice = typedPrice ?: if (bookPrice != null) 0.0 else found.price
+        val bookPrice = if (typedPrice != null) null else currentPrice(found.itemNumber, line.unit, priceBook, nowMs)
+        val byFoot = UnitPrice.measured(line.unit)
+        val newPrice = if (byFoot) 0.0 else typedPrice ?: if (bookPrice != null) 0.0 else found.price
         val ownId = PriceBookIdNormalizer.normalize(line.matchedSkuCode.orEmpty())
         val name = DoorHand.named(line.itemName, found.title)
         var number = inBook?.lowes_item_number ?: found.itemNumber
@@ -283,18 +289,18 @@ object StoreNumbers {
                 sourceNote = if (newPrice > 0.0) "Search: ${found.title}" else "Added from Quote • ${OldPrices.NO_LOWES_PRICE}"
             ))
         }
-        if (inBook != null && newPrice > 0.0 && save.none { it.lowes_item_number == inBook.lowes_item_number }) {
+        if (inBook != null && newPrice > 0.0 && !UnitPrice.clash(line.unit, inBook.unit) && save.none { it.lowes_item_number == inBook.lowes_item_number }) {
             save = save + inBook.copy(unitCost = newPrice, lastUpdated = nowMs, sourceNote = "Search: ${found.title}")
         }
-        if (typedPrice != null) save = save.map { if (it.lowes_item_number == number) it.copy(sourceNote = "Manual Entry") else it }
+        if (typedPrice != null && !byFoot) save = save.map { if (it.lowes_item_number == number) it.copy(sourceNote = "Manual Entry") else it }
         val from = when {
-            typedPrice != null -> PriceFrom.TYPED
+            typedPrice != null && !byFoot -> PriceFrom.TYPED
             bookPrice != null -> PriceFrom.PRICE_BOOK
             newPrice > 0.0 -> PriceFrom.SEARCH
             else -> PriceFrom.BEFORE
         }
-        val cost = bookPrice ?: newPrice.takeIf { it > 0.0 } ?: inBook?.unitCost?.takeIf { it > 0.0 } ?: line.unitMaterialCost
-        return PutOn(line.copy(itemName = storeName(line.itemName, found.title), matchedSkuCode = number, unitMaterialCost = cost), save, renumbered, from)
+        val cost = bookPrice ?: newPrice.takeIf { it > 0.0 } ?: inBook?.takeIf { it.unitCost > 0.0 && UnitPrice.canTake(line, it) }?.unitCost ?: line.unitMaterialCost
+        return PutOn(line.copy(itemName = if (byFoot) line.itemName else storeName(line.itemName, found.title), matchedSkuCode = number, unitMaterialCost = cost), save, renumbered, from)
     }
 
     /** What the store calls it. A door keeps the hand it had when the store's title doesn't say one. */
@@ -318,14 +324,15 @@ object StoreNumbers {
             val existing = inBook ?: own
             val id = inBook?.lowes_item_number ?: number.ifBlank { own?.lowes_item_number ?: askedId }
             if (id != askedId) renumbered[askedId] = id
-            val gotPrice = res.unitCost > 0.0
+            val unit = existing?.unit ?: res.unit.ifBlank { req?.unit ?: "each" }
+            val gotPrice = res.unitCost > 0.0 && UnitPrice.fits(res.unitCost, unit, existing?.unitCost ?: 0.0) && !UnitPrice.clash(unit, own?.unit ?: unit)
             // The number was found but not a price: keep the price it had, still marked old
             val cost = if (gotPrice) res.unitCost else existing?.unitCost ?: 0.0
             save[id] = PriceBookItemEntity(
                 lowes_item_number = id,
                 itemName = existing?.let { if (addedByApp(it)) productName(it.itemName) else it.itemName } ?: productName(name),
                 category = existing?.category ?: req?.category ?: "General",
-                unit = existing?.unit ?: res.unit.ifBlank { req?.unit ?: "each" },
+                unit = unit,
                 unitCost = cost,
                 defaultLaborHrs = existing?.defaultLaborHrs ?: res.defaultLaborHrs ?: 0.0,
                 lastUpdated = if (gotPrice) nowMs else existing?.lastUpdated ?: 0L,
