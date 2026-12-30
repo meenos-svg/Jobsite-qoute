@@ -284,7 +284,7 @@ object ProposalExporter {
                             csvEscape(i.clientItemNumber.orEmpty()),
                             line.billedQty.toString(),
                             csvEscape(i.unit),
-                            csvEscape(if (i.needsVerification) ClientNotes.forClient(i.verificationNote, "Subject to site verification") else "")
+                            csvEscape(if (ClientNotes.shows(i)) ClientNotes.forClient(i.verificationNote, "Subject to site verification") else "")
                         ).joinToString(",")
                     )
                 }
@@ -788,7 +788,7 @@ object ProposalExporter {
                 section.visibleLines.forEach { line ->
                     val item = line.item
                     val titleLines = wrapText(item.itemName, bodyPaint, ITEM_TITLE_WIDTH).take(2)
-                    val rowHeight = 5f + (titleLines.size + if (item.needsVerification) 1 else 0) * 11f
+                    val rowHeight = 5f + (titleLines.size + if (ClientNotes.shows(item)) 1 else 0) * 11f
                     ensureSpace(rowHeight + 6f)
 
                     var textY = y + 9f
@@ -796,7 +796,7 @@ object ProposalExporter {
                         canvas.drawText(t, MARGIN + 8f, textY, bodyPaint)
                         textY += 11f
                     }
-                    if (item.needsVerification) {
+                    if (ClientNotes.shows(item)) {
                         canvas.drawText("Subject to Site Verification", MARGIN + 8f, textY, mutedPaint)
                     }
                     canvas.drawText(

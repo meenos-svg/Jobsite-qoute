@@ -1661,7 +1661,7 @@ class GeminiAiService {
                 lineItems.map { it.itemName.trim() }.filter { it.isNotBlank() }.distinct().take(80)
                     .forEach { appendLine("- $it") }
             }
-            val verify = lineItems.filter { it.needsVerification }.map { it.verificationNote.ifBlank { "Confirm conditions on site" } }.distinct()
+            val verify = lineItems.filter(com.example.domain.ClientNotes::shows).map { com.example.domain.ClientNotes.forClient(it.verificationNote, "Confirm conditions on site") }.distinct()
             if (verify.isNotEmpty()) {
                 appendLine()
                 appendLine("Things to verify on site (put in assumptions_and_exclusions, without quantities):")

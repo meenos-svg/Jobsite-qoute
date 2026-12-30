@@ -16,7 +16,7 @@ import kotlin.math.ceil
  */
 object JobGaps {
     enum class Trade(val label: String) {
-        BATH("Bath"), KITCHEN("Kitchen"), PLUMBING("Plumbing"), TILE("Tile"), DRYWALL("Drywall"), PAINT("Painting"), OPENINGS("Doors and windows"), TRIM("Trim"),
+        BATH("Bath"), KITCHEN("Kitchen"), PLUMBING("Plumbing"), TILE("Tile"), FRAMING("Framing"), DRYWALL("Drywall"), PAINT("Painting"), OPENINGS("Doors and windows"), TRIM("Trim"),
         INSULATION("Insulation"), SIDING("Siding"), ROOF("Roof"), FENCE("Fence"), GUTTERS("Gutters"), CONCRETE("Concrete"), JOB("The whole job")
     }
 
@@ -107,6 +107,15 @@ object JobGaps {
     private val WINDOW = r("""\bwindows?\b""")
     private val OPENING_PART = r("""\b(trim|casings?|hardware|locksets?|handles?\w*|knobs?|levers?|hinges?|closers?|wells?|film|screens?|blinds?|shades?|jambs?|pans?|shims?|kits?|foam|tape|paint\w*|caulk|sealant|nails?|screws?|""" +
         """egress|cabinets?|garage|showers?|glass|stops?|sweeps?|weather\w*|thresholds?|flashing|drip|headers?|bucks?|storm|openings?|strike|mini|air conditioners?|cleaning)\b""")
+    /** Doors that come without a knob. Bifolds and sliders have their own pulls. */
+    private val OWN_HANDLE = r("""\b(bi-?folds?|sliders?|sliding|patio|pocket|barn|with (?:knob|lockset|handle)\w*)\b""")
+    private val DOOR_KNOB = r("""^(?!.*\b(?:cabinet|drawer|shower)\b).*\b(?:locksets?|handlesets?|knobs?|levers?|deadbolts?|door (?:hardware|handles?)|(?:passage|privacy|entry) (?:sets?|locks?))\b""")
+    private val STUDS = r("""\bstuds?\b|\b(?:frame|framing)\b.*\b(?:walls?|partitions?)\b|\bpartition walls?\b""")
+    private val STUDS_PART = r("""\b(steel|metal|finders?|nails?|screws?|shoes?|guards?|plates?|deck|insulation|drywall|anchors?|bolts?)\b""")
+    private val ON_CONCRETE = r("""\b(basements?|slab|garage|concrete (?:floors?|sub-?floors?))\b""")
+    private val FRAMING_NAILS = r("""^(?!.*\b(?:drywall|cabinet|brads?|finish\w*|roof\w*|siding|concrete|deck board)\b).*(?:\b(?:framing (?:nails?|screws?)|1[026]d|construction screws?|structural screws?)\b|""" +
+        """(?<![\d/.] ?)(?:2[- ]1/2|2\.5|3|3[- ]1/[248]|3\.25|3\.5)\s*-?\s*(?:in\b|").*\b(?:nails?|screws?)\b|\b(?:nails?|screws?)\b.*(?<![\d/.] ?)(?:2[- ]1/2|2\.5|3|3[- ]1/[248]|3\.25|3\.5)\s*-?\s*(?:in\b|"))""")
+    private val CONCRETE_ANCHORS = r("""\b(tapcons?|(?:concrete|masonry) (?:\w+ )?(?:screws?|anchors?|nails?)|wedge anchors?|sleeve anchors?|anchor bolts?|ramset|powder[- ]actuated|hammer drive)\b""")
     private val TRIM = r("""\b(crown|baseboards?|base ?trim|base ?mou?lding|casings?|chair rails?|wainscot\w*|bead ?board|mou?ldings?|quarter round|shoe mou?ld\w*|trim boards?|(?:door|window|wood|mdf|pine) trim)\b""")
     private val TRIM_PART = r("""\b(nails?|brads?|paint\w*|caulk|adhesive|glue|heaters?|corners?|tiles?|vinyl|exterior|siding|transition|t-?mou?ld\w*|cabinets?|counter\w*|drip|filler|frieze|pvc)\b""")
     private val INSULATION = r("""\b(insulation|insulate|batts?|blown[- ]in|cellulose)\b""")
@@ -250,6 +259,20 @@ object JobGaps {
             }
         }
 
+        // Framing
+        val studs = on(STUDS, STUDS_PART)
+        if (studs.isNotEmpty()) {
+            // Studs at 16 in, less the extra ones at corners and doors
+            val pieces = studs.filter { low(it.unit) !in AREA + LENGTH && r("""\bstuds?\b""") on it.itemName }.sumOf { it.qty }
+            val ft = (studs.filter { low(it.unit) in LENGTH }.sumOf { it.qty } + pieces * 0.8).takeIf { it > 0 } ?: 12.0
+            need(Trade.FRAMING, "framing-nails", FRAMING_NAILS, "3-in framing nails or screws (5-lb box)", "Fasteners", (pieces / 80.0).coerceAtLeast(1.0), "box", 30.0, 0.0, "Long enough to go through a 2x4 and hold. One box for about 80 studs.")
+            if (ON_CONCRETE on notes || names.any { ON_CONCRETE on it }) {
+                need(Trade.FRAMING, "treated-plate", r("""\b(pressure[- ]?treated|treated|pt)\b"""), "2x4x8 Pressure-treated bottom plate", "Framing", ft / 8.0, "board", 8.0, 0.2,
+                    "Wood sitting on concrete has to be treated. Figured for about ${Math.round(ft)} ft of wall from the studs on the quote, so set it to your wall.")
+                need(Trade.FRAMING, "concrete-anchors", CONCRETE_ANCHORS, "Concrete screws for the bottom plate, 1/4 x 2-3/4-in with bit (box)", "Fasteners", ft / 100.0, "box", 30.0, 1.0, "One about every 2 ft to hold the bottom plate to the slab.")
+            }
+        }
+
         // Drywall and paint
         val board = on(DRYWALL, DRYWALL_PART)
         if (board.isNotEmpty()) {
@@ -269,6 +292,12 @@ object JobGaps {
         // Doors and windows
         fun openings(what: Regex) = on(what, OPENING_PART).filter { low(it.unit) !in AREA + LENGTH }
         openings(DOOR).takeIf { it.isNotEmpty() }?.let { tearOut(Trade.OPENINGS, "doors", "Tear out old doors", count(it), "each", 0.75) }
+        openings(DOOR).filterNot { OWN_HANDLE on it.itemName }.takeIf { it.isNotEmpty() }?.let { doors ->
+            val outside = r("""\b(exterior|entry|front|steel|fiberglass)\b""")
+            val (entry, inside) = doors.partition { outside on it.itemName }
+            if (inside.isNotEmpty()) need(Trade.OPENINGS, "knobs", DOOR_KNOB, "Interior door knob, passage or privacy", "Hardware", count(inside), "each", 25.0, 0.5, "One for each door. Bedrooms and baths take the kind that locks.")
+            if (entry.isNotEmpty()) need(Trade.OPENINGS, "entry-sets", DOOR_KNOB, "Entry door lockset with deadbolt", "Hardware", count(entry), "each", 110.0, 1.0, "One for each outside door.")
+        }
         openings(WINDOW).takeIf { it.isNotEmpty() }?.let { tearOut(Trade.OPENINGS, "windows", "Tear out old windows", count(it), "each", 1.0) }
 
         // Trim

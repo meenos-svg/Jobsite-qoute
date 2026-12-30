@@ -398,7 +398,7 @@ fun ClientProposalDocumentCard(
                                             style = MonoNumberSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (i.needsVerification) {
+                                        if (ClientNotes.shows(i)) {
                                             Text(
                                                 text = "Subject to site verification",
                                                 style = MaterialTheme.typography.bodySmall,
