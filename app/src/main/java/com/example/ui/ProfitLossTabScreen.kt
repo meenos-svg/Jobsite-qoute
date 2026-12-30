@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.Schedule
@@ -220,6 +221,21 @@ fun ProfitLossTabScreen(
                 Icons.Default.EmojiEvents, "Win rate",
                 winRate.closeRatePct?.let { "You win $it% of the quotes that get an answer" } ?: "No quotes won or lost yet", "pnl_row_win_rate"
             ) { WinRateCard(summary = winRate) }
+        }
+        val clients = state.clientsSummary
+        if (clients.totalClients > 0) item(key = "pnl_row_clients") {
+            FoldRow(
+                Icons.Default.Groups, "Clients",
+                "${clients.totalClients} saved, ${clients.recurringClientsCount} with more than one job", "pnl_row_clients"
+            ) {
+                Text("Won from saved clients, all time: ${EstimateCalculator.formatCurrency(clients.totalLifetimeValue)}", style = MaterialTheme.typography.titleSmall)
+                clients.profiles.filter { it.lifetimeValue.signum() > 0 }.sortedByDescending { it.lifetimeValue }.take(5).forEach {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(it.client.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(EstimateCalculator.formatCurrency(it.lifetimeValue), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
         }
         item(key = "pnl_row_target") {
             val under = summary.displayLowMarginCount
