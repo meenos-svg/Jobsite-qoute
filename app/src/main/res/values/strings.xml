@@ -37,13 +37,8 @@
     <string name="estimate_rates_markups_tax_title">Rates, Markups &amp; Tax</string>
 
     <!-- Tab 2: Price Book -->
-    <string name="pricebook_title">Company Price Book</string>
-    <string name="pricebook_search_hint">Search Lowe\'s Item #, name, or category…</string>
-    <string name="pricebook_batch_refresh">Prices on open quote are current</string>
-    <string name="pricebook_scan_receipt">Scan Receipt / Pro Quote</string>
-    <string name="pricebook_export_json">Export JSON</string>
-    <string name="pricebook_import_json">Import JSON</string>
-    <string name="pricebook_add_item">Add Item</string>
+    <string name="pricebook_search_hint">Name or item number</string>
+    <string name="pricebook_add_item">Add</string>
 
     <!-- Tab 3: Client Proposal -->
     <string name="proposal_title">Client Proposal</string>
@@ -119,7 +114,6 @@
     <string name="scanner_permission_title">Camera Access Needed</string>
     <string name="scanner_permission_body">Allow camera access to scan product barcodes and QR labels directly into your Price Book or estimate.</string>
     <string name="scanner_permission_grant">Allow Camera</string>
-    <string name="pricebook_scan_barcode">Scan Barcode / QR Label</string>
     <string name="estimate_scan_label">Scan Label</string>
     <string name="barcode_lookup_online">Look Up Product &amp; Price</string>
     <string name="barcode_add_to_estimate">Add to Estimate</string>
@@ -128,8 +122,6 @@
 
     <!-- Price Book CSV Import -->
     <string name="pricebook_csv_import">CSV Import</string>
-    <string name="pricebook_csv_export">Export CSV</string>
-    <string name="pricebook_csv_template">CSV Template</string>
     <string name="pricebook_csv_modal_title">Import Price Book CSV</string>
     <string name="pricebook_csv_review_title">Review CSV Import</string>
     <string name="pricebook_csv_upload_tab">Upload File</string>
@@ -364,16 +356,15 @@
     <string name="pnl_overhead_snapshot_saved_badge">Cloud Snapshot</string>
 
     <!-- Company Price Book Info Guide -->
-    <string name="pricebook_info_cd">Learn how the Company Price Book works</string>
     <string name="pricebook_info_eyebrow">PRICE BOOK FIELD GUIDE</string>
     <string name="pricebook_info_title">How Company Price Book Works</string>
     <string name="pricebook_info_offline_title">Shared Offline Catalog &amp; Live Sync</string>
     <string name="pricebook_info_offline_body">Every saved material is stored in your shared company cloud catalog and cached right on your phone. Building quotes from saved Price Book items works completely offline with zero signal and uses zero AI tokens.</string>
     <string name="pricebook_info_refresh_title">Old prices</string>
-    <string name="pricebook_info_refresh_body">A price is good for 14 days. The app only looks up prices a quote needs: when you send a draft with old prices, when you bring back a stale quote, or when you tap Refresh here for the open quote. Nothing gets looked up on its own, so it doesn\'t eat your AI use.</string>
+    <string name="pricebook_info_refresh_body">A price is good for 14 days. The app only looks up prices a quote needs: when you send a draft with old prices, when you bring back a stale quote, or when you tap Update old prices. Nothing gets looked up on its own, so it doesn\'t eat your AI use.</string>
     <string name="pricebook_info_refresh_tip">Prices still inside their 14 days are never looked up again.</string>
     <string name="pricebook_info_adding_title">Adding &amp; Updating Items</string>
-    <string name="pricebook_info_adding_body">Keep your catalog stocked right from the supply aisle, jobsite, or office using four quick tools:</string>
+    <string name="pricebook_info_adding_body">Tap Add to type one in. The rest are behind the three dots:</string>
     <string name="pricebook_info_backups_title">Backups (CSV Export &amp; JSON)</string>
     <string name="pricebook_info_backups_body">Export your catalog as a CSV spreadsheet to review or share in Excel/Sheets, or export a full JSON backup to safely save and restore your entire Company Price Book anytime.</string>
 
@@ -407,7 +398,6 @@
 
     <!-- Batch Price Refresh Controls & Summary -->
     <string name="pricebook_batch_stop">Stop</string>
-    <string name="pricebook_batch_stop_cd">Stop batch price refresh</string>
     <string name="pricebook_batch_dialog_title_complete">Price Refresh Complete</string>
     <string name="pricebook_batch_dialog_title_stopped">Price Refresh Stopped</string>
     <string name="pricebook_batch_skipped_header">Skipped / Failed Items</string>
