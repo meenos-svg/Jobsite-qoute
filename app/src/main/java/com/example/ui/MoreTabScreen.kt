@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timer
@@ -50,6 +51,8 @@ internal fun MoreTabScreen(
     onOpenDailyLog: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAccount: () -> Unit,
+    lastBackupMs: Long = 0L,
+    onOpenBackup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).testTag("more_tab_screen")) {
@@ -66,6 +69,7 @@ internal fun MoreTabScreen(
         MoreRow(Icons.Default.Schedule, if (isAdmin) "Worker hours" else "My hours", if (isAdmin) "Who's on the clock now, and hours by week" else "Your hours by day and week", "more_worker_hours", onClick = onOpenWorkerHours)
         MoreRow(Icons.AutoMirrored.Filled.Assignment, "Daily log", "Today's jobs, or the whole week", "more_daily_log", onClick = onOpenDailyLog)
         MoreRow(Icons.Default.Settings, "Business settings", "Name, logo, phone, licenses and team", "more_settings", onClick = onOpenSettings)
+        if (isAdmin) MoreRow(Icons.Default.Save, "Back up everything", lastBackupLabel(lastBackupMs), "more_backup", onClick = onOpenBackup)
         MoreRow(
             Icons.Default.AccountCircle, "Account and syncing",
             when (cloudStatus) {

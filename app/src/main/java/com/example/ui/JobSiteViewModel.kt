@@ -7583,6 +7583,55 @@ class JobSiteViewModel(
         }
     }
 
+    private val _backup = MutableStateFlow<BackupState>(BackupState.Ready)
+    val backup: StateFlow<BackupState> = _backup.asStateFlow()
+    private var backupJob: Job? = null
+    val lastBackupMs: Long get() = repository.backupHistory.lastMs
+    val lastBackupFolder: String get() = repository.backupHistory.lastFolder
+
+    /** [folder] = straight into a folder, such as a hard drive. Otherwise [to] is one zip file. */
+    fun startBackup(to: Uri, folder: Boolean) {
+        if (!requireAdminPermission("back up the company's records") || backupJob?.isActive == true) return
+        _backup.value = BackupState.Working(0, 0)
+        backupJob = viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            try {
+                val sync = cloudSyncStateFlow.value
+                val warnings = mutableListOf<String>()
+                if (cloudSyncCoordinator != null && sync.status != com.example.data.CloudSyncStatus.SYNCED) {
+                    warnings += "The phone wasn't done syncing, so the newest changes from other phones may not be here."
+                }
+                val punches = if (cloudSyncRepository == null || companyId.isNullOrBlank()) sync.clockPunches
+                else cloudSyncRepository.fetchAllClockPunches(companyId) ?: sync.clockPunches.also {
+                    warnings += "The full list of clock-in locations couldn't be reached. Only the latest ones may be here."
+                }
+                val data = repository.backupData().copy(punches = punches, financials = sync.financialRecords, team = sync.teamMembers)
+                val result = withContext(Dispatchers.IO) {
+                    (if (folder) repository.openBackupFolder(to) else repository.openBackupZip(to)).use { sink ->
+                        com.example.data.BackupWriter(repository::copyDatabase).write(data, sink, now, warnings) { done, total ->
+                            _backup.value = BackupState.Working(done, total)
+                        }
+                    }
+                }
+                repository.backupHistory.lastMs = now
+                if (folder) repository.backupHistory.lastFolder = to.toString()
+                _backup.value = BackupState.Done(result, folder)
+            } catch (e: Exception) {
+                if (!folder) withContext(NonCancellable + Dispatchers.IO) { repository.deleteUnfinishedZip(to) }
+                if (e is CancellationException) {
+                    _backup.value = BackupState.Ready
+                    throw e
+                }
+                Log.w("JobBackup", "Backup stopped", e)
+                _backup.value = BackupState.Failed(folder, e.message.orEmpty())
+            }
+        }
+    }
+
+    fun stopBackup() { backupJob?.cancel() }
+
+    fun clearBackupResult() { if (backupJob?.isActive != true) _backup.value = BackupState.Ready }
+
     fun notifyMessage(message: String) {
         _snackbarEvents.tryEmit(message)
     }

@@ -43,6 +43,7 @@ object InvoicePdfExporter {
         } finally {
             doc.close()
         }
+        com.example.data.SentCopies.keep(context, estimate.id, "Invoice ${invoice.options.invoiceNumber}", file)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val company = settings.contractorCompany.ifBlank { "JobSite Quote" }
         val job = estimate.projectTitle.ifBlank { estimate.jobAddress.ifBlank { "your project" } }
