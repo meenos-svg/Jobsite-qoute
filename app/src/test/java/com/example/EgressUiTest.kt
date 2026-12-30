@@ -52,7 +52,7 @@ class EgressUiTest {
     fun askedBeforeSending() {
         val did = mutableListOf<String>()
         rule.setContent { JobSiteQuoteTheme { LaborCheckDialog("Bedroom", labor, showMoney = true, onSetCrewCost = {}, onSend = {}, onGoBack = {}, fit = com.example.ui.FitActions(onRemove = {}, onKeep = { did += it }, onNotDuplicate = { _, _ -> }), onSeeEgress = { did += "see" }) } }
-        rule.onNodeWithText("15 things aren't on this quote", substring = true).assertExists()
+        rule.onNodeWithText("14 things aren't on this quote", substring = true).assertExists()
         picture("egress-before-sending")
         rule.onNodeWithTag("see_egress").performScrollTo().performClick()
         rule.onNodeWithTag("keep_egress").performScrollTo().performClick()
@@ -78,9 +78,10 @@ class EgressUiTest {
         picture("egress-change")
         rule.onNodeWithTag("egress_block").performClick()
         rule.onNodeWithTag("egress_cutter").performClick()
+        rule.onNodeWithTag("egress_ladder").performScrollTo().performClick()
         rule.onNodeWithTag("egress_days_1").performScrollTo().performClick()
         rule.onNodeWithTag("egress_dig").performScrollTo().performTextReplacement("600")
         rule.onNodeWithTag("egress_save").performClick()
-        assertEquals(EgressPlan(block = true, cutterHired = true, digPrice = 600.0, digDays = 1.0), saved)
+        assertEquals(EgressPlan(block = true, cutterHired = true, digPrice = 600.0, digDays = 1.0, stepsBuiltIn = false), saved)
     }
 }

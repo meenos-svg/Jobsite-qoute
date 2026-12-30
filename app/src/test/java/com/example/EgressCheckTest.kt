@@ -34,16 +34,16 @@ class EgressCheckTest {
 
     @Test fun hisQuoteGetsEverythingTheEgressNeeds() {
         val r = check(bedroom)
-        listOf("Excavator", "Dirt", "gravel", "drain", "header", "treated", "Flashing", "sealant", "anchors", "trim", "Topsoil", "permit", "cover", "Ladder", "saw")
+        listOf("Excavator", "Dirt", "gravel", "drain", "header", "treated", "Flashing", "sealant", "anchors", "trim", "Topsoil", "permit", "cover", "saw")
             .forEach { assertEquals(it, 1, r.adds(it).size) }
-        assertEquals(15, r.additions.size)
+        assertEquals(14, r.additions.size)
         // Two days: one to dig, one to backfill and tamp
         assertEquals(Triple(2.0, "day", 1500.0), r.adds("Excavator").single().let { Triple(it.qty, it.unit, it.unitMaterialCost) })
         assertEquals(1.0, check(bedroom, plan = EgressPlan(digDays = 1.0)).adds("Excavator").single().qty, 0.0)
         assertEquals(5.0, r.adds("gravel").single().qty, 0.0)
         // It has the window and the well already; only the hours are short: 6 + 4 + 12 to cut a poured wall
         assertEquals(16.0 to 22.0, r.updates.single().let { it.oldLaborHours to it.newLaborHours })
-        assertTrue(r.warnings.any { it.contains("poured wall and a well 60 in deep") })
+        assertTrue(r.warnings.any { it.contains("solid concrete foundation wall and a well 60 in deep") })
     }
 
     @Test fun addingThemLeavesNothingForAnyCheckToAsk() {
@@ -57,8 +57,21 @@ class EgressCheckTest {
         assertEquals(emptyList<String>(), FitCheck.check(after, "Adding a bedroom", "Basement bedroom", 1).odd.map { it.line.itemName })
         assertEquals(emptySet<Long>(), DuplicateLineItemChecker.flags(after).keys)
         val egress = after.filter { it.id == his.id } + new
-        assertEquals(36.95, egress.sumOf { it.laborHours }, 0.01)
-        assertEquals(6706.0, egress.sumOf { it.unitMaterialCost * it.qty }, 0.01)
+        assertEquals(36.45, egress.sumOf { it.laborHours }, 0.01)
+        assertEquals(6606.0, egress.sumOf { it.unitMaterialCost * it.qty }, 0.01)
+    }
+
+    @Test fun plasticWellsWithStepsNeedNoLadder() {
+        val well = line("Plastic egress window well with built-in steps", cost = 1700.0, hours = 4.0)
+        val r = check(listOf(line("Egress casement window", cost = 900.0, hours = 20.0), well))
+        assertTrue(r.adds("Ladder").isEmpty() && r.adds("Egress well, plastic").isEmpty())
+        val none = check(listOf(line("Egress casement window", cost = 900.0, hours = 20.0)))
+        assertEquals(1700.0, none.adds("Egress well, plastic").single().unitMaterialCost, 0.0)
+        assertTrue(none.adds("Ladder").isEmpty())
+        // A steel well has no steps, so a deep one needs a ladder and a shallow one doesn't
+        val steel = listOf(his, line("Steel egress well", cost = 1000.0, hours = 4.0))
+        assertEquals(1, check(steel).adds("Ladder").size)
+        assertTrue(check(steel, "Egress well 40 in deep").adds("Ladder").isEmpty())
     }
 
     @Test fun halfDaysBillAsHalfDays() {
@@ -73,7 +86,6 @@ class EgressCheckTest {
     @Test fun wallOpeningAndDrainChangeTheWork() {
         val block = check(listOf(his), "Egress in a block wall, 40 in deep")
         assertEquals(18.0, block.updates.single().newLaborHours, 0.0)
-        assertTrue(block.adds("Ladder").isEmpty())
         val there = check(listOf(his), plan = EgressPlan(newOpening = false))
         assertTrue(there.adds("saw").isEmpty() && there.adds("header").isEmpty() && there.updates.isEmpty())
         val hired = check(listOf(his), plan = EgressPlan(cutterHired = true))
@@ -114,10 +126,10 @@ class EgressCheckTest {
 
     @Test fun itsRightStopsTheAskingAndPlansSurviveSaving() {
         val r = check(bedroom)
-        assertEquals(15, EgressChecker.gap(r, 1, emptySet())!!.missing.size)
+        assertEquals(14, EgressChecker.gap(r, 1, emptySet())!!.missing.size)
         assertNull(EgressChecker.gap(r, 1, setOf(EgressChecker.gapKey(1))))
         assertNotNull(EgressChecker.gap(r, 2, setOf(EgressChecker.gapKey(1))))
-        val plan = EgressPlan(2, true, false, 48, 50, 40, 42, false, true, 600.0, 1.5, 30, 42)
+        val plan = EgressPlan(2, true, false, 48, 50, 40, 42, false, true, 600.0, 1.5, 30, 42, false)
         assertEquals(plan, EgressPlan.parse(plan.encode()))
     }
 

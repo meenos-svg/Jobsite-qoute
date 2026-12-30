@@ -9,7 +9,7 @@ import kotlin.math.ceil
 /** The basement egress windows on a job. [EgressChecker] works out everything they need besides the window itself. */
 data class EgressPlan(
     val count: Int = 1,
-    /** Block wall; false = poured concrete, which takes longer to cut. */
+    /** The house's foundation wall that gets cut is block; false = solid concrete, which takes longer. */
     val block: Boolean = false,
     /** False when there's already a hole the right size, so nothing gets cut. */
     val newOpening: Boolean = true,
@@ -31,16 +31,18 @@ data class EgressPlan(
     /** Window size when the quote gives it; 0 = not known. */
     val windowWidthIn: Int = 0,
     val windowHeightIn: Int = 0,
+    /** Phillip's plastic wells have steps built in (29 Dec 2026), so there's no ladder to buy. */
+    val stepsBuiltIn: Boolean = true,
     val fromQuote: Boolean = false,
     /** What the quote didn't say, so the numbers above are guesses. */
     val guessed: List<String> = emptyList()
 ) {
     val isUsable: Boolean get() = count in 1..20 && depthIn in 12..144 && wellWidthIn in 12..144 && wellOutIn in 12..96 && digPrice.isFinite() && digPrice >= 0.0 && digDays in 0.5..20.0 && digDays * 2 % 1.0 == 0.0
 
-    fun summary(): String = "$count egress window${if (count == 1) "" else "s"}, ${if (block) "block" else "poured"} wall, well $wellWidthIn in wide, $wellOutIn in out and $depthIn in deep" +
+    fun summary(): String = "$count egress window${if (count == 1) "" else "s"}, cutting a ${if (block) "block" else "solid concrete"} foundation wall, well $wellWidthIn in wide, $wellOutIn in out and $depthIn in deep" +
         (if (!newOpening) ", opening already there" else if (cutterHired) ", hired concrete cutter" else "") + (if (footingDrain) ", drains to the footing drain" else ", drains into gravel") + "."
 
-    fun encode(): String = listOf("egress", count, block, newOpening, depthIn, wellWidthIn, wellOutIn, sillIn, footingDrain, cutterHired, digPrice, windowWidthIn, windowHeightIn, digDays).joinToString("|")
+    fun encode(): String = listOf("egress", count, block, newOpening, depthIn, wellWidthIn, wellOutIn, sillIn, footingDrain, cutterHired, digPrice, windowWidthIn, windowHeightIn, digDays, stepsBuiltIn).joinToString("|")
 
     companion object {
         /** What Phillip's excavator charges for a day, laborer included, and his 2 days for a standard egress (29 Dec 2026): better over than short. */
@@ -52,14 +54,14 @@ data class EgressPlan(
             if (p.size < 13 || p[0] != "egress") return null
             fun int(i: Int) = p[i].toIntOrNull()
             return EgressPlan(int(1) ?: return null, p[2] == "true", p[3] == "true", int(4) ?: return null, int(5) ?: return null, int(6) ?: return null, int(7) ?: 0,
-                p[8] == "true", p[9] == "true", p[10].toDoubleOrNull() ?: DIG_PRICE, p.getOrNull(13)?.toDoubleOrNull() ?: DIG_DAYS, int(11) ?: 0, int(12) ?: 0).takeIf { it.isUsable }
+                p[8] == "true", p[9] == "true", p[10].toDoubleOrNull() ?: DIG_PRICE, p.getOrNull(13)?.toDoubleOrNull() ?: DIG_DAYS, int(11) ?: 0, int(12) ?: 0, p.getOrNull(14) != "false").takeIf { it.isUsable }
         }
     }
 }
 
 object EgressPlanReader {
     private fun r(s: String) = Regex(s)
-    private val ACCESSORY = r("""\b(covers?|ladders?|steps|liner|grates?|gravel|stone|drain\w*|permit|sealant|caulk|flashing|foam|trim|casing|buck|header|lintel|anchors?|topsoil|dirt|excavat\w*|dig\w*|saw|cut\w*|blinds?|curtains?|clean\w*|screen)\b""")
+    private val ACCESSORY = r("""(?<!with )(?<!built-in )\b(covers?|ladders?|steps|liner|grates?|gravel|stone|drain\w*|permit|sealant|caulk|flashing|foam|trim|casing|buck|header|lintel|anchors?|topsoil|dirt|excavat\w*|dig\w*|saw|cut\w*|blinds?|curtains?|clean\w*|screen)\b""")
     private val EGRESS = r("""\b(egress(?! (?:door|stairs?|lights?|lighting|path))|escape window)\b""")
     private val WELL = r("""\b(?:window|egress) wells?\b""")
     private val NOT_THIS_JOB = r("""\b(no|not|isn't|doesn't|without|already|existing|has|have|meets?)\b""")
@@ -101,8 +103,9 @@ object EgressPlanReader {
             footingDrain = !r("""\bno (?:footing |foundation )?drain""").containsMatchIn(everything),
             digPrice = digPrice,
             windowWidthIn = size?.groupValues?.get(1)?.toIntOrNull() ?: 0, windowHeightIn = size?.groupValues?.get(2)?.toIntOrNull() ?: 0,
+            stepsBuiltIn = lines.none { isWell(it) && r("""\b(steel|metal|galvanized|corrugated)\b""").containsMatchIn(low(it.itemName)) },
             fromQuote = true,
-            guessed = listOfNotNull("a poured wall".takeIf { !block && !poured }, "a well 60 in deep".takeIf { depth == null })
+            guessed = listOfNotNull("a solid concrete foundation wall".takeIf { !block && !poured }, "a well 60 in deep".takeIf { depth == null })
         )
     }
 }
@@ -196,7 +199,7 @@ object EgressChecker {
         val hasWell = units.any { EgressPlanReader.isWell(it) }
         val cutting = r("""\b(cut\w*|saw\w*|core|break\w* out)\b""")
         val cutHours = if (plan.block) Rules.CUT_HOURS_BLOCK else Rules.CUT_HOURS_POURED
-        val wall = if (plan.block) "block" else "poured"
+        val wall = if (plan.block) "block foundation" else "solid concrete foundation"
         val cutLine = parts.any { cutting.containsMatchIn(name(it)) && r("""\b(egress|openings?|foundation|basement|concrete|wall)\b""").containsMatchIn(name(it)) && it.laborHours > 0.0 }
         var cutOnWindow = false
         if (window == null) {
@@ -211,9 +214,9 @@ object EgressChecker {
                 else updates += ProposedScopeQuantityUpdate(window.id, window.itemName, window.category, window.unit.ifBlank { "each" }, window.qty, window.qty, window.laborHours, needs, why)
             }
         }
-        if (!hasWell) need(r("""$^"""), count.toDouble(), "Egress well, steel", "each", 1000.0, Rules.SET_WELL_HOURS, "A sill below the yard needs a well at least 36 in out from the wall and 9 sq ft.")
+        if (!hasWell) need(r("""$^"""), count.toDouble(), if (plan.stepsBuiltIn) "Egress well, plastic with built-in steps" else "Egress well, plastic", "each", 1700.0, Rules.SET_WELL_HOURS, "A sill below the yard needs a well at least 36 in out from the wall and 9 sq ft.")
         need(r("""\bcovers?\b"""), count.toDouble(), "Clear cover for egress well", "each", 125.0, 0.5, "Keeps rain, leaves and people out. It has to open from inside without a key or tool.")
-        if (plan.depthIn > Rules.LADDER_PAST_IN) need(r("""\b(ladders?|steps)\b"""), count.toDouble(), "Ladder for egress well", "each", 100.0, 0.5, "Code wants a fixed ladder or steps in a well deeper than 44 in. This one is ${plan.depthIn}.")
+        if (!plan.stepsBuiltIn && plan.depthIn > Rules.LADDER_PAST_IN) need(r("""\b(ladders?|steps|scapewel|terraced)\b"""), count.toDouble(), "Ladder for egress well", "each", 100.0, 0.5, "Code wants a fixed ladder or steps in a well deeper than 44 in. This one is ${plan.depthIn}.")
 
         // Dig, cut, and get rid of what comes out
         val dig = r("""\b(excavat\w*|dig|digging|backhoe|bobcat)\b""")

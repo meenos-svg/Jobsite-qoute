@@ -63,14 +63,18 @@ fun EgressPlanDialog(start: EgressPlan?, onSave: (EgressPlan) -> Unit, onUseQuot
         title = { Text("Egress window") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ask("Wall") {
+                ask("Foundation wall you cut through") {
                     pick("Block", p.block, "egress_block") { p = p.copy(block = true) }
-                    pick("Poured", !p.block, "egress_poured") { p = p.copy(block = false) }
+                    pick("Solid concrete", !p.block, "egress_poured") { p = p.copy(block = false) }
                 }
                 ask("Opening") {
                     pick("My crew cuts it", p.newOpening && !p.cutterHired, "egress_crew_cuts") { p = p.copy(newOpening = true, cutterHired = false) }
                     pick("Hired cutter", p.newOpening && p.cutterHired, "egress_cutter") { p = p.copy(newOpening = true, cutterHired = true) }
                     pick("Already there", !p.newOpening, "egress_there") { p = p.copy(newOpening = false) }
+                }
+                ask("Way out of the well") {
+                    pick("Steps built in", p.stepsBuiltIn, "egress_steps") { p = p.copy(stepsBuiltIn = true) }
+                    pick("Needs a ladder", !p.stepsBuiltIn, "egress_ladder") { p = p.copy(stepsBuiltIn = false) }
                 }
                 ask("Well drains to") {
                     pick("Footing drain", p.footingDrain, "egress_footing") { p = p.copy(footingDrain = true) }

@@ -61,7 +61,7 @@ object EstimatingRules {
     )
 
     val egressRules: List<String> = listOf(
-        "Egress window: give each of these its own line, never one lumped line: the window; the well; well cover; ladder when the well is deeper than 44 in; excavator with operator and laborer (dig and backfill); cutting the opening, with saw and blade rental; header or lintel; clean gravel (in the well and around it); well drain; pressure-treated buck; flashing and foam; masonry sealant; concrete anchors; inside jamb and trim; dirt removal; topsoil and seed; permit.",
+        "Egress window: give each of these its own line, never one lumped line: the window; the well; well cover; ladder when the well is deeper than 44 in and has no built-in steps (assume a plastic well with built-in steps unless the notes say otherwise); excavator with operator and laborer (dig and backfill); cutting the opening, with saw and blade rental; header or lintel; clean gravel (in the well and around it); well drain; pressure-treated buck; flashing and foam; masonry sealant; concrete anchors; inside jamb and trim; dirt removal; topsoil and seed; permit.",
         "Egress window: ask in clarifying_questions whether the wall is block or poured, how deep the well is, and whether there is a footing drain, unless the notes say."
     )
 
