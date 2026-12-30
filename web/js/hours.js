@@ -8,6 +8,20 @@ export const ADDED_NOTE = 'Added manually';
 /** How the phone app titles a job started from the clock with no quote. An admin's phone sees it and marks the job T&M. */
 export const TM_TITLE = 'T&M – ';
 
+/**
+ * Meetings and shop time. One made-up job with a fixed number, so every phone and page means the same one and nobody can
+ * make two. It's left out of every list that leads to a quote, a bill or the P&L; only the hours screens show it. Never
+ * change the number: hours are saved under it. The phone app has it in EstimateEntity, the clock page in clock.js.
+ */
+export const OFFICE_ID = 999999999;
+export const OFFICE_TITLE = 'Office';
+/** Its start date is fixed too: the rules don't let one change once it's saved, so two people making it at once have to agree. */
+export const OFFICE_SINCE = 1767225600000;
+
+/** What the clock-in page puts first in a clock-out's reason when they're going to lunch. */
+export const LUNCH = 'Lunch';
+const wentToLunch = (r) => r.kind === 'out' && /^Lunch(\.|$)/.test(r.reason || '');
+
 /** Billed for whatever time it takes, so there's no quote to go over. */
 export const isTimeAndMaterial = (est, billing) => !!billing?.timeAndMaterials || String(est?.projectTitle || '').startsWith(TM_TITLE);
 
@@ -97,6 +111,14 @@ export function dayHours(entries, startMs, nowMs) {
   }).sort((a, b) => !a.running - !b.running || byText(a.name, b.name));
 }
 
+/** When somebody off the clock left for lunch, from the clock-in page's records, or 0 when they aren't at lunch. */
+export function lunchSince(worker, records) {
+  if (worker.running) return 0;
+  const last = worker.entries[worker.entries.length - 1];
+  const out = records.find((r) => r.laborLocalId === last?.localId && r.kind === 'out');
+  return out && wentToLunch(out) && Math.abs(out.atMs - last.endedAtMs) < 60000 ? last.endedAtMs : 0;
+}
+
 /** What the day chart covers: 6 AM to 6 PM, or wider on the hour when somebody worked outside that. */
 export function dayWindow(day, startMs, nowMs) {
   const next = dayStart(startMs, 1);
@@ -123,6 +145,13 @@ export function hoursCsv(week, startMs) {
 
 /** Who a punch belongs to when the person has no account: the same typed name is the same worker. */
 export const workerIdForName = (name) => `name:${String(name).trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 100)}`;
+
+/** Hours the way people type them: "0.58", or "0:35" and ":35" for 35 minutes. NaN when it isn't a time. */
+export function hoursTyped(text) {
+  const t = String(text).trim();
+  const m = /^(\d*):([0-5]\d)$/.exec(t);
+  return m ? Number(m[1] || 0) + Number(m[2]) / 60 : t ? Number(t) : NaN;
+}
 
 /** Start and end for hours typed in for a day, or null when the day hasn't had that many hours yet. */
 export function typedSpan(dayStartMs, hours, nowMs) {
@@ -187,8 +216,10 @@ export function punchNotes(entry, records) {
     const point = Number.isFinite(r.lat) && Number.isFinite(r.lng) ? { lat: r.lat, lng: r.lng } : null;
     if (point) notes.push({ text: `${label}: ${r.address || 'location saved'}`, warn: false, point });
     else notes.push({ text: `${label}: ${r.gps === 'denied' ? 'location was blocked on the phone' : 'the phone couldn\'t get a location'}`, warn: true });
-    if (r.reason) {
-      notes.push({ text: `${point ? `${Number.isFinite(r.jobMiles) ? `${formatMiles(r.jobMiles)} from the job` : 'Not at the job'}. ` : ''}They said: ${r.reason}`, warn: true });
+    const reason = wentToLunch(r) ? r.reason.slice(LUNCH.length).replace(/^[.\s]+/, '') : r.reason;
+    if (wentToLunch(r)) notes.push({ text: 'Out for lunch', warn: false });
+    if (reason) {
+      notes.push({ text: `${point ? `${Number.isFinite(r.jobMiles) ? `${formatMiles(r.jobMiles)} from the job` : 'Not at the job'}. ` : ''}They said: ${reason}`, warn: true });
     } else if (point && !Number.isFinite(r.jobMiles)) notes.push({ text: `${label}: not checked against the job's address`, warn: false });
     if (Math.abs((time || 0) - r.atMs) > 60000) notes.push({ text: `Time changed: they clocked ${kind} at ${clock(r.atMs)}`, warn: true });
     if (kind === 'in' && r.estimateLocalId !== entry.estimateLocalId) notes.push({ text: 'Job changed after they clocked in', warn: true });

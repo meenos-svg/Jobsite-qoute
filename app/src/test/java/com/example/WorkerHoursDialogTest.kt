@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performTextInput
 import com.example.data.CloudClockPunch
 import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
+import com.example.data.ProjectPhotoEntity
 import com.example.domain.WorkerHours
 import com.example.ui.HoursWorker
 import com.example.ui.PunchEditDialog
@@ -62,6 +63,45 @@ class WorkerHoursDialogTest {
         compose.onNodeWithTag("save_worker_hours").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf<Any>(1L, "name:old joe", "Old Joe", 6.5), added) }
         compose.onNodeWithTag("worker_hours_dialog").assertExists()
+    }
+
+    @Test
+    fun hoursCanGoOnTheOffice() {
+        show(isAdmin = true)
+        compose.onNodeWithTag("add_worker_hours").performScrollTo().performClick()
+        compose.onNodeWithTag("worker_hours_name").performScrollTo().performTextInput("Old Joe")
+        compose.onNodeWithTag("worker_hours_amount").performScrollTo().performTextInput("0:30")
+        compose.onNodeWithTag("worker_hours_office").performScrollTo().performClick()
+        compose.onNodeWithTag("save_worker_hours").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf<Any>(EstimateEntity.OFFICE_ID, "name:old joe", "Old Joe", 0.5), added) }
+    }
+
+    @Test
+    fun aNameOpensEverythingThatPersonDid() {
+        val now = System.currentTimeMillis()
+        val mike = LaborEntryEntity(id = 7, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = now - 60_000L, note = "Framing")
+        compose.setContent {
+            WorkerHoursDialog(
+                entries = listOf(mike, mike.copy(id = 8, workerUid = "b", workerName = "Ann")), estimates = listOf(EstimateEntity(id = 1, projectTitle = "Back deck")),
+                team = listOf(HoursWorker("a", "Mike")), myUid = "z", isAdmin = true, onAddHours = { _, uid, _, _, _, _ -> added = listOf(uid); null },
+                onEditPunch = { tapped = it }, clockPunches = emptyList(), quotedHours = emptyMap(), isOnline = true, onNotify = {}, onDismiss = {},
+                photos = listOf(ProjectPhotoEntity(id = 3, estimateId = 1, filePath = "", uploadedByUid = "a", takenAt = now), ProjectPhotoEntity(id = 4, estimateId = 1, filePath = "", uploadedByUid = "b", takenAt = now))
+            )
+        }
+        compose.onNodeWithTag("day_person_a").performScrollTo().performClick()
+        compose.onNodeWithText("Framing").assertExists()
+        compose.onNodeWithTag("person_photo_3").assertExists()
+        compose.onNodeWithTag("person_photo_4").assertDoesNotExist()
+        compose.onNodeWithTag("person_punch_8").assertDoesNotExist()
+        compose.onNodeWithTag("person_punch_7").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(7L, tapped?.id) }
+        compose.onNodeWithTag("add_worker_hours").performScrollTo().performClick()
+        compose.onNodeWithTag("worker_hours_amount").performScrollTo().performTextInput(":01")
+        compose.onNodeWithTag("worker_hours_office").performScrollTo().performClick()
+        compose.onNodeWithTag("save_worker_hours").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf<Any>("a"), added) }
+        compose.onNodeWithTag("person_back").performScrollTo().performClick()
+        compose.onNodeWithTag("day_person_b").assertExists()
     }
 
     @Test

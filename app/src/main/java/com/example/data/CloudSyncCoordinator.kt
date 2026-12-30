@@ -2340,12 +2340,12 @@ class CloudSyncCoordinator(
         // Push Estimates diff
         activeJobs.add(
             scope.launch {
-                localRepository.allEstimates.debounce(650L).collect {
+                localRepository.everyEstimate.debounce(650L).collect {
                     if (isStopped) return@collect
                     syncMutex.withLock {
                         awaitRemoteChangesApplied()
                         if (isStopped) return@withLock
-                        val list = localRepository.allEstimates.first()
+                        val list = localRepository.everyEstimate.first()
                         val currentMap = list.associateBy { it.id }
                         val deletedIds = syncedEstimates.keys - currentMap.keys
                         val changed = currentMap.values.filter { syncedEstimates[it.id] != it }

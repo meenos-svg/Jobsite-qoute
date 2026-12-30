@@ -56,6 +56,7 @@ import com.example.data.CloudClockPunch
 import com.example.data.EstimateEntity
 import com.example.data.EstimateStatus
 import com.example.data.LaborEntryEntity
+import com.example.data.ProjectPhotoEntity
 import com.example.domain.CalendarPlanner
 import com.example.domain.WorkerHours
 import com.example.domain.WorkerWeek
@@ -86,15 +87,18 @@ fun WorkerHoursDialog(
     quotedHours: Map<Long, Double>,
     isOnline: Boolean,
     onNotify: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Everybody's job pictures; a person's own show with their hours. */
+    photos: List<ProjectPhotoEntity> = emptyList()
 ) {
     val context = LocalContext.current
+    var person by rememberSaveable { mutableStateOf<String?>(null) }
     var byWeek by rememberSaveable { mutableStateOf(false) }
     var weeksAway by rememberSaveable { mutableIntStateOf(0) }
     var adding by rememberSaveable { mutableStateOf(false) }
     val now = remember { System.currentTimeMillis() }
     val weekStart = WorkerHours.weekStart(now, weeksAway)
-    val titles = remember(estimates) { estimates.associate { it.id to it.hoursTitle() } }
+    val titles = remember(estimates) { (estimates + EstimateEntity.office()).associate { it.id to it.hoursTitle() } }
     val visible = remember(entries, isAdmin, myUid) { if (isAdmin) entries else entries.filter { it.workerUid == myUid } }
     val week = remember(visible, weekStart, titles) { WorkerHours.week(visible, weekStart, { titles[it] ?: "Job" }) }
     val dayFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
@@ -115,40 +119,53 @@ fun WorkerHoursDialog(
             onAdd = { job, uid, name, day, hours, note ->
                 onAddHours(job, uid, name, day, hours, note).also { if (it == null) adding = false }
             },
-            onDismiss = { adding = false }
+            onDismiss = { adding = false },
+            startUid = person.orEmpty()
         )
         return
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // Back goes from one person to everybody before it closes the window
+    Dialog(onDismissRequest = { if (person != null) person = null else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp).testTag("worker_hours_dialog")
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                person?.let { uid ->
+                    val days = WorkerHours.dayStarts(weekStart)
+                    val theirs = visible.filter { it.workerUid == uid }
+                    val name = theirs.maxByOrNull { it.startedAt }?.workerName?.ifBlank { null } ?: team.firstOrNull { it.uid == uid }?.name ?: "Crew"
+                    fun inWeek(ms: Long) = ms >= days.first() && ms < days.last()
+                    TextButton(onClick = { person = null }, modifier = Modifier.testTag("person_back")) { Text("Everybody") }
+                    Text(name, style = MaterialTheme.typography.titleLarge)
+                    WeekPicker(label, weeksAway) { weeksAway += it }
+                    if (isAdmin) OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
+                        Text("Add hours for $name")
+                    }
+                    PersonHours(
+                        entries = theirs.filter { inWeek(it.startedAt) }, photos = photos.filter { it.uploadedByUid == uid && inWeek(it.takenAt) },
+                        jobTitle = { titles[it] ?: "Job" }, canEdit = isAdmin || uid == myUid,
+                        warningsFor = { e -> notesFor(e).filter { it.warn }.map { it.text } }, onEditPunch = onEditPunch
+                    )
+                    TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }
+                    return@Column
+                }
                 Text(if (isAdmin) "Worker hours" else "My hours", style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = !byWeek, onClick = { byWeek = false }, label = { Text("Day") }, modifier = Modifier.testTag("hours_by_day"))
                     FilterChip(selected = byWeek, onClick = { byWeek = true }, label = { Text("Week") }, modifier = Modifier.testTag("hours_by_week"))
                 }
                 if (!byWeek) {
-                    DayHours(visible, { titles[it] ?: "Job" }, isOnline, { e -> notesFor(e).filter { it.warn }.map { it.text } }, onEditPunch)
+                    DayHours(visible, { titles[it] ?: "Job" }, isOnline, { e -> notesFor(e).filter { it.warn }.map { it.text } }, onEditPunch, { w -> WorkerHours.lunchSince(w, clockPunches) }, onPerson = { weeksAway = 0; person = it })
                     if (isAdmin) {
                         OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
                             Text("Add hours for a worker")
                         }
                     }
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { weeksAway-- }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Week before")
-                        }
-                        Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { weeksAway++ }, enabled = weeksAway < 0) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Week after")
-                        }
-                    }
+                    WeekPicker(label, weeksAway) { weeksAway += it }
                     if (isAdmin) {
                         Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_worker_hours")) {
                             Text("Add hours for a worker")
@@ -158,7 +175,7 @@ fun WorkerHoursDialog(
                     week.forEach {
                         WorkerSection(
                             it, canEdit = { e -> isAdmin || e.workerUid == myUid }, onEditPunch = onEditPunch,
-                            notesFor = notesFor,
+                            notesFor = notesFor, onPerson = { person = it.workerUid },
                             onMap = { lat, lng ->
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng"))) }
                                     .onFailure { onNotify("No app available to open the map.") }
@@ -175,6 +192,7 @@ fun WorkerHoursDialog(
                                 val over = j.soFar - j.quoted
                                 Text(
                                     when {
+                                        j.estimateId == EstimateEntity.OFFICE_ID -> "${formatHours(j.soFar)} h so far, never billed"
                                         j.timeAndMaterial -> "${formatHours(j.soFar)} h so far, time and material"
                                         j.quoted <= 0.0 -> "${formatHours(j.soFar)} h so far, no hours in the quote"
                                         over > 0.0 -> "${formatHours(j.soFar)} h so far, ${formatHours(over)} over the ${formatHours(j.quoted)} quoted"
@@ -205,11 +223,12 @@ private fun WorkerSection(
     canEdit: (LaborEntryEntity) -> Boolean,
     onEditPunch: (LaborEntryEntity) -> Unit,
     notesFor: (LaborEntryEntity) -> List<WorkerHours.PunchNote>,
+    onPerson: (WorkerWeek) -> Unit,
     onMap: (Double, Double) -> Unit
 ) {
     val dayFmt = remember { SimpleDateFormat("EEE MMM d", Locale.US) }
     HorizontalDivider()
-    HoursRow(worker.name, worker.total, bold = true)
+    PersonName(worker.name, worker.total, "week_person_${worker.workerUid}") { onPerson(worker) }
     if (worker.onTheClock) {
         Text("On the clock now. That time counts once they clock out.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
     }
@@ -243,6 +262,28 @@ private fun WorkerSection(
 }
 
 @Composable
+private fun WeekPicker(label: String, weeksAway: Int, onMove: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onMove(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Week before") }
+        Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+        IconButton(onClick = { onMove(1) }, enabled = weeksAway < 0) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Week after") }
+    }
+}
+
+/** A name and total that opens everything that person did. */
+@Composable
+internal fun PersonName(name: String, hours: Double, tag: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Show all their times", onClick = onClick).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text("${formatHours(hours)} h", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun HoursRow(label: String, hours: Double, bold: Boolean = false) {
     val weight = if (bold) FontWeight.Bold else FontWeight.Normal
     Row {
@@ -272,9 +313,10 @@ private fun AddWorkerHoursDialog(
     workers: List<HoursWorker>,
     estimates: List<EstimateEntity>,
     onAdd: (Long, String, String, Long, Double, String) -> String?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    startUid: String = ""
 ) {
-    var pickedUid by rememberSaveable { mutableStateOf("") }
+    var pickedUid by rememberSaveable { mutableStateOf(startUid) }
     var newName by rememberSaveable { mutableStateOf("") }
     var jobId by rememberSaveable { mutableStateOf<Long?>(null) }
     var jobQuery by rememberSaveable { mutableStateOf("") }
@@ -300,7 +342,7 @@ private fun AddWorkerHoursDialog(
         ?: newName.trim().takeIf { it.isNotEmpty() }?.let { typed ->
             workers.firstOrNull { it.name.trim().equals(typed, ignoreCase = true) } ?: HoursWorker(WorkerHours.workerIdForName(typed), typed)
         }
-    val hours = hoursText.toDoubleOrNull() ?: 0.0
+    val hours = WorkerHours.hoursTyped(hoursText) ?: 0.0
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -324,14 +366,13 @@ private fun AddWorkerHoursDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { pickDate = true }, modifier = Modifier.weight(1f)) { Text(dateFmt.format(Date(dayStart)), maxLines = 1) }
                     OutlinedTextField(
-                        value = hoursText, onValueChange = { v -> hoursText = v.filter { it.isDigit() || it == '.' }.take(5); problem = null },
-                        label = { Text("Hours") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        value = hoursText, onValueChange = { v -> hoursText = v.filter { it.isDigit() || it == '.' || it == ':' }.take(5); problem = null },
+                        label = { Text("Hours or 0:35") }, singleLine = true,
                         modifier = Modifier.weight(1f).testTag("worker_hours_amount")
                     )
                 }
                 Text("Job", style = MaterialTheme.typography.labelLarge)
-                val picked = estimates.firstOrNull { it.id == jobId }
+                val picked = if (jobId == EstimateEntity.OFFICE_ID) EstimateEntity.office() else estimates.firstOrNull { it.id == jobId }
                 if (picked != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(picked.hoursTitle(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -344,6 +385,7 @@ private fun AddWorkerHoursDialog(
                             singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    if ("office meetings shop time".contains(jobQuery.trim().lowercase())) OfficeRow("worker_hours_office") { jobId = EstimateEntity.OFFICE_ID }
                     jobs.take(6).forEach { e ->
                         Column(Modifier.fillMaxWidth().clickable { jobId = e.id }.padding(vertical = 8.dp)) {
                             Text(e.hoursTitle(), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
