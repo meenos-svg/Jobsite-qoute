@@ -2,7 +2,8 @@
 process.env.TZ = 'America/New_York';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, jobCheck } from '../js/hours.js';
+import { readFileSync } from 'node:fs';
+import { weekStart, dayStart, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, milesBetween, siteCheck, punchNotes, isTimeAndMaterial, sameTmJob, jobsAtAddress, streetOf, jobCheck, lunchSince, OFFICE_ID, OFFICE_SINCE, LUNCH, hoursTyped } from '../js/hours.js';
 
 const HOUR = 3600000;
 const at = (m, d, h, min = 0, y = 2026) => new Date(y, m - 1, d, h, min).getTime();
@@ -117,4 +118,32 @@ test('an address with no town isn\'t checked against the same street in another 
   assert.deepEqual(jobCheck(here, far, '12 High St'), { miles: null, away: false });
   assert.equal(jobCheck(here, far, '12 High St, Morgantown').away, true);
   assert.equal(jobCheck(here, { lat: 39.7, lng: -79.95, exact: true }, '12 High St').away, true);
+});
+
+test('at lunch: only from a lunch punch, and only until they clock back in or the office changes it', () => {
+  const start = at(12, 30, 7);
+  const first = { ...punch('a', 'Mike', 1, start, 5), localId: 5 };
+  const out = (reason, atMs = first.endedAtMs) => [{ laborLocalId: 5, kind: 'out', atMs, gps: 'ok', lat: 39.6, lng: -79.9, address: '12 High St', jobMiles: 0.01, reason }];
+  const worker = (...entries) => dayHours(entries, at(12, 30, 0), at(12, 30, 12, 20))[0];
+  assert.equal(lunchSince(worker(first), out('Lunch')), first.endedAtMs);
+  assert.equal(lunchSince(worker(first), out('Lunch. The GPS is wrong')), first.endedAtMs);
+  assert.equal(lunchSince(worker(first), out('')), 0);
+  assert.equal(lunchSince(worker(first), []), 0);
+  assert.equal(lunchSince(worker(first), out('Lunch', first.endedAtMs - HOUR)), 0);
+  assert.equal(lunchSince(worker(first, { ...first, localId: 6, startedAtMs: at(12, 30, 12, 10), endedAtMs: 0 }), out('Lunch')), 0);
+  const notes = (reason) => punchNotes(first, out(reason)).filter((n) => /lunch|said/i.test(n.text)).map((n) => [n.text, n.warn]);
+  assert.deepEqual(notes('Lunch'), [['Out for lunch', false]]);
+  assert.deepEqual(notes('Lunch. The GPS is wrong'), [['Out for lunch', false], ['Under 0.1 mi from the job. They said: The GPS is wrong'.replace('Under', 'under'), true]]);
+});
+
+test('the clock page keeps its own copy of the office job number and the lunch word', () => {
+  const page = readFileSync(new URL('../clock/clock.js', import.meta.url), 'utf8');
+  assert.ok(page.includes(`localId: ${OFFICE_ID},`));
+  assert.ok(page.includes(`const OFFICE_SINCE = ${OFFICE_SINCE};`));
+  assert.ok(page.includes(`const LUNCH = '${LUNCH}';`));
+});
+
+test('35 minutes can be typed as a time', () => {
+  assert.deepEqual(['0:35', ':35', '1:15', '0.5', '8'].map((t) => Math.round(hoursTyped(t) * 60)), [35, 35, 75, 30, 480]);
+  ['', '0:75', '1:2', 'abc', '1:2:3'].forEach((t) => assert.ok(Number.isNaN(hoursTyped(t)), t));
 });

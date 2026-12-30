@@ -12,7 +12,7 @@ import {
   calculateEstimate, summarizeChangeOrders, paymentSchedule, calculatePnl, materialBalance, settingsFromCompany, ratesFor, lockRates, sentAtMs, hasOwnRates, expiresAtMs, oldPriceLines, calendarItems, dayKey, changeOrderHours, withClockedLabor, folderFor, FOLDERS,
   D, estimateStatus, STATUS_LABELS, daysUntilExpiry, laborHours, formatMoney, toNum, isCoApproved, EXPIRY_DAYS, clientItemNumber, missingPrice, itemNumberToSave,
 } from './calc.js';
-import { weekStart, dayStart, dayStarts, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, punchNotes, isTimeAndMaterial, ADDED_NOTE } from './hours.js';
+import { weekStart, dayStart, dayStarts, dayHours, dayWindow, weekHours, hoursCsv, workerIdForName, typedSpan, hoursTyped, punchNotes, lunchSince, isTimeAndMaterial, ADDED_NOTE, OFFICE_ID, OFFICE_TITLE, OFFICE_SINCE } from './hours.js';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -95,7 +95,7 @@ function liveList(key, name, label, adminOnly = false) {
 /** The crew can start a job from the clock page. Get it when their punch shows up, so it has a name here. */
 const askedJobs = new Set();
 async function loadNewJobs(run) {
-  const ids = [...new Set(S.labor.map((l) => l.estimateLocalId))].filter((id) => !askedJobs.has(id) && !S.estimates.some((e) => e.localId === id));
+  const ids = [...new Set(S.labor.map((l) => l.estimateLocalId))].filter((id) => id !== OFFICE_ID && !askedJobs.has(id) && !S.estimates.some((e) => e.localId === id));
   await Promise.all(ids.map(async (id) => {
     askedJobs.add(id);
     try {
@@ -149,7 +149,8 @@ async function loadAll() {
     ]);
     S.members = members;
     S.clients = clients.filter((c) => c.localId >= 1);
-    S.estimates = estimates.filter((e) => e.localId >= 1);
+    // Office time has hours but nothing to quote or bill, so it's only on the hours page
+    S.estimates = estimates.filter((e) => e.localId >= 1 && e.localId !== OFFICE_ID);
     S.receipts = receipts; S.changeOrders = changeOrders; S.invoices = invoices; S.events = events;
     S.billing = {}; S.crewCostPerHour = 0;
     billing.forEach((b) => {
@@ -623,7 +624,7 @@ function renderCalendar(params) {
 }
 
 // ---------------- worker hours ----------------
-const jobName = (id) => { const e = S.estimates.find((x) => x.localId === id); return e ? title(e) : 'Deleted job'; };
+const jobName = (id) => { if (id === OFFICE_ID) return OFFICE_TITLE; const e = S.estimates.find((x) => x.localId === id); return e ? title(e) : 'Deleted job'; };
 const hoursWeek = (params) => {
   const picked = Date.parse(`${params.get('week') || ''}T12:00`);
   return weekStart(Number.isFinite(picked) ? picked : Date.now());
@@ -639,6 +640,9 @@ function punchNotesHtml(l) {
     n.point ? ` <a href="https://www.google.com/maps/search/?api=1&query=${n.point.lat},${n.point.lng}" target="_blank" rel="noopener">Map</a>` : ''}</div>`).join('');
 }
 
+/** Office time has no job page to open. */
+const jobLink = (id) => (id === OFFICE_ID ? '' : `class="click" data-href="#/job/${id}"`);
+
 /** Every finished hour on the job next to the hours in its quote (approved change orders included). */
 function jobHoursRow(id, thisWeek) {
   const e = S.estimates.find((x) => x.localId === id);
@@ -647,8 +651,9 @@ function jobHoursRow(id, thisWeek) {
   const hourly = isTimeAndMaterial(e, S.billing[id]);
   const quoted = e && !hourly ? calc.totalLaborHours + co.approvedLaborHoursDelta : 0;
   const left = quoted - soFar;
-  return `<tr class="click" data-href="#/job/${id}"><td>${esc(jobName(id))}</td><td class="num">${thisWeek.toFixed(2)}</td><td class="num">${soFar.toFixed(2)}</td>
-    <td class="num">${quoted > 0 ? quoted.toFixed(2) : `<span class="muted">${hourly ? 'Time and material' : 'none'}</span>`}</td>
+  const noQuote = id === OFFICE_ID ? 'Never billed' : hourly ? 'Time and material' : 'none';
+  return `<tr ${jobLink(id)}><td>${esc(jobName(id))}</td><td class="num">${thisWeek.toFixed(2)}</td><td class="num">${soFar.toFixed(2)}</td>
+    <td class="num">${quoted > 0 ? quoted.toFixed(2) : `<span class="muted">${noQuote}</span>`}</td>
     <td class="num ${quoted > 0 && left < 0 ? 'neg' : ''}">${quoted > 0 ? (left < 0 ? `${(-left).toFixed(2)} over` : left.toFixed(2)) : ''}</td></tr>`;
 }
 
@@ -673,18 +678,20 @@ function dayChartHtml(start) {
   const fix = (l) => (S.isAdmin ? `data-hours-action="edit" data-id="${esc(l._id)}"` : 'disabled');
   const span = (l) => `${l.startedAtMs < start ? `${shortDay(l.startedAtMs)}, ` : ''}${clockTime(l.startedAtMs)} to ${l.endedAtMs > 0 ? clockTime(l.endedAtMs) : 'now'}`;
   const onNow = day.filter((w) => w.running).length;
+  const lunch = (w) => (start === today ? lunchSince(w, S.punches) : 0);
+  const eating = day.filter(lunch).length;
   return `<div class="card no-print" id="dayChart">
     <div class="row"><h2 class="grow" style="margin:0">${start === today ? 'Today, ' : ''}${new Date(start).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
       <a class="btn ghost" href="${dayLink(dayStart(start, -1))}" aria-label="Day before">‹</a>
       ${start < today ? `<a class="btn ghost" href="${dayLink(dayStart(start, 1))}" aria-label="Day after">›</a>` : ''}</div>
-    <p class="small muted" style="margin:4px 0 12px">${start === today ? `<strong>${onNow ? `${onNow} on the clock now.` : 'Nobody is on the clock.'}</strong> ${navigator.onLine ? 'Clock-ins show up here on their own.' : 'No internet. This is what the page had last.'}` : ''}
+    <p class="small muted" style="margin:4px 0 12px">${start === today ? `<strong>${onNow ? `${onNow} on the clock now.` : 'Nobody is on the clock.'}${eating ? ` ${eating} at lunch.` : ''}</strong> ${navigator.onLine ? 'Clock-ins show up here on their own.' : 'No internet. This is what the page had last.'}` : ''}
       ${S.isAdmin && day.length ? 'Click any time to fix it.' : ''}</p>
     ${day.length ? `<div class="day-row"><span></span><div class="day-marks">${marks.map((ms) => `<span ${ms === to ? 'class="end"' : ''} style="left:${at(ms)}%">${new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric' })}</span>`).join('')}</div><span></span></div>
     ${day.map((w) => `<div class="day-row"><strong>${esc(w.name)}</strong>
       <div class="day-track">${w.entries.map((l) => `<button class="day-bar ${l.endedAtMs > 0 ? '' : 'on'}" ${fix(l)} title="${esc(`${jobName(l.estimateLocalId)}, ${span(l)}`)}" aria-label="${esc(`${w.name}, ${jobName(l.estimateLocalId)}, ${span(l)}`)}"
         style="left:${at(l.startedAtMs)}%;width:calc(${at(l.endedAtMs > 0 ? l.endedAtMs : now) - at(l.startedAtMs)}% - 2px)"></button>`).join('')}</div>
       <span class="num"><strong>${w.total.toFixed(2)} h</strong></span>
-      <div class="day-list">${w.entries.map((l) => `<button class="day-punch" ${fix(l)}><span class="day-dot ${l.endedAtMs > 0 ? '' : 'on'}"></span>${span(l)}${l.breakMinutes ? `, ${l.breakMinutes} min lunch` : ''} <span class="muted">${esc(jobName(l.estimateLocalId))}</span>${
+      <div class="day-list">${lunch(w) ? `<strong class="small">At lunch since ${clockTime(lunch(w))}</strong>` : ''}${w.entries.map((l) => `<button class="day-punch" ${fix(l)}><span class="day-dot ${l.endedAtMs > 0 ? '' : 'on'}"></span>${span(l)}${l.breakMinutes ? `, ${l.breakMinutes} min lunch` : ''} <span class="muted">${esc(jobName(l.estimateLocalId))}</span>${
         l.startedAtMs < start ? '<span class="neg">⚠ Still on from before today. Did they forget to clock out?</span>' : ''}</button>`).join('')}</div></div>`).join('')}`
     : `<div class="muted">${start === today ? 'No hours yet today.' : 'No hours this day.'}</div>`}</div>`;
 }
@@ -698,7 +705,7 @@ function renderHours(params) {
   const thisWeek = weekStart(Date.now());
   const rows = week.map((w) => `<tr class="section"><td>${esc(w.name)}${w.running ? `<div class="small muted">On the clock since ${shortDay(w.running.startedAtMs)}, ${clockTime(w.running.startedAtMs)} at ${esc(jobName(w.running.estimateLocalId))}</div>` : ''}</td>
       ${days.slice(0, 7).map((_, i) => `<td class="num">${h(w.jobs.reduce((a, j) => a + j.days[i], 0))}</td>`).join('')}<td class="num">${w.total.toFixed(2)}</td></tr>
-    ${w.jobs.map((j) => `<tr class="click" data-href="#/job/${j.jobId}"><td>${esc(j.title)}</td>${j.days.map((d) => `<td class="num">${h(d)}</td>`).join('')}<td class="num"><strong>${j.total.toFixed(2)}</strong></td></tr>`).join('')}`).join('');
+    ${w.jobs.map((j) => `<tr ${jobLink(j.jobId)}><td>${esc(j.title)}</td>${j.days.map((d) => `<td class="num">${h(d)}</td>`).join('')}<td class="num"><strong>${j.total.toFixed(2)}</strong></td></tr>`).join('')}`).join('');
   const jobs = {};
   week.forEach((w) => w.jobs.forEach((j) => { jobs[j.jobId] = (jobs[j.jobId] || 0) + j.total; }));
   const total = week.reduce((a, w) => a + w.total, 0);
@@ -732,10 +739,10 @@ function renderHours(params) {
         <td class="num">${l.endedAtMs > 0 ? `${laborHours(l).toFixed(2)} h` : 'On the clock'}</td></tr>`).join('')}</table></div>` : ''}`;
 }
 
-const jobOptions = (keepId) => S.estimates
+const jobOptions = (keepId) => [[OFFICE_ID, 'Office (meetings and shop time, never billed)'], ...S.estimates
   .filter((e) => e.localId === keepId || estimateStatus(e.status) !== 'DENIED')
   .sort((a, b) => (estimateStatus(b.status) === 'WON_IN_PROGRESS') - (estimateStatus(a.status) === 'WON_IN_PROGRESS') || updatedMs(b) - updatedMs(a))
-  .map((e) => [e.localId, `${title(e)} (${STATUS_LABELS[estimateStatus(e.status)]})`]);
+  .map((e) => [e.localId, `${title(e)} (${STATUS_LABELS[estimateStatus(e.status)]})`])];
 
 /** Name to worker id: teammates first, then names typed in before. */
 function knownWorkers() {
@@ -753,7 +760,7 @@ function addHoursForm() {
       { name: 'who', label: 'Worker (pick or type a name)', value: '', suggest: [...known.values()].map((w) => w.name) },
       { name: 'job', label: 'Job', type: 'select', options: [['', 'Pick a job'], ...jobOptions()] },
       { name: 'day', label: 'Day', type: 'date', value: dayKey(Date.now()) },
-      { name: 'hours', label: 'Hours', type: 'number', step: 'any', value: '' },
+      { name: 'hours', label: 'Hours, or 0:35 for 35 minutes', value: '' },
       { name: 'note', label: 'What they did (optional)', value: '' },
     ],
     submitLabel: 'Add hours',
@@ -761,9 +768,10 @@ function addHoursForm() {
       const typed = v.who.trim();
       if (!typed) throw new Error('Enter the worker\'s name.');
       if (!v.job) throw new Error('Pick a job.');
-      const span = typedSpan(new Date(`${v.day}T00:00`).getTime(), Number(v.hours), Date.now());
+      const span = typedSpan(new Date(`${v.day}T00:00`).getTime(), hoursTyped(v.hours), Date.now());
       if (!span) throw new Error('Check the day and hours. The day has to have had that many hours already.');
       const w = known.get(typed.toLowerCase()) || { uid: workerIdForName(typed), name: typed };
+      if (Number(v.job) === OFFICE_ID) await writer.ensureOffice(OFFICE_ID, OFFICE_TITLE, OFFICE_SINCE);
       const added = await writer.addLabor({
         workerUid: w.uid, workerName: w.name, estimateLocalId: Number(v.job), startedAtMs: span.start, endedAtMs: span.end, note: v.note.trim() || ADDED_NOTE,
       });
@@ -811,6 +819,7 @@ function editPunchForm(l) {
       if (endedAtMs && (endedAtMs <= startedAtMs || endedAtMs > Date.now() + 60000)) throw new Error('The end has to be after the start, and not in the future.');
       if (endedAtMs - startedAtMs > 86400000) throw new Error('That\'s longer than 24 hours. Split it in two.');
       if (breakMinutes > 720 || (endedAtMs && breakMinutes * 60000 >= endedAtMs - startedAtMs)) throw new Error('Lunch is longer than the hours worked.');
+      if (Number(v.job) === OFFICE_ID) await writer.ensureOffice(OFFICE_ID, OFFICE_TITLE, OFFICE_SINCE);
       Object.assign(latest, await writer.saveLabor(l, { estimateLocalId: Number(v.job), startedAtMs, endedAtMs, breakMinutes, note: v.note.trim() }));
       render(); toast('Hours saved.');
     },

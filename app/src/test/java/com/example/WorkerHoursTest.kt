@@ -72,12 +72,12 @@ class WorkerHoursTest {
         assertTrue(w[2].onTheClock)
         assertEquals(0.0, w[2].total, 1e-9)
         assertEquals(
-            listOf(WorkerHours.JobTotals("Deck, back yard", 12.0, 12.0, 10.0), WorkerHours.JobTotals("Bathroom", 7.0, 11.0, 0.0)),
+            listOf(WorkerHours.JobTotals("Deck, back yard", 12.0, 12.0, 10.0, estimateId = 1), WorkerHours.JobTotals("Bathroom", 7.0, 11.0, 0.0, estimateId = 2)),
             WorkerHours.byJob(w, entries, mapOf(1L to 10.0))
         )
         // Billing by the hour puts the clocked hours on the job as a line, which isn't a quote to go over
         assertEquals(
-            WorkerHours.JobTotals("Deck, back yard", 12.0, 12.0, 0.0, timeAndMaterial = true),
+            WorkerHours.JobTotals("Deck, back yard", 12.0, 12.0, 0.0, timeAndMaterial = true, estimateId = 1),
             WorkerHours.byJob(w, entries, mapOf(1L to 10.0), setOf(1L)).first()
         )
         assertTrue(WorkerHours.isTimeAndMaterial(EstimateEntity(id = 1, isTimeAndMaterials = true)))
@@ -137,5 +137,33 @@ class WorkerHoursTest {
         assertTrue(warnings(e, inRec.copy(createdAt = Timestamp(Date(start + hour))), out).single().contains("60 min after"))
         assertTrue(warnings(e, inRec.copy(gps = "denied", lat = null, lng = null), out).single().contains("blocked"))
         assertEquals(listOf(false), WorkerHours.punchNotes(e, emptyList(), zone).map { it.warn })
+    }
+
+    @Test
+    fun thirtyFiveMinutesCanBeTypedAsATime() {
+        assertEquals(listOf(35L, 35L, 75L, 30L, 480L), listOf("0:35", ":35", "1:15", "0.5", "8").map { Math.round(WorkerHours.hoursTyped(it)!! * 60) })
+        listOf("", "0:75", "1:2", "abc", "1:2:3").forEach { assertNull(it, WorkerHours.hoursTyped(it)) }
+    }
+
+    /** Same rules as the web copy's test in web/test/hours.test.mjs. */
+    @Test
+    fun atLunchOnlyFromALunchPunchUntilTheyClockBackIn() {
+        val start = at(12, 30, 7)
+        val first = LaborEntryEntity(id = 5, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = start, endedAt = start + 5 * hour)
+        val back = first.copy(id = 6, startedAt = start + 5 * hour + 30 * 60_000L, endedAt = null)
+        fun out(reason: String, atMs: Long = start + 5 * hour) = listOf(CloudClockPunch(laborLocalId = 5, kind = "out", atMs = atMs, reason = reason, gps = "ok", lat = 39.6, lng = -79.9, jobMiles = 0.02))
+        fun worker(vararg e: LaborEntryEntity) = WorkerHours.day(e.toList(), at(12, 30, 0), at(12, 30, 13), zone).single()
+
+        assertEquals(first.endedAt, WorkerHours.lunchSince(worker(first), out("Lunch")))
+        assertEquals(first.endedAt, WorkerHours.lunchSince(worker(first), out("Lunch. The GPS is wrong")))
+        assertNull(WorkerHours.lunchSince(worker(first), out("")))
+        assertNull(WorkerHours.lunchSince(worker(first), out("Lunch", start)))
+        assertNull(WorkerHours.lunchSince(worker(first, back), out("Lunch")))
+        assertEquals(listOf(WorkerHours.PunchNote("Out for lunch")), WorkerHours.punchNotes(first, out("Lunch"), zone).filter { "unch" in it.text })
+
+        assertEquals(first, WorkerHours.atLunch(listOf(first), "a", 5, at(12, 30, 13), zone))
+        assertNull(WorkerHours.atLunch(listOf(first), "a", 0, at(12, 30, 13), zone))
+        assertNull(WorkerHours.atLunch(listOf(first, back), "a", 5, at(12, 30, 13), zone))
+        assertNull(WorkerHours.atLunch(listOf(first), "a", 5, at(12, 31, 7), zone))
     }
 }

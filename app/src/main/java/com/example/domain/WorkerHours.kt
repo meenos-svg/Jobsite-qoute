@@ -90,6 +90,25 @@ object WorkerHours {
             .sortedWith(compareBy<WorkerDay> { it.running == null }.thenBy { it.name.lowercase() })
     }
 
+    /** What the clock-in page puts first in a clock-out's reason when they're going to lunch. Web copy: LUNCH. */
+    private const val LUNCH = "Lunch"
+    private fun wentToLunch(r: CloudClockPunch) = r.kind == "out" && (r.reason == LUNCH || r.reason.startsWith("$LUNCH."))
+
+    /** When somebody off the clock left for lunch, from the clock-in page's records, or null when they aren't at lunch. Web copy: lunchSince. */
+    fun lunchSince(worker: WorkerDay, records: List<CloudClockPunch>): Long? {
+        val last = worker.entries.lastOrNull() ?: return null
+        val ended = last.endedAt?.takeIf { worker.running == null } ?: return null
+        val out = records.firstOrNull { it.laborLocalId == last.id && it.kind == "out" } ?: return null
+        return ended.takeIf { wentToLunch(out) && Math.abs(out.atMs - ended) < 60_000L }
+    }
+
+    /** The punch [uid] went to lunch from ([lunchEntryId]), until they clock in again or the day is over. */
+    fun atLunch(entries: List<LaborEntryEntity>, uid: String, lunchEntryId: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): LaborEntryEntity? {
+        val last = entries.filter { it.workerUid == uid }.maxByOrNull { it.startedAt } ?: return null
+        val ended = last.endedAt ?: return null
+        return last.takeIf { it.id == lunchEntryId && dayStart(ended, 0, zone) == dayStart(nowMs, 0, zone) }
+    }
+
     /** What the day chart covers: 6 AM to 6 PM, or wider on the hour when somebody worked outside that. Web copy: dayWindow. */
     fun dayWindow(day: List<WorkerDay>, dayStartMs: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): LongRange {
         val next = dayStart(dayStartMs, 1, zone)
@@ -104,7 +123,7 @@ object WorkerHours {
      * A job's hours this week and since it started, everyone together, next to the hours in its quote (0 when it has none).
      * A time and material job bills whatever it takes, so it has no quote to go over.
      */
-    data class JobTotals(val jobTitle: String, val thisWeek: Double, val soFar: Double, val quoted: Double, val timeAndMaterial: Boolean = false)
+    data class JobTotals(val jobTitle: String, val thisWeek: Double, val soFar: Double, val quoted: Double, val timeAndMaterial: Boolean = false, val estimateId: Long = 0L)
 
     /** Marked Time & Materials, or started from the clock and not marked yet (only an admin's phone can mark it). */
     fun isTimeAndMaterial(job: EstimateEntity): Boolean =
@@ -116,7 +135,7 @@ object WorkerHours {
         return week.flatMap { it.jobs }.groupBy { it.estimateId }
             .map { (id, rows) ->
                 val hourly = id in timeAndMaterialJobs
-                JobTotals(rows.first().jobTitle, rows.sumOf { it.total }, soFar[id] ?: 0.0, if (hourly) 0.0 else quotedHours[id] ?: 0.0, hourly)
+                JobTotals(rows.first().jobTitle, rows.sumOf { it.total }, soFar[id] ?: 0.0, if (hourly) 0.0 else quotedHours[id] ?: 0.0, hourly, id)
             }
             .sortedByDescending { it.thisWeek }
     }
@@ -155,6 +174,16 @@ object WorkerHours {
         return if (start < dayStartMs) null else start to start + length
     }
 
+    /** Hours the way people type them: "0.58", or "0:35" and ":35" for 35 minutes. Null when it isn't a time. Web copy: hoursTyped. */
+    fun hoursTyped(text: String): Double? {
+        val t = text.trim()
+        if (':' !in t) return t.toDoubleOrNull()
+        val (h, m) = t.split(":").takeIf { it.size == 2 } ?: return null
+        val minutes = m.toIntOrNull()?.takeIf { m.length == 2 && it < 60 } ?: return null
+        val hours = if (h.isEmpty()) 0 else h.toIntOrNull() ?: return null
+        return hours + minutes / 60.0
+    }
+
     /** Something the office should know about a punch. [warn] marks the ones worth a question; [lat]/[lng] open on a map. */
     data class PunchNote(val text: String, val warn: Boolean = false, val lat: Double? = null, val lng: Double? = null)
 
@@ -173,9 +202,11 @@ object WorkerHours {
                 val located = r.lat != null && r.lng != null
                 if (located) add(PunchNote("$label: ${r.address.ifBlank { "location saved" }}", lat = r.lat, lng = r.lng))
                 else add(PunchNote("$label: ${if (r.gps == "denied") "location was blocked on the phone" else "the phone couldn't get a location"}", warn = true))
-                if (r.reason.isNotBlank()) {
+                val reason = if (wentToLunch(r)) r.reason.removePrefix(LUNCH).trimStart('.', ' ') else r.reason
+                if (wentToLunch(r)) add(PunchNote("Out for lunch"))
+                if (reason.isNotBlank()) {
                     val away = if (!located) "" else r.jobMiles?.let { "${formatMiles(it)} from the job. " } ?: "Not at the job. "
-                    add(PunchNote("${away}They said: ${r.reason}", warn = true))
+                    add(PunchNote("${away}They said: $reason", warn = true))
                 } else if (located && r.jobMiles == null) add(PunchNote("$label: not checked against the job's address"))
                 if (Math.abs((time ?: 0L) - r.atMs) > 60_000L) {
                     add(PunchNote("Time changed: they clocked $kind at ${clock.format(Date(r.atMs))}", warn = true))

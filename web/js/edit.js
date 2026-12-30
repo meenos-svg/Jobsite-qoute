@@ -205,6 +205,16 @@ export function makeWriter(db, ctx) {
       return { client: saved, estPatches };
     },
 
+    /** The Office job that hours for meetings and shop time go on, made the first time it's needed. */
+    async ensureOffice(localId, projectTitle, approvedAtMs) {
+      const ref = doc(db, ...companyPath(), 'estimates', `est_${localId}`);
+      if ((await getDoc(ref)).exists()) return;
+      await setDoc(ref, {
+        companyId: ctx.companyId, localId, clientName: '', projectTitle, jobAddress: '', scopeNotes: '', proposalScopeNarrative: '',
+        archived: false, status: 'won_in_progress', approvedAtMs, clientUpdatedAtMs: Date.now(), createdAt: serverTimestamp(), ...actor(),
+      });
+    },
+
     /** Hours typed in for a worker (admins). */
     async addLabor(fields) {
       const localId = newLocalId();
