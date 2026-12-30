@@ -160,7 +160,8 @@ fun DeckCheckDialog(
                         Text(
                             "+ ${a.itemName} — ${fmtQty(a.qty)} ${a.unit}" +
                                 (if (a.unitMaterialCost > 0.0) " @ ${EstimateCalculator.formatCurrency(a.unitMaterialCost)}" else "") +
-                                (if (result.kind == com.example.domain.CheckKind.EGRESS && a.laborHours > 0.0) ", ${fmtQty(a.laborHours)} man-hours" else ""),
+                                (if (a.laborHours > 0.0) ", ${EstimateCalculator.formatDecimal(a.laborHours)} man-hours"
+                                    else if (com.example.domain.NeedsHours.takesTime(a.category, a.unit, a.itemName)) ", no man-hours yet" else ""),
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (a.verificationNote.isNotBlank()) {
