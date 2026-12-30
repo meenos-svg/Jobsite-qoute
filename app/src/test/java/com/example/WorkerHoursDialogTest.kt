@@ -12,8 +12,10 @@ import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
 import com.example.domain.WorkerHours
 import com.example.ui.HoursWorker
+import com.example.ui.PunchEditDialog
 import com.example.ui.WorkerHoursDialog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,18 +35,20 @@ class WorkerHoursDialogTest {
     )
     private val punches = listOf(CloudClockPunch(laborLocalId = 5, estimateLocalId = 1, kind = "in", atMs = start, gps = "ok", lat = 39.6, lng = -79.9, address = "900 Mall Rd", jobMiles = 3.2, reason = "Dump run"))
     private var added: List<Any>? = null
+    private var tapped: LaborEntryEntity? = null
 
-    private fun show(isAdmin: Boolean) = compose.setContent {
+    private fun show(isAdmin: Boolean, shown: List<LaborEntryEntity> = entries) = compose.setContent {
         WorkerHoursDialog(
-            entries = entries, estimates = listOf(EstimateEntity(id = 1, projectTitle = "Back deck")), team = listOf(HoursWorker("a", "Mike")),
+            entries = shown, estimates = listOf(EstimateEntity(id = 1, projectTitle = "Back deck")), team = listOf(HoursWorker("a", "Mike")),
             myUid = "a", isAdmin = isAdmin, onAddHours = { job, uid, name, _, hours, _ -> added = listOf(job, uid, name, hours); null },
-            onEditPunch = {}, clockPunches = if (isAdmin) punches else emptyList(), quotedHours = mapOf(1L to 1.5), onNotify = {}, onDismiss = {}
+            onEditPunch = { tapped = it }, clockPunches = if (isAdmin) punches else emptyList(), quotedHours = mapOf(1L to 1.5), isOnline = true, onNotify = {}, onDismiss = {}
         )
     }
 
     @Test
     fun officeSeesWarningsAndAddsHoursForSomeoneWithNoAccount() {
         show(isAdmin = true)
+        compose.onNodeWithTag("hours_by_week").performClick()
         // Two hours ago can be last week when this runs early on a Sunday
         if (WorkerHours.weekStart(start) == WorkerHours.weekStart(System.currentTimeMillis())) {
             compose.onNodeWithText("3.2 mi from the job. They said: Dump run").performScrollTo().assertExists()
@@ -61,11 +65,40 @@ class WorkerHoursDialogTest {
     }
 
     @Test
+    fun dayOpensOnWhoIsOnTheClockAndATapFixesIt() {
+        val now = System.currentTimeMillis()
+        show(isAdmin = true, listOf(LaborEntryEntity(id = 7, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = now - 60_000L)))
+        compose.onNodeWithText("1 on the clock now").assertExists()
+        compose.onNodeWithText("Back deck").performScrollTo().assertExists()
+        compose.onNodeWithTag("day_punch_7").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(7L, tapped?.id) }
+    }
+
+    @Test
+    fun officeCanClockOutSomebodyWhoForgot() {
+        val began = System.currentTimeMillis() - 3 * 3_600_000L
+        var saved: Pair<Long, Long?>? = null
+        compose.setContent {
+            PunchEditDialog(
+                entry = LaborEntryEntity(id = 8, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = began), jobTitle = "Back deck",
+                onSave = { start, end, _, _ -> saved = start to end }, onDelete = null, onDismiss = {}
+            )
+        }
+        compose.onNodeWithText("Save").performClick()
+        compose.runOnIdle { assertEquals(null, saved!!.second) }
+        compose.onNodeWithTag("punch_clock_out").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performClick()
+        compose.runOnIdle { assertTrue((saved!!.second ?: 0L) > began) }
+    }
+
+    @Test
     fun crewSeeOnlyTheirOwn() {
         show(isAdmin = false)
         compose.onNodeWithText("My hours").assertExists()
         compose.onNodeWithText("Ann").assertDoesNotExist()
         compose.onNodeWithTag("add_worker_hours").assertDoesNotExist()
+        compose.onNodeWithTag("hours_by_week").performClick()
+        compose.onNodeWithText("Ann").assertDoesNotExist()
         compose.onNodeWithText("By job, against the quote").assertDoesNotExist()
     }
 }

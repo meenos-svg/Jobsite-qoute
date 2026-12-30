@@ -114,3 +114,26 @@ td button.ghost { padding: 4px 10px; font-size: 13px; }
   .cal-day:not(:has(.cal-item)):not(.cal-today), .cal-other { display: none; }
   .cal-dow { display: inline; }
 }
+
+/* One day's punches */
+.day-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 80px; gap: 4px 12px; align-items: center; margin-bottom: 12px; }
+.day-marks { position: relative; height: 16px; font-size: 12px; color: var(--muted); }
+.day-marks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.day-marks span:first-child { transform: none; }
+.day-marks span.end { transform: translateX(-100%); }
+.day-track { position: relative; height: 26px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+main .day-bar { position: absolute; top: 0; height: 100%; min-width: 4px; padding: 0; border: 0; border-radius: 4px; background: var(--slate2); }
+main .day-bar.on, .day-dot.on { background: var(--green); }
+main .day-bar:disabled, main .day-punch:disabled { opacity: 1; cursor: default; }
+main .day-bar:enabled:hover { filter: brightness(1.25); }
+.day-list { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 10px; }
+main .day-punch { background: none; color: inherit; font-weight: 400; font-size: 13px; padding: 4px 6px; text-align: left; }
+main .day-punch:enabled:hover { background: var(--bg); }
+.day-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--slate2); margin-right: 6px; }
+.day-punch .neg { display: block; }
+@media (max-width: 700px) {
+  .day-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .day-track, .day-marks { grid-column: 1 / -1; grid-row: 2; }
+  .day-list { grid-column: 1 / -1; }
+  main .day-punch { min-height: 44px; }
+}

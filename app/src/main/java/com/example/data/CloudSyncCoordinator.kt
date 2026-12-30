@@ -2087,13 +2087,13 @@ class CloudSyncCoordinator(
                         if (isStopped) return@collectLatest
                         val localById = localRepository.getAllLaborEntriesSnapshot().associateBy { it.id }
                         val remoteIds = remote.mapNotNull { it.localId.takeIf { id -> id >= 1L } }.toSet()
+                        var waitingOnJob = emptyList<CloudLaborEntry>()
                         remote.forEach { cloud ->
                             if (cloud.localId < 1L) return@forEach
-                            val local = localById[cloud.localId]
-                            if (local == null || cloud.clientUpdatedAtMs > local.updatedAt) {
+                            if (cloud.replaces(localById[cloud.localId])) {
                                 if (localRepository.upsertLaborEntryFromCloud(cloud.toLocalEntity())) {
                                     syncedLaborIds = syncedLaborIds + cloud.localId
-                                }
+                                } else waitingOnJob = waitingOnJob + cloud
                             } else {
                                 syncedLaborIds = syncedLaborIds + cloud.localId
                             }
@@ -2111,6 +2111,16 @@ class CloudSyncCoordinator(
                                     (it.workerUid == currentUserId || it.id in typedForOthers)
                             }
                             .forEach { pushLaborEntryNow(it) }
+                        // Somebody clocked into a job they just made, and the job isn't on this phone yet. Nothing else would
+                        // bring the punch back until the next one, so look again. Hours on a deleted job never land.
+                        var wait = 1_000L
+                        while (waitingOnJob.isNotEmpty() && wait < 300_000L) {
+                            delay(wait)
+                            wait *= 2
+                            val landed = waitingOnJob.filter { localRepository.upsertLaborEntryFromCloud(it.toLocalEntity()) }
+                            syncedLaborIds = syncedLaborIds + landed.map { it.localId }
+                            waitingOnJob = waitingOnJob - landed.toSet()
+                        }
                     }
             }
         )

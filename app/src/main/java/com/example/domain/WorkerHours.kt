@@ -18,6 +18,11 @@ data class WorkerWeek(val workerUid: String, val name: String, val jobs: List<Wo
     val total: Double get() = jobs.sumOf { it.total }
 }
 
+/** One person's punches on a day, first to last. [total] counts a running clock up to now. */
+data class WorkerDay(val workerUid: String, val name: String, val entries: List<LaborEntryEntity>, val total: Double) {
+    val running: LaborEntryEntity? get() = entries.lastOrNull { it.isRunning }
+}
+
 /**
  * Everyone's hours for one week, by worker and job. Web copy: weekHours in web/js/calc.js. A punch counts on the day it
  * started, and a clock that's still running isn't counted until it stops.
@@ -59,6 +64,40 @@ object WorkerHours {
                 WorkerWeek(uid, mine.maxBy { it.startedAt }.workerName.ifBlank { "Crew" }, jobs, mine.any { it.isRunning })
             }
             .sortedBy { it.name.lowercase() }
+    }
+
+    /** Midnight [days] away from the day holding [ms]. */
+    fun dayStart(ms: Long, days: Int = 0, zone: TimeZone = TimeZone.getDefault()): Long = Calendar.getInstance(zone).apply {
+        timeInMillis = ms
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        add(Calendar.DAY_OF_MONTH, days)
+    }.timeInMillis
+
+    /**
+     * Who worked a day, whoever is on the clock first. Punches go with the day they started, and today also has any clock
+     * left running from before, since somebody has to fix it. Web copy: dayHours.
+     */
+    fun day(entries: List<LaborEntryEntity>, dayStartMs: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): List<WorkerDay> {
+        val next = dayStart(dayStartMs, 1, zone)
+        val isToday = nowMs in dayStartMs until next
+        return entries
+            .filter { it.startedAt in dayStartMs until next || (isToday && it.isRunning && it.startedAt < dayStartMs) }
+            .groupBy { it.workerUid }
+            .map { (uid, mine) ->
+                val sorted = mine.sortedBy { it.startedAt }
+                WorkerDay(uid, sorted.last().workerName.ifBlank { "Crew" }, sorted, sorted.sumOf { it.hours(nowMs) })
+            }
+            .sortedWith(compareBy<WorkerDay> { it.running == null }.thenBy { it.name.lowercase() })
+    }
+
+    /** What the day chart covers: 6 AM to 6 PM, or wider on the hour when somebody worked outside that. Web copy: dayWindow. */
+    fun dayWindow(day: List<WorkerDay>, dayStartMs: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): LongRange {
+        val next = dayStart(dayStartMs, 1, zone)
+        val all = day.flatMap { it.entries }
+        val first = minOf(dayStartMs + 6 * HOUR_MS, all.minOfOrNull { it.startedAt } ?: Long.MAX_VALUE).coerceAtLeast(dayStartMs)
+        val last = maxOf(dayStartMs + 18 * HOUR_MS, all.maxOfOrNull { it.endedAt ?: nowMs } ?: 0L).coerceAtMost(next)
+        val from = dayStartMs + (first - dayStartMs) / HOUR_MS * HOUR_MS
+        return from..minOf(next, dayStartMs + (last - dayStartMs + HOUR_MS - 1) / HOUR_MS * HOUR_MS)
     }
 
     /**

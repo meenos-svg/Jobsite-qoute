@@ -63,7 +63,7 @@ internal fun MoreTabScreen(
             "more_price_book", alert = priceBookSync == PriceBookSyncState.NEEDS_REFRESH
         ) { onOpen(AppTab.PRICE_BOOK) }
         if (isAdmin) MoreRow(Icons.Default.BarChart, "P&L", "Profit by job, overhead and your target margin", "more_profit_loss") { onOpen(AppTab.PROFIT_LOSS) }
-        MoreRow(Icons.Default.Schedule, if (isAdmin) "Worker hours" else "My hours", if (isAdmin) "Everybody's hours by week" else "Your hours by week", "more_worker_hours", onClick = onOpenWorkerHours)
+        MoreRow(Icons.Default.Schedule, if (isAdmin) "Worker hours" else "My hours", if (isAdmin) "Who's on the clock now, and hours by week" else "Your hours by day and week", "more_worker_hours", onClick = onOpenWorkerHours)
         MoreRow(Icons.AutoMirrored.Filled.Assignment, "Daily log", "Today's jobs, or the whole week", "more_daily_log", onClick = onOpenDailyLog)
         MoreRow(Icons.Default.Settings, "Business settings", "Name, logo, phone, licenses and team", "more_settings", onClick = onOpenSettings)
         MoreRow(

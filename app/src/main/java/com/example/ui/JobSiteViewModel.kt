@@ -6266,7 +6266,7 @@ class JobSiteViewModel(
 
     /**
      * Corrects a punch: start/end times, unpaid lunch/break and note. Your own punches, or anyone's
-     * for admins. [endMs] null keeps a running clock running.
+     * for admins. [endMs] null keeps a running clock running; an end time on one clocks them out.
      */
     fun editLaborEntry(entry: LaborEntryEntity, startMs: Long, endMs: Long?, breakMinutes: Int, note: String) {
         val isMine = entry.workerUid == currentLaborWorkerUid()
@@ -6278,15 +6278,26 @@ class JobSiteViewModel(
             return
         }
         viewModelScope.launch {
+            val current = repository.getLaborEntry(entry.id)
+            if (current == null || current.endedAt != entry.endedAt) {
+                val who = if (isMine) "You" else entry.workerName.ifBlank { "They" }
+                _snackbarEvents.tryEmit(
+                    if (current != null && entry.isRunning) "Not saved. $who clocked out while this was open. Open it again to fix it."
+                    else "Not saved. These hours changed while they were open. Open them again."
+                )
+                return@launch
+            }
             val updated = entry.copy(
                 startedAt = startMs,
-                endedAt = if (entry.isRunning) null else endMs,
+                endedAt = endMs ?: entry.endedAt,
                 breakMinutes = breakMinutes.coerceIn(0, 720),
                 note = note.trim().take(500),
                 updatedAt = now
             )
             repository.upsertLaborEntry(updated)
-            if (updated.isRunning) {
+            // The "still on the clock" reminder is only for this phone's own clock
+            if (isMine && entry.isRunning && !updated.isRunning) repository.cancelClockReminder(updated.id)
+            if (isMine && updated.isRunning) {
                 val jobTitle = uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == updated.estimateId }
                     ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
                 repository.cancelClockReminder(updated.id)
