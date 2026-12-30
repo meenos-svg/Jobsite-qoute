@@ -158,7 +158,7 @@ object HelpTopics {
     )
     val CalendarTab = HelpTopic(
         "calendar_tab", "Calendar",
-        "Shows when jobs start, estimate walkthroughs, meetings and when sent quotes expire (red). Tap a day to see it. \"Estimate walkthrough\" books a visit with a client (pick a saved client or type one) and can start the draft estimate for you; \"Meeting\" adds any other appointment; \"Schedule job\" sets a job's start date and time. For each one, pick when to remind and WHO gets the notification — only the people you pick are notified, on their own phones. The gear sets the default start time and reminder for new jobs."
+        "Tap a day to see what's on it. Add puts something on that day: a walkthrough books a visit with a client and can start the quote for you, a meeting is any other appointment, and a job start sets when the work begins. You pick who gets the reminder, and only those people get it, on their own phones. Usual start time and reminder, behind the three dots, is what new job starts use."
     )
     val CloseOut = HelpTopic(
         "close_out", "Close out an estimate",
@@ -228,10 +228,6 @@ object HelpTopics {
     )
 
     // --- Clients / company ---
-    val Clients = HelpTopic(
-        "clients", "Clients",
-        "Your customers, their contact info and every job you've quoted them, plus how much they've spent with you over time."
-    )
     val CompanyTeam = HelpTopic(
         "company_team", "Company & team",
         "Share the invite code to add crew members. Admins see pricing and profit. Crew see scope, photos and checklists, but not money."

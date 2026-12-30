@@ -64,12 +64,9 @@
     <string name="pnl_open_quote_cta">Open Quote</string>
 
     <!-- Tab 5: Client Management -->
-    <string name="clients_title">Clients</string>
-    <string name="clients_subtitle">Contacts, job history &amp; customer lifetime value</string>
-    <string name="clients_add_button">Add Client</string>
-    <string name="clients_search_hint">Search name, company, phone, or email…</string>
-    <string name="clients_new_estimate">New Estimate for Client</string>
-    <string name="clients_job_history">Job History</string>
+    <string name="clients_add_button">Add client</string>
+    <string name="clients_search_hint">Search a name, phone or address</string>
+    <string name="clients_new_estimate">New quote for this client</string>
 
     <!-- Home Quick Action FAB -->
     <string name="fab_quick_actions">Quick actions</string>

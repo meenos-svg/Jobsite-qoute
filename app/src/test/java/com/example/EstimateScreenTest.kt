@@ -3,6 +3,7 @@ package com.example
 import com.example.ui.lowestMarginFirst
 import com.example.domain.PnlCostBasis
 import androidx.compose.ui.test.performTextReplacement
+import com.example.data.ClientEntity
 import com.example.data.PriceBookItemEntity
 import android.content.Context
 import android.graphics.Bitmap
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -517,6 +519,125 @@ class EstimateScreenTest {
         rule.onNodeWithTag("pnl_made").assertExists()
         rule.onNodeWithText("Made").assertExists()
         assertEquals(PnlCostBasis.ACTUALS, vm.uiState.value.pnlCostBasis)
+    }
+
+    @Test
+    fun clientsOpenOnSearchThenNames() {
+        start()
+        val old = System.currentTimeMillis() - 90 * 86_400_000L
+        runBlocking {
+            repo.saveClient(ClientEntity(name = "Zoe Sample", phone = "555-010-0199", address = "9 Example Ave"))
+            repo.saveClient(ClientEntity(name = "Adam Example", companyName = "Example Rentals", phone = "555-010-0142", email = "adam@example.com", address = "4 Sample St", notes = "Gate code 0000"))
+        }
+        goTo("clients")
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.clientsSummary.totalClients == 2 }
+        val adam = vm.uiState.value.clientsSummary.profiles.first { it.client.name == "Adam Example" }.client.id
+        val zoe = vm.uiState.value.clientsSummary.profiles.first { it.client.name == "Zoe Sample" }.client.id
+        runBlocking {
+            (2L..3L).forEach { id ->
+                repo.upsertEstimateFromCloud(EstimateEntity(id = id, projectTitle = "Porch $id", clientId = zoe, clientName = "Zoe Sample", status = EstimateStatus.WON_IN_PROGRESS.wireValue, updatedAt = old))
+                repo.addLineItems(listOf(line(id * 10, "Framing", "Lumber $id", 1.0, "each", 1000.0, 5.0).copy(estimateId = id)))
+            }
+        }
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.clientsSummary.totalLifetimeValue.signum() > 0 }
+        rule.waitForIdle()
+        picture("clients")
+        assertTrue(top("clients_search_input") < top("client_card_$adam"))
+        assertTrue(top("client_card_$adam") < top("client_card_$zoe"))
+        // A name on a quote that was never saved is offered once
+        rule.onNodeWithTag("import_clients_from_estimates_button").assertExists()
+        rule.onNodeWithTag("clients_sort_filter").performClick()
+        popupPicture("clients-sort")
+        rule.onNodeWithTag("client_sort_lifetime_value").performClick()
+        rule.waitForIdle()
+        assertTrue(top("client_card_$zoe") < top("client_card_$adam"))
+        rule.onNodeWithTag("clients_sort_filter").performClick()
+        rule.onNodeWithTag("client_filter_recurring").performClick()
+        rule.waitForIdle()
+        gone("client_card_$adam")
+        rule.onNodeWithTag("clients_sort_filter").performClick()
+        rule.onNodeWithTag("client_filter_all").performClick()
+        // However the number is typed
+        rule.onNodeWithTag("clients_search_input").performTextInput("(555) 010 0142")
+        rule.waitForIdle()
+        gone("client_card_$zoe")
+        rule.onNodeWithTag("client_card_$adam").performClick()
+        rule.waitForIdle()
+        popupPicture("client-page")
+        rule.onNodeWithTag("detail_call_button").assertIsDisplayed()
+        rule.onNodeWithTag("new_estimate_for_client_button").assertIsDisplayed()
+        rule.onNodeWithTag("edit_client_button").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("client_dialog_address").performTextReplacement("5 Sample St")
+        popupPicture("client-edit")
+        rule.onNodeWithTag("client_dialog_save_button").performScrollTo().performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.clientsSummary.profiles.any { it.client.id == adam && it.client.address == "5 Sample St" && it.client.notes == "Gate code 0000" } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("quote_tool_close").performClick()
+        rule.onNodeWithTag("clients_search_input").performTextReplacement("Zoe")
+        rule.onNodeWithTag("client_card_$zoe").performClick()
+        rule.waitForIdle()
+        popupPicture("client-jobs")
+        rule.onNodeWithTag("client_job_link_2").performScrollTo().performClick()
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.activeEstimate?.id == 2L }
+        assertEquals(AppTab.ESTIMATE, vm.uiState.value.selectedTab)
+    }
+
+    @Test
+    fun theCalendarHasOneAddButtonAndTheDayUnderTheMonth() {
+        start()
+        goTo("calendar")
+        rule.waitForIdle()
+        listOf("calendar_add_walkthrough", "calendar_add_meeting", "calendar_add_job", "calendar_today").forEach(::gone)
+        rule.onNodeWithTag("calendar_add").assertIsDisplayed().performClick()
+        popupPicture("calendar-add")
+        rule.onNodeWithTag("calendar_add_walkthrough").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("meeting_save").assertIsNotEnabled()
+        rule.onNodeWithTag("meeting_title").performTextInput("Zoe Sample")
+        rule.onNodeWithTag("meeting_location").performTextInput("9 Example Ave")
+        rule.onNodeWithTag("meeting_notes").performTextInput("Back door sticks")
+        popupPicture("walkthrough")
+        rule.onNodeWithTag("meeting_row_more").performClick()
+        rule.onNodeWithText("How long").assertExists()
+        rule.onNodeWithTag("meeting_save").performScrollTo().performClick()
+        rule.waitUntil(15_000) { idle(); vm.calendarEvents.value.any { it.title == "Zoe Sample" } }
+        val saved = vm.calendarEvents.value.single { it.title == "Zoe Sample" }
+        assertTrue(saved.isWalkthrough)
+        assertEquals(listOf<Any?>("9 Example Ave", "Back door sticks", 60, 30), listOf(saved.location, saved.notes, saved.durationMinutes, saved.reminderMinutes))
+        rule.waitForIdle()
+        rule.onNodeWithText("Walkthrough: Zoe Sample").assertIsDisplayed()
+        picture("calendar")
+        // An empty day points at the next thing, and tapping it goes there
+        val soon = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, 45) }
+        vm.saveCalendarEvent(com.example.data.CalendarEventEntity(title = "Lumber yard", startMs = soon.timeInMillis))
+        val tomorrow = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, 1) }
+        rule.waitUntil(15_000) { idle(); vm.calendarEvents.value.size == 2 }
+        rule.waitForIdle()
+        if (tomorrow.get(java.util.Calendar.MONTH) != java.util.Calendar.getInstance().get(java.util.Calendar.MONTH)) rule.onNodeWithContentDescription("Next month").performClick()
+        rule.onNodeWithTag("calendar_day_${tomorrow.get(java.util.Calendar.MONTH) + 1}_${tomorrow.get(java.util.Calendar.DAY_OF_MONTH)}").performClick()
+        rule.onNodeWithTag("calendar_next").assertExists()
+        picture("calendar-empty-day")
+        rule.onNodeWithTag("calendar_next").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Lumber yard").assertExists()
+        rule.onNodeWithTag("calendar_today").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Walkthrough: Zoe Sample").assertExists()
+    }
+
+    @Test
+    fun crewSeeClientsWithoutTheMoney() {
+        start(role = CompanyRoles.MEMBER)
+        runBlocking { repo.saveClient(ClientEntity(name = "Sample client", phone = "555-010-0100")) }
+        goTo("clients")
+        rule.waitUntil(15_000) { idle(); vm.uiState.value.clientsSummary.totalClients == 1 }
+        rule.waitForIdle()
+        rule.onNodeWithTag("client_card_${vm.uiState.value.clientsSummary.profiles.single().client.id}").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("client_job_link_1").assertExists()
+        gone("delete_client_button")
+        assertTrue(rule.onAllNodesWithText("$", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
