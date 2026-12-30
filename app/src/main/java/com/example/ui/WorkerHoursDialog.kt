@@ -132,7 +132,7 @@ fun WorkerHoursDialog(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp).testTag("worker_hours_dialog")
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = tallestDialog(680.dp)).testTag("worker_hours_dialog")
         ) {
             person?.let { uid ->
                 // Whose hours these are, and Close, stay put while the times scroll
@@ -358,7 +358,7 @@ private fun AddWorkerHoursDialog(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp).testTag("add_worker_hours_dialog")
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = tallestDialog(680.dp)).testTag("add_worker_hours_dialog")
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Add hours for a worker", style = MaterialTheme.typography.titleLarge)

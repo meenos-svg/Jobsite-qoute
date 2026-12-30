@@ -167,7 +167,7 @@ fun TimeClockDialog(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .heightIn(max = 680.dp)
+                .heightIn(max = tallestDialog(680.dp))
         ) {
             Column(
                 modifier = Modifier
@@ -410,7 +410,7 @@ fun ClockTargetPickerDialog(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp)
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = tallestDialog(680.dp))
         ) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val chosen = clientForChoice
@@ -641,7 +641,7 @@ fun ClockOutWrapUpDialog(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 700.dp)
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = tallestDialog(700.dp))
         ) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
