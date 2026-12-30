@@ -69,7 +69,9 @@ fun formatRatesMarkupsTaxSummary(
         ""
     }
     val taxLabel = if (settings.taxMaterialsOnly) "Mat Tax" else "Tax"
-    return "$${EstimateCalculator.formatDecimal(effectiveHourlyRate)}/hr$emergTag • " +
+    val plumbing = settings.plumbingLaborRate
+        ?.let { "Plumbing $${EstimateCalculator.formatDecimal(it * settings.safeEmergencyMultiplier)}/hr • " }.orEmpty()
+    return "$${EstimateCalculator.formatDecimal(effectiveHourlyRate)}/hr$emergTag • " + plumbing +
         "Mat +${EstimateCalculator.formatDecimal(settings.materialMarkupPct)}% • " +
         "Lab +${EstimateCalculator.formatDecimal(settings.laborMarkupPct)}% • " +
         "$taxLabel ${EstimateCalculator.formatDecimal(settings.taxRatePct)}%"
@@ -104,6 +106,9 @@ fun RatesMarkupsTaxAccordionCard(
 
     var laborRateText by remember { mutableStateOf(EstimateCalculator.formatDecimal(settings.hourlyLaborRate)) }
     var laborRateFocused by remember { mutableStateOf(false) }
+    fun plumbingText() = settings.plumbingLaborRate?.let { EstimateCalculator.formatDecimal(it) }.orEmpty()
+    var plumbingRateText by remember { mutableStateOf(plumbingText()) }
+    var plumbingRateFocused by remember { mutableStateOf(false) }
     var emergencyMultText by remember { mutableStateOf(EstimateCalculator.formatDecimal(settings.safeEmergencyMultiplier)) }
     var emergencyMultFocused by remember { mutableStateOf(false) }
     var matMarkupText by remember { mutableStateOf(EstimateCalculator.formatDecimal(settings.materialMarkupPct)) }
@@ -117,6 +122,9 @@ fun RatesMarkupsTaxAccordionCard(
         if (!laborRateFocused && laborRateText.toDoubleOrNull() != settings.hourlyLaborRate) {
             laborRateText = EstimateCalculator.formatDecimal(settings.hourlyLaborRate)
         }
+    }
+    LaunchedEffect(settings.plumbingLaborRate, plumbingRateFocused) {
+        if (!plumbingRateFocused && plumbingRateText.toDoubleOrNull() != settings.plumbingLaborRate) plumbingRateText = plumbingText()
     }
     LaunchedEffect(settings.safeEmergencyMultiplier, emergencyMultFocused) {
         if (!emergencyMultFocused && emergencyMultText.toDoubleOrNull() != settings.safeEmergencyMultiplier) {
@@ -289,6 +297,27 @@ fun RatesMarkupsTaxAccordionCard(
                             Icon(Icons.Default.Add, contentDescription = "Increase hourly rate by 5 dollars")
                         }
                     }
+
+                    EstimateRateField(
+                        label = "Plumbing Rate ($/hr)",
+                        value = plumbingRateText,
+                        onValueChange = { next ->
+                            plumbingRateText = next
+                            // Blank = no rate of its own
+                            if (next.isBlank() || next.toDoubleOrNull() != null) onUpdateSettings(settings.copy(plumbingLaborRate = next.toDoubleOrNull()))
+                        },
+                        onFocusChanged = { plumbingRateFocused = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("plumbing_labor_rate_input")
+                    )
+                    Text(
+                        text = if (settings.plumbingLaborRate == null) "Blank: plumbing is charged like everything else on this quote."
+                        else "For lines under Plumbing, and toilets, faucets and pipes in a bathroom. " +
+                            (if (justThisQuote == false) "Changing it changes this quote and new ones." else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     // 2. Emergency Rate Multiplier (1x Std, 1.25x, 1.5x, 2x + Custom Multiplier)
                     Surface(

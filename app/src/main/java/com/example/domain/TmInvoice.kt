@@ -16,6 +16,8 @@ data class TmInvoiceOptions(
     val periodEndMs: Long? = null,
     val laborRatePerHour: Double,
     val materialMarkupPct: Double,
+    /** For hours clocked to Plumbing; null = the same rate as everything else. */
+    val plumbingRatePerHour: Double? = null,
     /** Bill time in 15-minute steps (each person-day rounded up). */
     val roundToQuarterHour: Boolean = true,
     val addSalesTax: Boolean = false,
@@ -76,20 +78,24 @@ object TmInvoiceCalculator {
         val dayLabel = SimpleDateFormat("MMM d", Locale.US)
         val rate = money(options.laborRatePerHour.coerceAtLeast(0.0))
 
-        // Labor: finished entries in the period, grouped by day + person
+        val plumbingRate = options.plumbingRatePerHour?.let { money(it.coerceAtLeast(0.0)) }?.takeIf { it.compareTo(rate) != 0 }
+
+        // Labor: finished entries in the period, grouped by day + person, with plumbing on its own line
         val laborLines = labor
             .filter { !it.isRunning && inPeriod(it.startedAt, options) }
-            .groupBy { dayKey.format(Date(it.startedAt)) to it.workerName.ifBlank { "Crew" } }
-            .toSortedMap(compareBy({ it.first }, { it.second }))
+            .groupBy { dayKey.format(Date(it.startedAt)) to Pair(it.workerName.ifBlank { "Crew" }, plumbingRate != null && PlumbingRate.isPlumbingPunch(it.note)) }
+            .toSortedMap(compareBy({ it.first }, { it.second.first }, { it.second.second }))
             .map { (key, entries) ->
                 val raw = entries.sumOf { it.hours(nowMs) }
                 val hours = if (options.roundToQuarterHour) roundUpToQuarter(raw) else Math.round(raw * 100.0) / 100.0
+                val (worker, plumbing) = key.second
+                val lineRate = if (plumbing) plumbingRate!! else rate
                 TmLaborLine(
                     dateLabel = dayLabel.format(Date(entries.minOf { it.startedAt })),
-                    worker = key.second,
+                    worker = if (plumbing) "$worker, plumbing" else worker,
                     hours = hours,
-                    rate = rate,
-                    amount = rate.multiply(BigDecimal.valueOf(hours)).setScale(2, RoundingMode.HALF_UP)
+                    rate = lineRate,
+                    amount = lineRate.multiply(BigDecimal.valueOf(hours)).setScale(2, RoundingMode.HALF_UP)
                 )
             }
             .filter { it.hours > 0.0 }

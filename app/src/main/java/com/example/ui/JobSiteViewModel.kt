@@ -336,6 +336,10 @@ data class JobSiteUiState(
     val quoteSettings: GlobalSettings
         get() = activeEstimate?.ratesFor(settings) ?: settings
 
+    /** The rates items going onto this quote are charged at; the company's when it isn't the open one. */
+    fun ratesForQuote(estimateId: Long): GlobalSettings =
+        activeEstimate?.takeIf { it.id == estimateId }?.ratesFor(settings) ?: settings
+
     val pendingQuickNotes: List<OfflineQuickNoteEntity>
         get() = quickNotes.filter { !it.isConverted }
 
@@ -3402,7 +3406,7 @@ class JobSiteViewModel(
             return
         }
 
-        val currentSettings = uiState.value.settings
+        val currentSettings = uiState.value.ratesForQuote(session.targetEstimateId)
         val summary = ScopeReviewAggregator.summarize(session.items, currentSettings)
 
         viewModelScope.launch {
@@ -4177,7 +4181,8 @@ class JobSiteViewModel(
      */
     fun runDeckCheck(estimateId: Long? = null, auto: Boolean = false, asKind: com.example.domain.CheckKind? = null) {
         val targetId = estimateId ?: uiState.value.activeEstimate?.id ?: return
-        if (asKind != null) com.example.data.DeckPlanStore.saveKind(targetId, asKind)
+        // Egress opens by itself while something is missing, so it never takes the place of the quote's own trade
+        if (asKind != null && asKind != com.example.domain.CheckKind.EGRESS) com.example.data.DeckPlanStore.saveKind(targetId, asKind)
         viewModelScope.launch {
             val estimate = repository.getAllEstimatesSnapshot().firstOrNull { it.id == targetId } ?: return@launch
             val lines = repository.getLineItemsSnapshot(targetId)
@@ -4187,11 +4192,14 @@ class JobSiteViewModel(
             val plan = com.example.data.DeckPlanStore.load(targetId)
                 ?: com.example.domain.DeckPlanReader.read(lines, estimate.scopeNotes + "\n" + estimate.projectTitle)
             // The trade picked by hand for this quote, else the one its words point to most
-            val kind = asKind ?: com.example.data.DeckPlanStore.loadKind(targetId)
+            val egress = egressCheck(estimate, lines)
+            val gap = com.example.domain.EgressChecker.gap(egress, targetId, repository.keptLines.keys())
+            val kind = asKind ?: com.example.domain.CheckKind.EGRESS.takeIf { gap != null } ?: com.example.data.DeckPlanStore.loadKind(targetId)
                 ?: com.example.domain.TradeDetect.detect(estimate.projectTitle, estimate.scopeNotes, lines)
             val notes = estimate.scopeNotes + "\n" + estimate.projectTitle + "\n" + estimate.proposalScopeNarrative
             val book = repository.getPriceBookSnapshot()
             val checked = when (kind) {
+                com.example.domain.CheckKind.EGRESS -> egress
                 com.example.domain.CheckKind.DOOR -> com.example.domain.DoorChecker.check(
                     lines = lines, clientName = estimate.clientName, scopeNarrative = estimate.proposalScopeNarrative, priceBook = book,
                     plan = com.example.data.DeckPlanStore.loadDoor(targetId)
@@ -4244,6 +4252,27 @@ class JobSiteViewModel(
         _deckCheck.value = null
         runDeckCheck(estimateId = id, auto = false)
     }
+
+    fun saveEgressPlan(plan: com.example.domain.EgressPlan?) {
+        val id = uiState.value.activeEstimate?.id ?: return
+        com.example.data.DeckPlanStore.saveEgress(id, plan)
+        _deckCheck.value = null
+        runDeckCheck(estimateId = id, asKind = com.example.domain.CheckKind.EGRESS)
+    }
+
+    /** From the look before sending to the list of what the egress window needs. Nothing goes out. */
+    fun seeEgress(estimateId: Long) {
+        dismissLaborWarning()
+        selectTab(AppTab.ESTIMATE)
+        runDeckCheck(estimateId, asKind = com.example.domain.CheckKind.EGRESS)
+    }
+
+    private suspend fun egressCheck(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>) = com.example.domain.EgressChecker.check(
+        lines, estimate.clientName,
+        com.example.data.DeckPlanStore.loadEgress(estimate.id)
+            ?: com.example.domain.EgressPlanReader.read(lines, estimate.projectTitle + "\n" + estimate.scopeNotes, com.example.data.DeckPlanStore.egressDigPrice()),
+        estimate.ratesFor(repository.settingsFlow.first()).hoursCushion
+    )
 
     fun saveConcretePlan(plan: com.example.domain.ConcretePlan?) {
         val id = uiState.value.activeEstimate?.id ?: return
@@ -5440,6 +5469,39 @@ class JobSiteViewModel(
         }
     }
 
+    /** True until it's read, so the question never flashes up at someone who already said no. */
+    val keptOldRate: StateFlow<Boolean> = repository.keptOldRateFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun keepOldRate() {
+        viewModelScope.launch { repository.keepOldRate() }
+    }
+
+    /** Moves the company to the new hourly rate; quotes already written stay where they are. */
+    fun switchCompanyRate() {
+        if (!requireAdminPermission("update company rates and settings")) return
+        viewModelScope.launch {
+            repository.switchCompanyRate(com.example.domain.RateSwitch.NEW).forEach { pushQuoteRates(it) }
+            _snackbarEvents.tryEmit("New quotes now charge \$${com.example.domain.EstimateCalculator.formatDecimal(com.example.domain.RateSwitch.NEW)} an hour.")
+        }
+    }
+
+    /**
+     * The Rates card on a quote. A quote with its own rates changes alone, else the company's do. The plumbing rate is
+     * always saved with the quote; off "Just this quote", new quotes start with it too.
+     */
+    fun updateQuoteRates(estimate: EstimateEntity?, before: GlobalSettings, updated: GlobalSettings, justThisQuote: Boolean) {
+        if (estimate != null && justThisQuote) return setQuoteOwnRates(estimate.id, updated)
+        val plumbingChanged = updated.plumbingLaborRate != before.plumbingLaborRate
+        if (!requireAdminPermission("update company rates and settings")) return
+        viewModelScope.launch {
+            repository.updateSettings(if (plumbingChanged) updated else updated.copy(plumbingLaborRate = null))
+            if (plumbingChanged && estimate != null && !estimate.isTimeAndMaterials) {
+                repository.setPlumbingRate(estimate.id, updated.plumbingLaborRate)
+                pushQuoteRates(estimate.id)
+            }
+        }
+    }
+
     private val _oldPriceWarning = MutableStateFlow<OldPriceWarning?>(null)
     /** Set when a draft is about to go out with prices that need a fresh look. */
     val oldPriceWarning: StateFlow<OldPriceWarning?> = _oldPriceWarning.asStateFlow()
@@ -5502,6 +5564,7 @@ class JobSiteViewModel(
         pace = repository.roomPace.numbers()
     )?.copy(
         fit = com.example.domain.FitCheck.check(lines, estimate.projectTitle, estimate.scopeNotes, estimate.id, repository.keptLines.keys(), repository.notDuplicates.pairs.value),
+        egress = com.example.domain.EgressChecker.gap(egressCheck(estimate, lines), estimate.id, repository.keptLines.keys()),
         rateIsThisQuotes = rateIsThisQuotes(estimate),
         usualCushionPct = if (estimate.isTimeAndMaterials) null else repository.hoursCushionPctFlow.first(),
         past = com.example.domain.PastJobs.find(

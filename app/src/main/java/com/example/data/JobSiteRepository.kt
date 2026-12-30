@@ -434,11 +434,12 @@ class JobSiteRepository(
     ): Long {
         val now = System.currentTimeMillis()
         // Jobs started from the clock are time and material
-        val cushion = if (projectTitle.startsWith(EstimateEntity.TM_TITLE_PREFIX)) 0.0 else settingsStore.hoursCushionPctFlow.first()
+        val hourly = projectTitle.startsWith(EstimateEntity.TM_TITLE_PREFIX)
+        val cushion = settingsStore.hoursCushionPctFlow.first()
         val id = estimateDao.insertEstimate(
             EstimateEntity(
                 id = UniqueIds.next(),
-                lockedRates = if (cushion <= 0.0) "" else QuoteRates.lock(
+                lockedRates = if (hourly) "" else QuoteRates.lock(
                     settingsStore.getCurrentSettingsSnapshot().copy(hoursCushion = HoursCushion(cushion)), null, own = false, nowMs = now
                 ),
                 clientId = clientId,
@@ -478,7 +479,8 @@ class JobSiteRepository(
                 approvedAtMs = null,
                 scheduledDateMs = null,
                 isClosedOut = false,
-                lockedRates = "",
+                // A new quote, so it gets today's rates, plumbing's too
+                lockedRates = QuoteRates.lock(settingsStore.getCurrentSettingsSnapshot(), null, own = false, nowMs = now),
                 isTimeAndMaterials = false,
                 lastUpdatedByName = createdByName.trim(),
                 lastUpdatedByUid = createdByUid.trim(),
@@ -562,6 +564,34 @@ class JobSiteRepository(
         val est = estimateDao.getEstimateById(estimateId) ?: return
         val rates = (own ?: settingsStore.getCurrentSettingsSnapshot()).copy(hoursCushion = est.hoursCushion)
         estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, QuoteRates.sentAtMs(est.lockedRates), own != null, now))
+    }
+
+    /** Changes what one quote charges for plumbing and leaves its other rates as they are. */
+    suspend fun setPlumbingRate(estimateId: Long, rate: Double?) {
+        val est = estimateDao.getEstimateById(estimateId) ?: return
+        val rates = est.ratesFor(settingsStore.getCurrentSettingsSnapshot()).copy(plumbingLaborRate = rate, hoursCushion = est.hoursCushion)
+        estimateDao.setLockedRates(estimateId, QuoteRates.lock(rates, QuoteRates.sentAtMs(est.lockedRates), est.hasOwnRates, System.currentTimeMillis()))
+    }
+
+    val keptOldRateFlow: Flow<Boolean> = settingsStore.keptOldRateFlow
+
+    suspend fun keepOldRate() = settingsStore.keepOldRate()
+
+    /**
+     * Moves the company to [rate] an hour. Drafts already written keep what they charge now; ones with nothing on them yet
+     * start fresh on the new rates. Returns the quotes it touched, to send to the other phones.
+     */
+    suspend fun switchCompanyRate(rate: Double): List<Long> {
+        val company = settingsStore.getCurrentSettingsSnapshot()
+        val drafts = estimateDao.getAllEstimatesSnapshot().filter {
+            it.estimateStatus() == EstimateStatus.DRAFT && !it.isTimeAndMaterials && !it.isClosedOut && !it.hasOwnRates
+        }
+        drafts.forEach { est ->
+            if (estimateDao.getLineItemsForEstimate(est.id).isNotEmpty()) setQuoteOwnRates(est.id, est.ratesFor(company))
+            else setPlumbingRate(est.id, company.plumbingLaborRate)
+        }
+        updateSettings(company.copy(hourlyLaborRate = rate))
+        return drafts.map { it.id }
     }
 
     val hoursCushionPctFlow: Flow<Double> = settingsStore.hoursCushionPctFlow
@@ -1261,7 +1291,7 @@ class JobSiteRepository(
         estimateDao.getAllEstimatesSnapshot().filter { it.isQuoteLocked && it.lockedRates.isBlank() }.forEach {
             // Saved at 0, so a copy another phone saved on purpose always wins over this one
             val sentAt = it.updatedAt.takeIf { _ -> it.estimateStatus() == EstimateStatus.PROPOSAL_SENT }
-            estimateDao.setLockedRates(it.id, QuoteRates.lock(current, sentAt, own = false, nowMs = 0L))
+            estimateDao.setLockedRates(it.id, QuoteRates.lock(current.copy(plumbingLaborRate = null), sentAt, own = false, nowMs = 0L))
         }
     }
 

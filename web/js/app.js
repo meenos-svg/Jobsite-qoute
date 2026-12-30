@@ -281,7 +281,7 @@ function renderJob(id) {
       <div>
         ${admin ? `<div class="card"><h2>Totals</h2><table class="totals">
           <tr><td>Materials</td><td class="num">${formatMoney(calc.materialSubtotal)}</td></tr>
-          <tr><td>Labor (${calc.totalLaborHours.toFixed(2)} h @ ${formatMoney(calc.effectiveHourlyRate)})</td><td class="num">${formatMoney(calc.laborSubtotal)}</td></tr>
+          <tr><td>Labor (${calc.plumbingHours > 0 ? `${(calc.totalLaborHours - calc.plumbingHours).toFixed(2)} h @ ${formatMoney(calc.effectiveHourlyRate)}, plumbing ${calc.plumbingHours.toFixed(2)} h @ ${formatMoney(calc.plumbingHourlyRate)}` : `${calc.totalLaborHours.toFixed(2)} h @ ${formatMoney(calc.effectiveHourlyRate)}`})</td><td class="num">${formatMoney(calc.laborSubtotal)}</td></tr>
           <tr><td>Markup</td><td class="num">${formatMoney(calc.totalMarkup)}</td></tr>
           <tr><td>Tax</td><td class="num">${formatMoney(calc.taxAmount)}</td></tr>
           <tr class="grand"><td>${co.approved.length ? 'Original total' : 'Total'}</td><td class="num">${formatMoney(calc.grandTotal)}</td></tr>

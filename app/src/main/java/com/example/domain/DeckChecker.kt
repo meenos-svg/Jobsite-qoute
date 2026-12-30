@@ -8,7 +8,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /** Which takeoff check ran. */
-enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check"), SIDING("Siding check"), ROOF("Roof check"), FLOOR("Flooring check"), FRAME("Framing check"), CONCRETE("Concrete check") }
+enum class CheckKind(val title: String) { DECK("Deck check"), DOOR("Door check"), ROOMS("Drywall and paint check"), SIDING("Siding check"), ROOF("Roof check"), FLOOR("Flooring check"), FRAME("Framing check"), CONCRETE("Concrete check"), EGRESS("Egress check") }
 
 /** What the deck check found: fixes it can apply, and things only you can fix. */
 data class DeckCheckResult(
@@ -29,6 +29,7 @@ data class DeckCheckResult(
     val floorPlan: FloorPlan? = null,
     val framePlan: FramePlan? = null,
     val concretePlan: ConcretePlan? = null,
+    val egressPlan: EgressPlan? = null,
     /** The quote's man-hours, shown with every kind of check. */
     val labor: QuoteLaborCheck.Result? = null,
     /** Which check made this: the window shows that check's plan. */
@@ -43,7 +44,7 @@ data class DeckCheckResult(
         instruction = "Deck check",
         assistantNote = (listOfNotNull(factsNote, plan?.let { "Deck plan: " + it.summary() }, doorPlan?.let { "Openings: " + it.summary() }, roomPlan?.let { "Rooms: " + it.summary() }, sidingPlan?.let { "Walls: " + it.summary() },
             roofPlan?.let { "Roof: " + it.summary() }, floorPlan?.let { "Floors: " + it.summary() },
-            framePlan?.let { "Framing: " + it.summary() }, concretePlan?.let { "Concrete: " + it.summary() }) + warnings).joinToString("\n"),
+            framePlan?.let { "Framing: " + it.summary() }, concretePlan?.let { "Concrete: " + it.summary() }, egressPlan?.let { "Egress: " + it.summary() }) + warnings).joinToString("\n"),
         additions = additions,
         updates = updates
     )

@@ -155,6 +155,28 @@ class EstimateScreenTest {
     }
 
     @Test
+    // A text box in a window never settles in this test library on wider screens
+    @Config(qualifiers = "w320dp-h891dp-night-xxhdpi")
+    fun checkQuoteFindsWhatTheEgressNeedsAndAddsIt() {
+        start()
+        runBlocking { repo.addLineItems(listOf(line(6, "Windows", "Egress Window Well and Inswing Casement Window", 1.0, "each", 1850.0, 16.0).copy(verificationNote = "excavation, cut concrete, and install"))) }
+        vm.runDeckCheck(1)
+        rule.waitUntil(10_000) { idle(); vm.deckCheck.value?.kind == com.example.domain.CheckKind.EGRESS }
+        rule.onNodeWithTag("egress_gap").assertExists()
+        vm.saveEgressPlan(vm.deckCheck.value!!.egressPlan!!.copy(block = true, digPrice = 600.0))
+        rule.waitUntil(10_000) { idle(); vm.deckCheck.value?.egressPlan?.block == true }
+        rule.onNodeWithText("Apply egress fixes").performClick()
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.lineItems.size > 6 }
+        val lines = vm.uiState.value.lineItems
+        assertEquals(2.0 to 600.0, lines.single { it.itemName.startsWith("Excavator") }.let { it.qty to it.unitMaterialCost })
+        assertEquals(18.0, lines.single { it.id == 6L }.laborHours, 0.0)
+        // Nothing left, so the next check is for the quote's own trade, and the price is there for the next egress
+        vm.runDeckCheck(1)
+        rule.waitUntil(10_000) { idle(); vm.deckCheck.value.let { it != null && it.kind != com.example.domain.CheckKind.EGRESS && it.labor?.egress == null } }
+        assertEquals(600.0, DeckPlanStore.egressDigPrice(), 0.0)
+    }
+
+    @Test
     fun puttingARoomOnSavesItAndKeepsTheWordsIfTheAiCantRun() {
         start()
         rule.onNodeWithTag("room_box_put_on").assertIsNotEnabled()

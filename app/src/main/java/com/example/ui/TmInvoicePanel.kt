@@ -80,6 +80,8 @@ fun TmInvoicePanel(
 ) {
     var invoiceNumber by rememberSaveable(estimate.id) { mutableStateOf(TmInvoiceCalculator.defaultInvoiceNumber(estimate.id)) }
     var rateText by rememberSaveable(estimate.id) { mutableStateOf(numberText(settings.hourlyLaborRate)) }
+    var plumbingText by rememberSaveable(estimate.id) { mutableStateOf(settings.plumbingLaborRate?.let(::numberText).orEmpty()) }
+    val hasPlumbing = laborEntries.any { com.example.domain.PlumbingRate.isPlumbingPunch(it.note) }
     var markupText by rememberSaveable(estimate.id) { mutableStateOf(numberText(settings.materialMarkupPct)) }
     var paidText by rememberSaveable(estimate.id) { mutableStateOf("") }
     var terms by rememberSaveable(estimate.id) { mutableStateOf("Due on receipt") }
@@ -94,6 +96,7 @@ fun TmInvoicePanel(
         invoiceNumber = invoiceNumber.trim(),
         periodStartMs = periodStart(period, now),
         laborRatePerHour = rateText.toDoubleOrNull() ?: 0.0,
+        plumbingRatePerHour = plumbingText.toDoubleOrNull(),
         materialMarkupPct = markupText.toDoubleOrNull() ?: 0.0,
         roundToQuarterHour = roundQuarter,
         addSalesTax = addTax,
@@ -196,7 +199,7 @@ fun TmInvoicePanel(
 
             FoldRow(
                 Icons.Default.Tune, "Rate, tax and notes",
-                "\$${rateText.ifBlank { "0" }} an hour, ${markupText.ifBlank { "0" }}% on materials, ${if (addTax) "tax added" else "no tax"}",
+                "\$${rateText.ifBlank { "0" }} an hour, ${if (hasPlumbing && plumbingText.isNotBlank()) "\$$plumbingText for plumbing, " else ""}${markupText.ifBlank { "0" }}% on materials, ${if (addTax) "tax added" else "no tax"}",
                 "tm_invoice_options", key = estimate.id
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -204,6 +207,8 @@ fun TmInvoicePanel(
                         MoneyField(rateText, "Labor rate \$/hr", Modifier.weight(1f)) { rateText = it }
                         MoneyField(markupText, "Material markup %", Modifier.weight(1f)) { markupText = it }
                     }
+                    // Only when someone clocked plumbing, so other invoices don't get another box
+                    if (hasPlumbing) MoneyField(plumbingText, "Plumbing rate \$/hr", Modifier.fillMaxWidth()) { plumbingText = it }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = invoiceNumber, onValueChange = { invoiceNumber = it.take(30) },

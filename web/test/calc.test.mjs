@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  D, toNum, computeBilledQty, calculateEstimate, summarizeChangeOrders, paymentSchedule,
+  D, toNum, computeBilledQty, calculateEstimate, isPlumbing, summarizeChangeOrders, paymentSchedule,
   folderFor, daysUntilExpiry, calculatePnl, settingsFromCompany,
   expiresAtMs, lockRates, ratesFor, actualCost, calendarItems, dayKey, oldPriceLines, withClockedLabor, changeOrderHours, clientItemNumber, missingPrice, itemNumberToSave, materialBalance,
 } from '../js/calc.js';
@@ -272,4 +272,22 @@ test('material tab matches MaterialBalanceTest', () => {
   // Time & Materials only adds up
   const tm = materialBalance(calc, co, receipts, true);
   assert.deepEqual([tm.hasBudget, tm.isOver, tm.rows[0].left, money(tm.used)], [false, false, null, '1300.50']);
+});
+
+test('plumbing has its own rate, saved with the quote, same as PlumbingRateTest', () => {
+  const yes = [['Plumbing', 'Anything'], ['Bath & Shower', 'Install toilet'], ['General', 'Replace kitchen faucet'], ['', '50 gal water heater']];
+  const no = [['Demo', 'Remove toilet'], ['Bath & Shower', 'Toilet paper holder'], ['General', 'Egress well drain, 4-in pipe, grate and filter fabric'],
+    ['Egress window', 'Egress well drain'], ['Bath & Shower', 'Tub surround'], ['Concrete', 'Drain pipe'], ['Framing', '2x4 stud']];
+  yes.forEach(([c, n]) => assert.equal(isPlumbing(c, n), true, `${c}: ${n}`));
+  no.forEach(([c, n]) => assert.equal(isPlumbing(c, n), false, `${c}: ${n}`));
+
+  const items = [{ category: 'Framing', itemName: 'Labor: wall', qty: 1, laborHours: 10 }, { category: 'Plumbing', itemName: 'Labor: rough-in', qty: 1, laborHours: 5 }];
+  const company = settingsFromCompany({ hourlyLaborRate: 65, laborMarkupPct: 0, materialMarkupPct: 0, taxRatePct: 0 });
+  // What the phone writes for a new quote
+  const billing = { lockedRates: '65.0|1.0|0.0|0.0|0.0|true|0|false|100~0.0~p:92.0' };
+  const rates = ratesFor(billing, company, 'draft');
+  assert.equal(money(calculateEstimate(items, rates).grandTotal), '1110.00');
+  assert.equal(money(calculateEstimate(items, ratesFor(undefined, company, 'draft')).grandTotal), '975.00');
+  const sent = { lockedRates: lockRates(rates, 5, false, 200) };
+  assert.equal(money(calculateEstimate(items, ratesFor(sent, settingsFromCompany({ hourlyLaborRate: 80 }), 'proposal_sent')).grandTotal), '1110.00');
 });

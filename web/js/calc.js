@@ -108,6 +108,17 @@ export function settingsFromCompany(c = {}) {
   };
 }
 
+/** Port of PlumbingRate: a line's section decides, and a bathroom or General line counts when its name is plainly plumbing. */
+const MIXED_SECTIONS = new Set(['', 'general', 'bath & shower', 'bath', 'bathroom', 'kitchen']);
+const PLUMBING = /\b(plumb(er|ers|ing)|toilets?|faucets?|(shower|mixing|shut-?off|supply|diverter) valves?|shut-?offs?|water heaters?|p-?traps?|pex|(supply|water|drain|sewer|waste) (lines?|pipes?)|(shower|tub|sink|floor) drains?|closet flanges?|hose bibbs?|sump pumps?|garbage disposals?)\b/;
+const NOT_PLUMBING = /\b(egress|window wells?|well drain|french drains?|footing drains?|gutters?|downspouts?|yard|demo|demolition|tear[- ]?(out|off)|paper holders?|grab bars?|caulk\w*|paint\w*|tiles?|drywall)\b/;
+export function isPlumbing(category, itemName) {
+  const section = String(category || '').trim().toLowerCase();
+  if (section.includes('plumbing') && !section.includes('electrical')) return true;
+  const name = String(itemName || '').toLowerCase();
+  return MIXED_SECTIONS.has(section) && PLUMBING.test(name) && !NOT_PLUMBING.test(name);
+}
+
 /** The six rates that make a total, same text as QuoteRates in the app. */
 export const encodeRates = (s) => [
   s.hourlyLaborRate, s.emergencyRateMultiplier, s.materialMarkupPct, s.laborMarkupPct, s.taxRatePct, s.taxMaterialsOnly,
@@ -115,7 +126,10 @@ export const encodeRates = (s) => [
 
 /** What's saved with a quote when it's sent, won or closed out: its rates, the day it was sent, and whether they're its own. */
 export const lockRates = (s, sentAtMs, own, nowMs) => `${encodeRates(s)}|${sentAtMs || 0}|${!!own}|${nowMs}${
-  s.hoursCushion ? `~${s.hoursCushion.pct}~${Object.entries(s.hoursCushion.handSet).map(([id, h]) => `${id}:${h}`).join(',')}` : ''}`;
+  s.hoursCushion || s.plumbingLaborRate != null ? `~${s.hoursCushion?.pct ?? 0}~${[
+    ...Object.entries(s.hoursCushion?.handSet ?? {}).map(([id, h]) => `${id}:${h}`),
+    ...(s.plumbingLaborRate != null ? [`p:${s.plumbingLaborRate}`] : []),
+  ].join(',')}` : ''}`;
 
 const lockPart = (billing, i) => {
   const parts = String(billing?.lockedRates || '').split('|');
@@ -128,7 +142,15 @@ export const hasOwnRates = (billing) => lockPart(billing, 7) === 'true';
 export function ratesFor(billing, settings, status) {
   const rates = savedRates(billing, settings, status);
   const cushion = billing?.timeAndMaterials ? null : hoursCushion(billing);
-  return cushion ? { ...rates, hoursCushion: cushion } : rates;
+  const plumbingLaborRate = savedPlumbingRate(billing);
+  return { ...rates, ...(cushion ? { hoursCushion: cushion } : {}), ...(plumbingLaborRate != null ? { plumbingLaborRate } : {}) };
+}
+
+/** What this quote charges for an hour of plumbing, "p:92.0" next to the hand-set hours. Null = one rate for everything. */
+function savedPlumbingRate(billing) {
+  const entry = (lockPart(billing, 8).split('~')[2] || '').split(',').find((p) => p.startsWith('p:'));
+  const rate = entry ? Number(entry.slice(2) || NaN) : NaN;
+  return Number.isFinite(rate) && rate >= 0 ? rate : null;
 }
 
 function savedRates(billing, settings, status) {
@@ -149,7 +171,7 @@ export function hoursCushion(billing) {
   const parts = lockPart(billing, 8).split('~');
   const pct = Number(parts[1]);
   if (parts.length !== 3 || parts[1].trim() === '' || !Number.isFinite(pct)) return null;
-  const handSet = Object.fromEntries(parts[2].split(',').filter(Boolean).map((p) => p.split(':')).map(([id, h]) => [id, Number(h)]));
+  const handSet = Object.fromEntries(parts[2].split(',').filter((p) => p && !p.startsWith('p:')).map((p) => p.split(':')).map(([id, h]) => [id, Number(h)]));
   return { pct: Math.min(100, Math.max(0, pct)), handSet };
 }
 
@@ -186,6 +208,8 @@ export const clientItemNumber = (item) => {
 /** Port of EstimateCalculator.calculate. Items use the Firestore line item fields. */
 export function calculateEstimate(items, settings) {
   const hourlyRate = round(mul(D(Math.max(0, settings.hourlyLaborRate)), D(settings.emergencyRateMultiplier)), 2);
+  const plumbingRate = settings.plumbingLaborRate == null ? null
+    : round(mul(D(Math.max(0, settings.plumbingLaborRate)), D(settings.emergencyRateMultiplier)), 2);
   const matPct = D(Math.max(0, settings.materialMarkupPct));
   const labPct = D(Math.max(0, settings.laborMarkupPct));
   const matMult = SCALE + div(matPct, HUNDRED, 6);
@@ -204,7 +228,8 @@ export function calculateEstimate(items, settings) {
     baseHours += safeNonNeg(item.laborHours);
     if (unitCost <= 0 && billedQty > 0) unpriced += 1;
     const lineMat = round(mul(D(billedQty), D(unitCost)), 2);
-    const lineLab = round(mul(D(hours), hourlyRate), 2);
+    const plumbing = plumbingRate != null && isPlumbing(item.category, item.itemName);
+    const lineLab = round(mul(D(hours), plumbing ? plumbingRate : hourlyRate), 2);
     const clientMat = round(mul(lineMat, matMult), 2);
     const clientLab = round(mul(lineLab, labMult), 2);
     materialSub += lineMat;
@@ -214,6 +239,7 @@ export function calculateEstimate(items, settings) {
       item,
       billedQty,
       chargedHours: hours,
+      isPlumbing: plumbing,
       lineMaterialCost: lineMat,
       lineLaborCost: lineLab,
       lineTotal: lineMat + lineLab,
@@ -283,6 +309,8 @@ export function calculateEstimate(items, settings) {
     totalLaborHours: totalHours,
     baseLaborHours: baseHours,
     effectiveHourlyRate: hourlyRate,
+    plumbingHourlyRate: plumbingRate,
+    plumbingHours: lines.reduce((a, l) => a + (l.isPlumbing ? l.chargedHours : 0), 0),
     materialSubtotal: materialSub,
     laborSubtotal: laborSub,
     materialMarkupAmount: materialMarkup,

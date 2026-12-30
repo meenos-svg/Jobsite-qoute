@@ -45,15 +45,15 @@ fun WorkerCostCard(crewCostPerHour: Double, onSave: (Double) -> Unit) {
                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold
             )
             Text("Margin is the share of the price left after materials and labor. Your overhead still comes out of it.", style = MaterialTheme.typography.bodySmall)
-            if (!known || changing) CrewCostField { onSave(it); changing = false }
+            if (!known || changing) CrewCostField(crewCostPerHour) { onSave(it); changing = false }
             else TextButton(onClick = { changing = true }, modifier = Modifier.testTag("pnl_worker_cost_change")) { Text("Change") }
         }
     }
 }
 
-/** The quote bar's margin. Until a worker's cost is saved it asks for that instead of showing a wrong number. Admins only. */
+/** The quote bar's margin; tapping it always opens the worker cost. Until a worker's cost is saved it asks for that instead of showing a wrong number. Admins only. */
 @Composable
-fun QuoteMarginChip(margin: QuoteMargin, targetPct: Double, onSaveWorkerCost: (Double) -> Unit) {
+fun QuoteMarginChip(margin: QuoteMargin, targetPct: Double, workerCost: Double = 0.0, onSaveWorkerCost: (Double) -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
     val under = margin.knowsCost && margin.pct < targetPct
     fun pct(v: Double) = String.format(Locale.US, "%.1f%%", v)
@@ -66,7 +66,7 @@ fun QuoteMarginChip(margin: QuoteMargin, targetPct: Double, onSaveWorkerCost: (D
         },
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier
-            .then(if (margin.knowsCost) Modifier else Modifier.clickable { asking = true })
+            .clickable { asking = true }
             .testTag("admin_estimate_margin_badge")
     ) {
         Text(
@@ -82,7 +82,7 @@ fun QuoteMarginChip(margin: QuoteMargin, targetPct: Double, onSaveWorkerCost: (D
     if (asking) AlertDialog(
         onDismissRequest = { asking = false },
         title = { Text("What does a worker cost you?") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { CrewCostField { onSaveWorkerCost(it); asking = false } } },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { CrewCostField(workerCost) { onSaveWorkerCost(it); asking = false } } },
         confirmButton = { TextButton(onClick = { asking = false }) { Text("Close") } }
     )
 }
