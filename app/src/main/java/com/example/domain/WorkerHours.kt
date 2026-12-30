@@ -184,8 +184,14 @@ object WorkerHours {
         return hours + minutes / 60.0
     }
 
-    /** Something the office should know about a punch. [warn] marks the ones worth a question; [lat]/[lng] open on a map. */
-    data class PunchNote(val text: String, val warn: Boolean = false, val lat: Double? = null, val lng: Double? = null)
+    /**
+     * Something the office should know about a punch. [warn] marks the ones worth a question for the worker, [checkJob] the
+     * ones where the job's own address looks wrong; [lat]/[lng] open on a map.
+     */
+    data class PunchNote(val text: String, val warn: Boolean = false, val lat: Double? = null, val lng: Double? = null, val checkJob: Boolean = false)
+
+    /** Nobody clocks in this far from a job. The map matched the job's address to the wrong place. */
+    private const val WRONG_PLACE_MILES = 100.0
 
     /**
      * Where a punch was made and what doesn't add up, from the clock-in page's records. Workers can't change those, so a
@@ -204,7 +210,9 @@ object WorkerHours {
                 else add(PunchNote("$label: ${if (r.gps == "denied") "location was blocked on the phone" else "the phone couldn't get a location"}", warn = true))
                 val reason = if (wentToLunch(r)) r.reason.removePrefix(LUNCH).trimStart('.', ' ') else r.reason
                 if (wentToLunch(r)) add(PunchNote("Out for lunch"))
-                if (reason.isNotBlank()) {
+                if (reason.isNotBlank() && located && (r.jobMiles ?: 0.0) > WRONG_PLACE_MILES) {
+                    add(PunchNote("The map put this job ${formatMiles(r.jobMiles!!)} away, likely the wrong place. Check that the job's address has its town and state. They said: $reason", checkJob = true))
+                } else if (reason.isNotBlank()) {
                     val away = if (!located) "" else r.jobMiles?.let { "${formatMiles(it)} from the job. " } ?: "Not at the job. "
                     add(PunchNote("${away}They said: $reason", warn = true))
                 } else if (located && r.jobMiles == null) add(PunchNote("$label: not checked against the job's address"))

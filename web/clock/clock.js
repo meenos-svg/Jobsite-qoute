@@ -12,7 +12,7 @@ import {
 import { firebaseConfig, FIRESTORE_DB_ID } from '../js/config.js';
 import { joinCompanyWithInvite, newLocalId } from '../js/edit.js';
 import { laborHours } from '../js/calc.js';
-import { weekStart, jobCheck, isRough, formatMiles, sameTmJob, jobsAtAddress, streetOf, TM_TITLE } from '../js/hours.js';
+import { weekStart, siteCheck, isRough, formatMiles, sameTmJob, jobsAtAddress, streetOf, TM_TITLE } from '../js/hours.js';
 import { whereAmI, addressAt, placeOf } from './places.js';
 import { phone, googleWorks, watchInstall, askToInstall, installHtml } from './install.js';
 
@@ -187,8 +187,8 @@ async function checkPlace(kind, job) {
       return { place: here, reason: answer.reason };
     }
     // eslint-disable-next-line no-await-in-loop
-    const [address, site] = await Promise.all([addressAt(here), placeOf(job?.jobAddress)]);
-    const { miles, away } = jobCheck(here, site, job?.jobAddress);
+    const [address, site] = await Promise.all([addressAt(here), placeOf(job?.jobAddress, S.company, here)]);
+    const { miles, away } = siteCheck(here, site);
     const rough = isRough(here);
     const place = { ...here, address: address && rough ? `Near ${address}`.slice(0, 300) : address, miles };
     if (!away) return { place, reason: '' };
@@ -326,7 +326,7 @@ async function switchJob(entry, job, task) {
     if (!checked) return;
     const { place, reason } = checked;
     // One spot for both records, so the job they left gets its own distance and the office sees why it's far
-    const left = place.gps === 'ok' ? jobCheck(place, await placeOf(jobOf(entry)?.jobAddress), jobOf(entry)?.jobAddress) : null;
+    const left = place.gps === 'ok' ? siteCheck(place, await placeOf(jobOf(entry)?.jobAddress, S.company, place)) : null;
     if (running()?._id !== entry._id) return;
     const next = newEntry(job, task, atMs);
     saveOffice(job);
@@ -506,8 +506,8 @@ $app.addEventListener('change', (ev) => {
     document.getElementById('newJob').hidden = S.pickedJob !== NEW_JOB;
     document.querySelector('#in, #switchNow').disabled = false;
     // Looked up now so it's on the phone if the signal drops before they clock in
-    placeOf(jobFor(S.pickedJob)?.jobAddress);
-  } else if (ev.target.id === 'newAddress') placeOf(ev.target.value.trim().slice(0, 300));
+    placeOf(jobFor(S.pickedJob)?.jobAddress, S.company);
+  } else if (ev.target.id === 'newAddress') placeOf(ev.target.value.trim().slice(0, 300), S.company);
   else if (ev.target.id === 'task') saveDraft({ task: ev.target.value });
 });
 $app.addEventListener('input', (ev) => {

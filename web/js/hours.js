@@ -183,17 +183,16 @@ export function siteCheck(here, site) {
 }
 
 /**
- * siteCheck for a job's address as it was typed. With no town in it the map may have picked the same street in another
- * state, so a match that far off says nothing about where the worker is.
+ * Does an address say which town it means? Only with a ZIP, or a town and state. Anything less can match the same street
+ * hundreds of miles away.
  */
-export function jobCheck(here, site, address) {
-  const check = siteCheck(here, site);
-  const noTown = !/,\s*[a-z]|\d{5}\s*$/i.test(String(address || ''));
-  return noTown && check.miles > 100 ? { miles: null, away: false } : check;
-}
+export const namesTown = (address) => /\d{5}(-\d{4})?\s*$|,\s*[a-z][a-z.' -]{2,},?\s+([a-z]{2}|maryland|pennsylvania|(west )?virginia|ohio)\.?\s*$/i.test(String(address || ''));
 
 /** Past this much GPS error the street address is only a guess. */
 export const isRough = (here) => (here.accuracyM || 0) > 100;
+
+/** Nobody clocks in this far from a job. The map matched the job's address to the wrong place. */
+const WRONG_PLACE_MILES = 100;
 
 export const formatMiles = (m) => (m < 0.1 ? 'under 0.1 mi' : `${m < 10 ? m.toFixed(1) : Math.round(m)} mi`);
 
@@ -201,7 +200,7 @@ const clock = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric'
 
 /**
  * What the office should know about a punch, from the clock-in page's records. Workers can't change those records, so a
- * time or job that was changed afterward shows here. warn marks the ones worth a question.
+ * time or job that was changed afterward shows here. warn marks the ones worth a question for the worker.
  */
 export function punchNotes(entry, records) {
   const mine = records.filter((r) => r.laborLocalId === entry.localId);
@@ -218,7 +217,9 @@ export function punchNotes(entry, records) {
     else notes.push({ text: `${label}: ${r.gps === 'denied' ? 'location was blocked on the phone' : 'the phone couldn\'t get a location'}`, warn: true });
     const reason = wentToLunch(r) ? r.reason.slice(LUNCH.length).replace(/^[.\s]+/, '') : r.reason;
     if (wentToLunch(r)) notes.push({ text: 'Out for lunch', warn: false });
-    if (reason) {
+    if (reason && point && r.jobMiles > WRONG_PLACE_MILES) {
+      notes.push({ text: `The map put this job ${formatMiles(r.jobMiles)} away, likely the wrong place. Check that the job's address has its town and state. They said: ${reason}`, warn: false });
+    } else if (reason) {
       notes.push({ text: `${point ? `${Number.isFinite(r.jobMiles) ? `${formatMiles(r.jobMiles)} from the job` : 'Not at the job'}. ` : ''}They said: ${reason}`, warn: true });
     } else if (point && !Number.isFinite(r.jobMiles)) notes.push({ text: `${label}: not checked against the job's address`, warn: false });
     if (Math.abs((time || 0) - r.atMs) > 60000) notes.push({ text: `Time changed: they clocked ${kind} at ${clock(r.atMs)}`, warn: true });
