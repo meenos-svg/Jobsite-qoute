@@ -34,6 +34,8 @@ class JobSiteRepository(
     val unsentLines = UnsentLines(context)
     val noExtraWork = NoExtraWork(context)
     val unsentHours = UnsentHours(context)
+    /** Punches made on the home screen widget that [PunchSender] hasn't got to the office yet. */
+    val unsentWidgetPunches = UnsentHours(context, "unsent_widget_punches")
     val lunchBreak = LunchBreak(context)
     val notDuplicates = NotDuplicates(context)
     val googlePrices = GooglePrices(context)
@@ -184,6 +186,7 @@ class JobSiteRepository(
         unsentLines.clearAll()
         noExtraWork.clearAll()
         unsentHours.clearAll()
+        unsentWidgetPunches.clearAll()
         lunchBreak.end()
         notDuplicates.clearAll()
         googlePrices.clearAll()

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.example.domain.BidGuard
 import com.example.domain.CalendarPlanner
+import com.example.data.PhoneClock
 import com.example.data.CalendarEventEntity
 import com.example.data.UniqueIds
 import com.example.domain.OldPrices
@@ -6219,6 +6220,8 @@ class JobSiteViewModel(
         else uiState.value.allEstimateSummaries.firstOrNull { it.estimate.id == estimateId }
             ?.estimate?.let { it.projectTitle.ifBlank { it.jobAddress } }.orEmpty()
 
+    private val phoneClock = PhoneClock(repository)
+
     /** The punch this phone's owner went to lunch from; see [WorkerHours.atLunch]. */
     val lunchEntryId: StateFlow<Long> = repository.lunchBreak.entryId
 
@@ -6227,15 +6230,9 @@ class JobSiteViewModel(
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val stopped = repository.getRunningLaborEntries(uid).map { it.clockedOutAt(now) }
+            val stopped = phoneClock.startLunch(uid, now)
             if (stopped.isEmpty()) return@launch
-            // Written down first, so the lunch screen is there the moment the clock stops
-            repository.lunchBreak.start(stopped.maxBy { it.startedAt }.id)
-            stopped.forEach {
-                repository.upsertLaborEntry(it)
-                repository.cancelClockReminder(it.id)
-                cloudSyncCoordinator?.pushLaborEntryNow(it)
-            }
+            stopped.forEach { cloudSyncCoordinator?.pushLaborEntryNow(it) }
             _snackbarEvents.tryEmit("Lunch started. You're off the clock.")
         }
     }
@@ -6245,25 +6242,8 @@ class JobSiteViewModel(
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            repository.getRunningLaborEntries(uid).forEach { running ->
-                val stopped = running.clockedOutAt(now)
-                repository.upsertLaborEntry(stopped)
-                repository.cancelClockReminder(stopped.id)
-                cloudSyncCoordinator?.pushLaborEntryNow(stopped)
-            }
-            repository.lunchBreak.end()
-            val entry = LaborEntryEntity(
-                estimateId = estimateId,
-                workerUid = uid,
-                workerName = currentLaborWorkerName(),
-                startedAt = now,
-                note = task.trim().take(200),
-                updatedAt = now
-            )
-            repository.upsertLaborEntry(entry)
-            val jobTitle = clockJobTitle(estimateId)
-            repository.scheduleClockReminder(entry, jobTitle)
-            cloudSyncCoordinator?.pushLaborEntryNow(entry)
+            phoneClock.clockIn(estimateId, uid, currentLaborWorkerName(), task, clockJobTitle(estimateId), now)
+                .forEach { cloudSyncCoordinator?.pushLaborEntryNow(it) }
             _snackbarEvents.tryEmit(if (task.isBlank()) "Clock started." else "Clock started • ${task.trim()}.")
         }
     }
@@ -6312,17 +6292,12 @@ class JobSiteViewModel(
         val uid = currentLaborWorkerUid()
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val running = repository.getRunningLaborEntries(uid)
-            if (running.isEmpty()) return@launch
-            val stoppedEntries = running.map { r ->
+            val stoppedEntries = phoneClock.clockOut(uid) { r ->
                 val note = if (detail.isBlank()) r.note else laborNote(laborTaskOf(r), detail)
                 r.clockedOutAt(now, breakMinutes ?: r.breakMinutes).copy(note = note)
             }
-            stoppedEntries.forEach { stopped ->
-                repository.upsertLaborEntry(stopped)
-                repository.cancelClockReminder(stopped.id)
-                cloudSyncCoordinator?.pushLaborEntryNow(stopped)
-            }
+            if (stoppedEntries.isEmpty()) return@launch
+            stoppedEntries.forEach { cloudSyncCoordinator?.pushLaborEntryNow(it) }
             val hrs = stoppedEntries.sumOf { it.hours(now) }
             _snackbarEvents.tryEmit("Clocked out • ${String.format(Locale.US, "%.2f", hrs)} hrs logged.")
         }

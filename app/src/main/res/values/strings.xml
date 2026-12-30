@@ -1,6 +1,10 @@
 <resources>
     <string name="app_name">JobSite Quote</string>
 
+    <!-- Home screen widget -->
+    <string name="clock_widget_name">Time clock</string>
+    <string name="clock_widget_about">See if you\'re on the clock, and clock in, out or to lunch.</string>
+
     <!-- Navigation -->
     <string name="nav_hub">Hub</string>
     <string name="nav_new_estimate">Estimate</string>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="clock_widget_surface">#FF18202B</color>
+    <color name="clock_widget_text">#FFF1F5F9</color>
+    <color name="clock_widget_muted">#FF94A3B8</color>
+    <color name="clock_widget_plain">#FF334155</color>
+    <color name="clock_widget_on_plain">#FFF1F5F9</color>
+</resources>
