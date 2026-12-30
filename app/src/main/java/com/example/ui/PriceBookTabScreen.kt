@@ -574,7 +574,7 @@ private fun PriceBookItemPage(
     var unit by remember { mutableStateOf(initial?.unit ?: "each") }
     var unitExpanded by remember { mutableStateOf(false) }
     var unitCost by remember { mutableStateOf(initial?.let { EstimateCalculator.formatDecimal(it.unitCost) }.orEmpty()) }
-    var labor by remember { mutableStateOf(EstimateCalculator.formatDecimal(initial?.defaultLaborHrs ?: 0.25)) }
+    var labor by remember { mutableStateOf(initial?.let { EstimateCalculator.formatDecimal(it.defaultLaborHrs) }.orEmpty()) }
 
     QuoteToolPage(if (initial == null) "Add an item" else "Change this item", onDismiss) {
         OutlinedTextField(

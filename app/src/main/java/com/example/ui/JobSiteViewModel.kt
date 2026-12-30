@@ -4223,7 +4223,7 @@ class JobSiteViewModel(
                 com.example.domain.CheckKind.DECK -> com.example.domain.DeckChecker.check(
                     lines = lines, clientName = estimate.clientName, scopeNarrative = estimate.proposalScopeNarrative,
                     priceBook = book, facts = facts, plan = plan)
-            }
+            }.let { com.example.domain.NeedsHours.withBookHours(it, book) }
             // Rooms from the walk-through it had to leave out, unless he typed the list himself
             val savedList = checked.roomPlan?.fromQuote == false || checked.floorPlan?.fromQuote == false
             val result = (if (savedList) checked else checked.copy(warnings = checked.warnings + com.example.domain.WalkSizes.missing(estimate.scopeNotes, kind)))

@@ -189,7 +189,9 @@ object QuoteLaborCheck {
         val lines = calc.lines.map { line ->
             val item = line.item.let { if (it.laborHours.isFinite() && it.laborHours > 0.0) it else it.copy(laborHours = 0.0) }
             val spot = spots[item.id]
-            val own = bookHours(item, book[item.matchedSkuCode])
+            // A line with no hours can take them from the Price Book item of the same name, number or not
+            val booked = book[item.matchedSkuCode] ?: if (item.laborHours > 0.0) null else NeedsHours.bookItem(item.itemName, item.unit, item.matchedSkuCode, priceBook)
+            val own = bookHours(item, booked)
             // The room and coats don't second-guess hours the contractor typed
             val typed = rates.hoursCushion.skips(item.id, item.laborHours)
             val base = if (typed) own?.let { RoomPace.Baseline(it, "", false) } else RoomPace.baseline(item, own, spot, pace)
@@ -207,7 +209,7 @@ object QuoteLaborCheck {
             }
             if (okayKey(item) in okayed) Line(item, line.clientLaborTotal, emptyList(), okayed = true, spot = spot)
             else Line(item, line.clientLaborTotal, flags, short, spot = spot, bookWhy = base?.why?.takeIf { short != null && base.adjusted },
-                bookUnsure = short != null && own != null && StoreNumbers.mayBeAppsOwn(book.getValue(item.matchedSkuCode!!)))
+                bookUnsure = short != null && own != null && booked != null && StoreNumbers.mayBeAppsOwn(booked))
         }
         RoomPace.tearOutFloor(items, picks)?.let { questions += RoomPace.Question(RoomPace.Ask.TEAR_OUT, it, CheckKind.FLOOR) }
         return Result(lines.filter { it.hours > 0.0 || it.flags.isNotEmpty() || it.okayed }, calc.clientLaborTotal, crewCostPerHour, dump(items, okayed),
@@ -215,17 +217,17 @@ object QuoteLaborCheck {
     }
 
     private fun noLabor(item: EstimateLineItemEntity, priceBook: List<PriceBookItemEntity>, laborLineFor: Set<String>): String? {
-        if (item.laborHours > 0.0 || TaxRules.isNonTaxable(item)) return null
+        if (item.laborHours > 0.0 || TaxRules.isNonTaxable(item) || NeedsHours.isFee(item.itemName) || NeedsHours.isOthersTrade(item.category, item.itemName)) return null
         if (OldPrices.readsLikeLabor(item.itemName, item.unit)) return if (item.unitMaterialCost > 0.0) null else "No man-hours on it"
         if (item.category.trim().lowercase(Locale.US) in laborLineFor) return null
-        return if (LaborDefaults.suggest(item.category, item.unit, item.itemName, priceBook).hours > 0.0) "No man-hours to install it" else null
+        return if (NeedsHours.takesTime(item.category, item.unit, item.itemName) || LaborDefaults.suggest(item.category, item.unit, item.itemName, priceBook).hours > 0.0) "No man-hours to install it" else null
     }
 
     /** Only against hours the contractor set: the app's own general numbers prove nothing about this crew. */
     private fun bookHours(item: EstimateLineItemEntity, book: PriceBookItemEntity?): Double? {
         if (book == null || item.qty <= 0.0 || book.defaultLaborHrs <= 0.0) return null
         if (LaborDefaults.isEstimate(book) || StarterPriceBook.NEVER_CHECKED in book.sourceNote) return null
-        if (!book.unit.trim().equals(item.unit.trim(), ignoreCase = true)) return null
+        if (!NeedsHours.sameUnit(book.unit, item.unit)) return null
         return Math.round(book.defaultLaborHrs * item.qty * 100) / 100.0
     }
 
