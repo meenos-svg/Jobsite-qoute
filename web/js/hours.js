@@ -14,7 +14,9 @@ export const TM_TITLE = 'T&M – ';
  * change the number: hours are saved under it. The phone app has it in EstimateEntity, the clock page in clock.js.
  */
 export const OFFICE_ID = 999999999;
-export const OFFICE_TITLE = 'Office';
+/** Loading tools and materials at the yard. Works the same way as Office. */
+export const YARD_ID = 999999998;
+export const OFF_JOB = { [OFFICE_ID]: { title: 'Office', what: 'meetings and shop time' }, [YARD_ID]: { title: 'Yard', what: 'loading tools and materials' } };
 /** Its start date is fixed too: the rules don't let one change once it's saved, so two people making it at once have to agree. */
 export const OFFICE_SINCE = 1767225600000;
 

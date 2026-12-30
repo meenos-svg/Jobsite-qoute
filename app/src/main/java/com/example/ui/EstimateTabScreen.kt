@@ -927,7 +927,7 @@ fun EstimateTabScreen(
         PunchEditDialog(
             entry = editing,
             jobTitle = activeEstimate.projectTitle.ifBlank { activeEstimate.jobAddress.ifBlank { "Job" } },
-            onSave = { start, end, brk, note ->
+            onSave = { start, end, brk, note, _ ->
                 if (editing != null) viewModel.editLaborEntry(editing, start, end, brk, note)
                 else if (end != null) viewModel.addLaborPunch(activeEstimate.id, start, end, brk, note)
                 laborPunchEditing = null; laborPunchNew = false

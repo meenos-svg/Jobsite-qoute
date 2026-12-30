@@ -279,8 +279,10 @@ fun JobSiteApp(
     val lunchEntryId by viewModel.lunchEntryId.collectAsState()
     val myLunch = WorkerHours.atLunch(allLabor, myUid, lunchEntryId, System.currentTimeMillis())
     var pickedClockTarget by remember { mutableStateOf<ClockTarget?>(null) }
-    val clockTarget: ClockTarget? = myRunningClock?.let { ClockTarget.Job(it.estimateId) }
-        ?: pickedClockTarget
+    // A pick is only good until the clock starts or stops
+    LaunchedEffect(myRunningClock?.id) { pickedClockTarget = null }
+    val clockTarget: ClockTarget? = pickedClockTarget
+        ?: myRunningClock?.let { ClockTarget.Job(it.estimateId) }
         ?: myLunch?.let { ClockTarget.Job(it.estimateId) }
         ?: state.activeEstimate?.let { ClockTarget.Job(it.id) }
     val clockJobId = (clockTarget as? ClockTarget.Job)?.estimateId
@@ -292,7 +294,8 @@ fun JobSiteApp(
     val clockClients by viewModel.clientsList.collectAsState()
     var showNewTmJob by rememberSaveable { mutableStateOf(false) }
     var showTimeClock by rememberSaveable { mutableStateOf(false) }
-    var showOfficeTime by rememberSaveable { mutableStateOf(false) }
+    /** Office or yard, while its time is being added. */
+    var addingTimeAt by rememberSaveable { mutableStateOf<Long?>(null) }
     var showWorkerHours by rememberSaveable { mutableStateOf(false) }
     var showBackup by rememberSaveable { mutableStateOf(false) }
     val clockContext = LocalContext.current
@@ -586,8 +589,7 @@ fun JobSiteApp(
                             }
 
                             val jobLabel: (Long) -> String = { id ->
-                                if (id == EstimateEntity.OFFICE_ID) EstimateEntity.OFFICE_TITLE
-                                else state.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate
+                                EstimateEntity.offJob(id)?.projectTitle ?: state.allEstimateSummaries.firstOrNull { it.estimate.id == id }?.estimate
                                     ?.let { e -> e.projectTitle.ifBlank { e.jobAddress.ifBlank { "Job" } } } ?: "Job"
                             }
                             if (showTimeClock && clockTarget != null) {
@@ -598,7 +600,6 @@ fun JobSiteApp(
                                 TimeClockDialog(
                                     jobTitle = newTm?.job?.title ?: jobLabel(clockJobId ?: 0L),
                                     isNewTmTarget = newTm != null,
-                                    canChangeTarget = myRunningClock == null,
                                     onChangeTarget = { showClockTargetPicker = true },
                                     jobEntries = if (clockJobId != null) allLabor.filter { it.estimateId == clockJobId } else emptyList(),
                                     myUid = myUid,
@@ -649,27 +650,28 @@ fun JobSiteApp(
                                         pickedClockTarget = null
                                         showTimeClock = false
                                     },
-                                    onAddOfficeTime = { showTimeClock = false; showOfficeTime = true },
+                                    onAddOffJobTime = { showTimeClock = false; addingTimeAt = it },
                                     onSetTask = { entry, task -> viewModel.setLaborEntryTask(entry, task) },
                                     onAddManual = { hours, note -> clockJobId?.let { viewModel.addManualLaborHours(it, hours, note = note) } },
                                     onEditPunch = { entry -> punchEditing = entry },
                                     onAddPunch = clockJobId?.let { id -> { punchNewJobId = id } },
-                                    onOpenJob = if (clockJobId != null && clockJobId != EstimateEntity.OFFICE_ID && (state.selectedTab != AppTab.ESTIMATE || state.activeEstimate?.id != clockJobId)) {
+                                    onOpenJob = if (clockJobId != null && !EstimateEntity.isOffJob(clockJobId) && (state.selectedTab != AppTab.ESTIMATE || state.activeEstimate?.id != clockJobId)) {
                                         {
                                             viewModel.switchEstimate(clockJobId)
                                             viewModel.selectTab(AppTab.ESTIMATE)
                                         }
                                     } else null,
-                                    onDismiss = { showTimeClock = false },
+                                    onDismiss = { showTimeClock = false; if (myRunningClock != null) pickedClockTarget = null },
                                     onShowHours = { showTimeClock = false; showWorkerHours = true },
                                     seesEveryone = state.cloudSyncState.isAdmin
                                 )
                             }
                             if (showBackup && state.cloudSyncState.isAdmin) BackupPage(viewModel) { showBackup = false }
-                            if (showOfficeTime) {
-                                OfficeTimeDialog(
-                                    onAdd = { minutes, what -> viewModel.addOfficeTime(minutes, what); showOfficeTime = false },
-                                    onDismiss = { showOfficeTime = false }
+                            addingTimeAt?.let { place ->
+                                OffJobTimeDialog(
+                                    place,
+                                    onAdd = { minutes, note -> viewModel.addOffJobTime(place, minutes, note); addingTimeAt = null },
+                                    onDismiss = { addingTimeAt = null }
                                 )
                             }
                             if (showWorkerHours) {
@@ -731,8 +733,8 @@ fun JobSiteApp(
                                 PunchEditDialog(
                                     entry = editing,
                                     jobTitle = jobLabel(punchJobId),
-                                    onSave = { start, end, brk, note ->
-                                        if (editing != null) viewModel.editLaborEntry(editing, start, end, brk, note)
+                                    onSave = { start, end, brk, note, jobId ->
+                                        if (editing != null) viewModel.editLaborEntry(editing, start, end, brk, note, jobId)
                                         else if (end != null) viewModel.addLaborPunch(punchJobId, start, end, brk, note)
                                         punchEditing = null; punchNewJobId = null
                                     },

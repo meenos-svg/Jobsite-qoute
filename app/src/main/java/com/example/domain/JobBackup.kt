@@ -52,7 +52,7 @@ data class BackupData(
     /** The saved settings that aren't in [settings], without any key or password. */
     val otherSettings: Map<String, String> = emptyMap()
 ) {
-    val realJobs: List<EstimateEntity> get() = jobs.filterNot { it.isOffice }
+    val realJobs: List<EstimateEntity> get() = jobs.filterNot { it.isOffJob }
 }
 
 /** Where a file in the backup comes from. */
@@ -83,6 +83,8 @@ object JobBackup {
     const val JOBS = "Jobs"
     /** Meetings and shop time, which aren't on any job. */
     const val OFFICE = "Office time"
+    /** Loading tools and materials, which isn't on any job either. */
+    const val YARD = "Yard time"
     const val LISTS = "Company lists"
     const val APP_DATA = "App data"
 
@@ -122,7 +124,11 @@ object JobBackup {
     }
 
     private fun jobFiles(e: EstimateEntity, data: BackupData, nowMs: Long): List<BackupFile> = buildList {
-        val folder = if (e.isOffice) listOf(OFFICE) else listOf(JOBS, jobFolder(e).name)
+        val folder = when (e.id) {
+            EstimateEntity.OFFICE_ID -> listOf(OFFICE)
+            EstimateEntity.YARD_ID -> listOf(YARD)
+            else -> listOf(JOBS, jobFolder(e).name)
+        }
         fun add(section: String, name: String, source: BackupSource, once: Boolean = false) = add(BackupFile(folder + section, name, source, once))
         fun sheet(section: String, name: String, head: List<String>, rows: List<List<String>>) {
             if (rows.isNotEmpty()) add(section, name, BackupSource.Text(csv(head, rows)))
@@ -134,7 +140,7 @@ object JobBackup {
         val orders = data.changeOrders.filter { it.estimateId == e.id }
         val changes = ChangeOrderCalculator.summarizeJob(calc, orders, rates)
 
-        if (!e.isOffice) add(BackupFile(folder, "Job details.txt", BackupSource.Text(details(e, calc, changes, rates))))
+        if (!e.isOffJob) add(BackupFile(folder, "Job details.txt", BackupSource.Text(details(e, calc, changes, rates))))
         if (lines.isNotEmpty()) {
             // A quote that went out is named by its day, so sending a new one later leaves the old one on the drive
             val sentAt = QuoteRates.sentAtMs(e.lockedRates) ?: e.approvedAtMs?.takeIf { it > 0L }
@@ -307,6 +313,7 @@ object JobBackup {
         "   $HOURS, $INVOICES, $NOTES, $LOGS.",
         "   A folder is only there if the job has something to go in it.",
         "Office time: meetings and shop time that aren't on a job.",
+        "Yard time: loading tools and materials.",
         "Company lists: every job, receipt, hour, client and price in one sheet each. Every backup day keeps its own.",
         "App data: a copy of the app's own database, for putting everything back into the app. Leave it as it is.", "",
         "The .csv files open in Excel or Google Sheets.",

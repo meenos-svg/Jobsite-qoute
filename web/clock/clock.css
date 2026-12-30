@@ -24,13 +24,17 @@ button.big.plain { text-align: center; }
 button.link { background: none; color: var(--amber); padding: 8px; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
-.jobs { display: grid; gap: 8px; border: 0; margin: 0; padding: 0; min-width: 0; }
-.job { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 2px solid var(--line); border-radius: 12px; padding: 12px; cursor: pointer; }
-.job:has(input:checked) { border-color: var(--amber); }
-.job input { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--amber); flex: none; }
-.job span { min-width: 0; overflow-wrap: anywhere; } .job small { display: block; color: var(--muted); font-size: 15px; }
+#pick { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 60px; border: 2px solid var(--slate); font-weight: 400; }
+#pick span { min-width: 0; overflow-wrap: anywhere; }
+#pick small, #found small { display: block; color: var(--muted); font-size: 15px; font-weight: 400; }
+.drop { background: #fff; border: 2px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 8px; }
+.drop label { font-weight: 600; }
+#found { display: grid; gap: 8px; margin-top: 12px; max-height: 45vh; overflow-y: auto; }
+#found button { overflow-wrap: anywhere; } #found p { margin: 0; }
+.quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.quick button { flex: 1 1 auto; text-align: center; }
+[data-job][aria-pressed=true] { border: 2px solid var(--amber); }
 #newJob label.field { margin-top: 8px; }
-#typeIt { padding-left: 0; text-align: left; }
 label.field { display: block; font-weight: 600; margin-top: 16px; }
 textarea, select, input[type=text], input[type=email], input[type=password] { display: block; width: 100%; font: inherit; font-weight: 400; color: inherit; margin-top: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 #inviteCode { letter-spacing: 4px; text-transform: uppercase; }

@@ -56,7 +56,12 @@ object DailyLog {
 
     fun answer(day: String, jobId: Long, q: Question, saved: Map<Key, String>) = saved[Key(day, jobId, q)].orEmpty().removePrefix(LOOKED_UP).trim()
 
-    data class CrewLine(val name: String, val hours: Double, val onTheClock: Boolean)
+    data class CrewLine(val name: String, val hours: Double, val onTheClock: Boolean, val uid: String = name)
+
+    /** Somebody's office or yard time that day. It isn't a job, so it has no questions and can't hold up the log. */
+    data class OffJob(val jobId: Long, val who: CrewLine, val note: String) {
+        val text: String get() = "${lineText(who)}${if (note.isBlank()) "" else ", $note"}"
+    }
 
     data class Job(
         val id: Long,
@@ -140,7 +145,7 @@ object DailyLog {
         fun onDay(ms: Long) = ms in start until end
         return estimates.mapNotNull { e ->
             val jobLabor = labor.filter { it.estimateId == e.id }
-            val punches = jobLabor.filter { it.startedAt < end && it.startedAt <= nowMs && (it.endedAt ?: nowMs) > start }
+            val punches = jobLabor.filter { it.touches(start, end, nowMs) }
             val jobReceipts = receipts.filter { it.estimateId == e.id && receiptDay(it) == day }
             val jobPhotos = photos.filter { it.estimateId == e.id && onDay(it.takenAt) }.sortedBy { it.takenAt }
             val notes = quickNotes.filter { it.estimateId == e.id && onDay(it.createdAt) }.map { it.noteText.trim() } +
@@ -155,8 +160,7 @@ object DailyLog {
                 title = jobTitle(e),
                 address = e.jobAddress.trim().takeIf { it != jobTitle(e) }.orEmpty(),
                 crew = crew(punches, start, end, nowMs),
-                crewNotes = punches.sortedBy { it.startedAt }
-                    .filter { it.note.isNotBlank() && !it.note.trim().equals(WorkerHours.ADDED_NOTE, ignoreCase = true) }
+                crewNotes = punches.sortedBy { it.startedAt }.filter { it.saysWhat() }
                     .map { "${it.workerName.ifBlank { "Crew" }}: ${it.note.trim()}" }.distinct(),
                 receipts = jobReceipts,
                 photos = jobPhotos,
@@ -172,6 +176,28 @@ object DailyLog {
         }.sortedBy { it.title.lowercase(Locale.US) }
     }
 
+    /** Office time on [day], then yard time, a line for each person with what they were doing. */
+    fun offJob(day: String, labor: List<LaborEntryEntity>, nowMs: Long = System.currentTimeMillis()): List<OffJob> {
+        val start = dayStart(day)
+        val end = dayStart(shift(day, 1))
+        return EstimateEntity.offJobs().flatMap { place ->
+            val punches = labor.filter { it.estimateId == place.id && it.touches(start, end, nowMs) }.sortedBy { it.startedAt }
+            crew(punches, start, end, nowMs).map { who ->
+                OffJob(place.id, who, punches.filter { it.workerUid == who.uid && it.saysWhat() }.map { it.note.trim().replace(" — ", ": ") }.distinct().joinToString("; "))
+            }
+        }
+    }
+
+    private fun LaborEntryEntity.touches(start: Long, end: Long, nowMs: Long) = startedAt < end && startedAt <= nowMs && (endedAt ?: nowMs) > start
+    private fun LaborEntryEntity.saysWhat() = note.isNotBlank() && !note.trim().equals(WorkerHours.ADDED_NOTE, ignoreCase = true)
+
+    /** Everybody's hours put together from the jobs, the office and the yard: "Hours by person: Mike 8.58, Sam 7.50". Blank when nobody clocked in. */
+    fun peopleText(all: List<CrewLine>): String {
+        if (all.isEmpty()) return ""
+        val people = all.groupBy { it.uid }.values.map { mine -> mine.first().name to mine.sumOf { it.hours } }.sortedBy { it.first.lowercase(Locale.US) }
+        return "Hours by person: " + people.joinToString(", ") { (name, hours) -> "$name ${hrs(hours)}" }
+    }
+
     /** Hours by person, counting only the part of a punch inside the day. Lunch comes out on the day the punch ended. */
     private fun crew(punches: List<LaborEntryEntity>, start: Long, end: Long, nowMs: Long): List<CrewLine> =
         punches.groupBy { it.workerUid }.values.map { mine ->
@@ -180,7 +206,7 @@ object DailyLog {
                 val lunch = if (stop <= end) p.breakMinutes.coerceAtLeast(0) / 60.0 else 0.0
                 ((minOf(stop, end) - maxOf(p.startedAt, start)) / 3_600_000.0 - lunch).coerceAtLeast(0.0)
             }
-            CrewLine(mine.first().workerName.ifBlank { "Crew" }, hours, mine.any { it.isRunning })
+            CrewLine(mine.first().workerName.ifBlank { "Crew" }, hours, mine.any { it.isRunning }, mine.first().workerUid)
         }.sortedBy { it.name.lowercase(Locale.US) }
 
     /** Extra work only typed in isn't answered yet: it has to be flagged for the office, which files it and leaves [NONE] here. */
@@ -200,7 +226,7 @@ object DailyLog {
     fun unanswered(day: String, jobs: List<Job>, saved: Map<Key, String>): List<Pair<Job, Question>> =
         jobs.flatMap { j -> j.questions.filter { !isAnswered(day, j, it, saved) }.map { j to it } }
 
-    fun canSend(day: String, jobs: List<Job>, saved: Map<Key, String>) = jobs.isNotEmpty() && unanswered(day, jobs, saved).isEmpty()
+    fun canSend(day: String, jobs: List<Job>, saved: Map<Key, String>, offJob: List<OffJob> = emptyList()) = (jobs.isNotEmpty() || offJob.isNotEmpty()) && unanswered(day, jobs, saved).isEmpty()
 
     /** What the materials answers up to and including [day] add up to, for the items used on [day]. */
     fun usedAgainstQuote(day: String, job: Job, saved: Map<Key, String>): List<MaterialUse.Used> {
@@ -222,7 +248,8 @@ object DailyLog {
     fun hrs(v: Double): String = String.format(Locale.US, "%.2f", v)
     fun longDate(day: String): String = SimpleDateFormat("EEE, MMM d, yyyy", Locale.US).format(Date(dayStart(day)))
 
-    fun crewText(job: Job) = job.crew.joinToString(", ") { "${it.name} ${hrs(it.hours)}${if (it.onTheClock) " (still on the clock)" else ""}" }
+    private fun lineText(who: CrewLine) = "${who.name} ${hrs(who.hours)}${if (who.onTheClock) " (still on the clock)" else ""}"
+    fun crewText(job: Job) = job.crew.joinToString(", ", transform = ::lineText)
 
     fun hoursText(job: Job) = if (job.quotedHours > 0.0) {
         "${hrs(job.hoursSoFar)} of ${hrs(job.quotedHours)} quoted" +
@@ -246,11 +273,12 @@ object DailyLog {
     fun extraLine(co: ChangeOrderEntity) =
         extraText(co) + co.reasonNote.trim().takeIf { it.isNotBlank() && it != co.title.trim() }?.let { " ($it)" }.orEmpty()
 
-    fun report(companyName: String, day: String, jobs: List<Job>, saved: Map<Key, String>): String = buildString {
+    fun report(companyName: String, day: String, jobs: List<Job>, saved: Map<Key, String>, offJob: List<OffJob> = emptyList()): String = buildString {
         appendLine("Daily log: ${longDate(day)}")
         if (companyName.isNotBlank()) appendLine(companyName.trim())
-        val people = jobs.flatMap { it.crew }.map { it.name }.distinct().size
-        appendLine("${jobs.size} job${if (jobs.size == 1) "" else "s"}, $people on the clock, ${hrs(jobs.sumOf { it.hours })} hours")
+        val crew = jobs.flatMap { it.crew } + offJob.map { it.who }
+        appendLine("${jobs.size} job${if (jobs.size == 1) "" else "s"}, ${crew.distinctBy { it.uid }.size} on the clock, ${hrs(crew.sumOf { it.hours })} hours")
+        if (crew.isNotEmpty()) appendLine(peopleText(crew))
         jobs.forEach { job ->
             appendLine()
             appendLine(job.title.uppercase(Locale.US))
@@ -278,6 +306,14 @@ object DailyLog {
             if (job.photos.isNotEmpty()) {
                 val captions = job.photos.map { it.caption.trim() }.filter { it.isNotBlank() }
                 appendLine("Photos taken: ${job.photos.size}" + if (captions.isEmpty()) "" else " (${captions.joinToString("; ")})")
+            }
+        }
+        EstimateEntity.offJobs().forEach { place ->
+            val lines = offJob.filter { it.jobId == place.id }
+            if (lines.isNotEmpty()) {
+                appendLine()
+                appendLine(place.projectTitle.uppercase(Locale.US))
+                lines.forEach { appendLine("- ${it.text}") }
             }
         }
     }.trim()

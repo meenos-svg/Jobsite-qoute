@@ -131,8 +131,9 @@ data class EstimateEntity(
     val hasLockedApprovedScope: Boolean
         get() = approvedScopeJson.isNotBlank()
 
-    val isOffice: Boolean
-        get() = id == OFFICE_ID
+    /** Office or yard time: hours that count but never go on a bill. */
+    val isOffJob: Boolean
+        get() = isOffJob(id)
 
     /** Only drafts follow the Price Book. Once a quote is sent, won or closed out its prices are locked. */
     val takesPriceBookUpdates: Boolean
@@ -204,18 +205,27 @@ data class EstimateEntity(
         /**
          * Meetings and shop time. One made-up job with a fixed number, so every phone and the office page mean the same one.
          * It's left out of every list that leads to a quote, a bill or the P&L; only the clock and the hours screens show it.
-         * Never change the number: hours are saved under it. Web copy: OFFICE_ID in web/js/hours.js.
+         * Never change the number: hours are saved under it. Web copy: OFF_JOB in web/js/hours.js.
          */
         const val OFFICE_ID = 999_999_999L
-        const val OFFICE_TITLE = "Office"
+
+        /** Loading tools and materials at the yard. Works the same way as [OFFICE_ID]. */
+        const val YARD_ID = 999_999_998L
 
         /** Fixed, because the cloud doesn't let a start date change once it's saved: two phones making it at once have to agree. */
         private const val OFFICE_SINCE_MS = 1_767_225_600_000L
 
-        fun office() = EstimateEntity(
-            id = OFFICE_ID, projectTitle = OFFICE_TITLE, status = EstimateStatus.WON_IN_PROGRESS.wireValue,
+        fun office() = offJob(OFFICE_ID, "Office")
+        fun yard() = offJob(YARD_ID, "Yard")
+
+        private fun offJob(id: Long, title: String) = EstimateEntity(
+            id = id, projectTitle = title, status = EstimateStatus.WON_IN_PROGRESS.wireValue,
             approvedAtMs = OFFICE_SINCE_MS, createdAt = OFFICE_SINCE_MS, updatedAt = OFFICE_SINCE_MS
         )
+
+        fun offJobs() = listOf(office(), yard())
+        fun offJob(id: Long): EstimateEntity? = offJobs().firstOrNull { it.id == id }
+        fun isOffJob(id: Long) = id == OFFICE_ID || id == YARD_ID
 
         /** Sent quotes are valid this long, then move to the Expired folder. */
         const val PENDING_EXPIRY_DAYS = 14L

@@ -103,6 +103,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
         DailyLog.jobs(d, estimates, labor, s.lines, changeOrders, s.receipts, s.photos, s.quickNotes, s.voiceMemos, quotedHours, saved, now)
     }
     val jobs = remember(day, estimates, labor, changeOrders, quotedHours, sources, saved, now) { jobsOn(day) }
+    val offJob = remember(day, labor, now) { DailyLog.offJob(day, labor, now) }
     val clients by viewModel.clientsList.collectAsState()
     var newJob by rememberSaveable { mutableStateOf(false) }
     var showWeek by rememberSaveable { mutableStateOf(false) }
@@ -110,6 +111,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
     val week = remember(showWeek, weekDays, estimates, labor, changeOrders, quotedHours, sources, saved, now) {
         if (showWeek && sources != null) weekDays.associateWith { jobsOn(it).orEmpty() } else null
     }
+    val weekOffJob = remember(showWeek, weekDays, labor, now) { if (showWeek) weekDays.associateWith { DailyLog.offJob(it, labor, now) } else emptyMap() }
     val jobIds = jobs.orEmpty().map { it.id }
     LaunchedEffect(day, jobIds, state.priceBookSync.isOnline) { viewModel.lookUpDailyLogWeather(day, jobIds) }
 
@@ -132,12 +134,12 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                     onOpenDay = { day = it; showWeek = false },
                     onShowDaily = { showWeek = false },
                     onSend = {
-                        week?.takeIf { WeeklyLog.canSend(it, saved) }?.let { ready ->
-                            sendLog(context, "Weekly log: ${WeeklyLog.title(weekDays)}", WeeklyLog.report(state.settings.contractorCompany, weekDays, ready, saved))
+                        week?.takeIf { WeeklyLog.canSend(it, saved, weekOffJob) }?.let { ready ->
+                            sendLog(context, "Weekly log: ${WeeklyLog.title(weekDays)}", WeeklyLog.report(state.settings.contractorCompany, weekDays, ready, saved, weekOffJob))
                                 .onFailure { viewModel.notifyMessage("No app available to send the log.") }
                         }
                     },
-                    onClose = onDismiss, modifier = Modifier.systemBarsPadding()
+                    onClose = onDismiss, modifier = Modifier.systemBarsPadding(), offJob = weekOffJob
                 )
             } else DailyLogContent(
                 day = day,
@@ -145,6 +147,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                 isToday = day >= DailyLog.dayKey(now),
                 onDay = { day = it },
                 jobs = jobs,
+                offJob = offJob,
                 canAdd = estimates.filter { e -> !e.isArchived && e.estimateStatus() == EstimateStatus.WON_IN_PROGRESS && e.id !in jobIds },
                 saved = saved,
                 onNewJob = { newJob = true },
@@ -170,8 +173,8 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                     viewModel.createChangeOrder(id, title = text.trim().lines().first().take(80), reasonNote = text.trim(), items = emptyList())
                 },
                 onSend = { withPhotos ->
-                    jobs?.takeIf { DailyLog.canSend(day, it, saved) }?.let { ready ->
-                        sendLog(context, "Daily log: ${DailyLog.longDate(day)}", DailyLog.report(state.settings.contractorCompany, day, ready, saved), if (withPhotos) photoFiles(ready) else emptyList())
+                    jobs?.takeIf { DailyLog.canSend(day, it, saved, offJob) }?.let { ready ->
+                        sendLog(context, "Daily log: ${DailyLog.longDate(day)}", DailyLog.report(state.settings.contractorCompany, day, ready, saved, offJob), if (withPhotos) photoFiles(ready) else emptyList())
                             .onFailure { viewModel.notifyMessage("No app available to send the log.") }
                     }
                 },
@@ -228,7 +231,9 @@ internal fun DailyLogContent(
     photoCount: Int,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onNewJob: () -> Unit = {}
+    onNewJob: () -> Unit = {},
+    /** Office and yard time that day. It shows, but there's nothing to answer about it. */
+    offJob: List<DailyLog.OffJob> = emptyList()
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val list = jobs.orEmpty()
@@ -267,10 +272,14 @@ internal fun DailyLogContent(
         }
         HorizontalDivider()
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (jobs != null && list.isEmpty()) {
+            DailyLog.peopleText(list.flatMap { it.crew } + offJob.map { it.who }).takeIf { it.isNotBlank() }?.let { Quiet(it) }
+            if (jobs != null && list.isEmpty() && offJob.isEmpty()) {
                 Text("No hours, receipts or photos on any job this day.", style = MaterialTheme.typography.bodyMedium)
             }
             list.forEach { j -> JobCard(j, day, saved, onOpen = { ask(j to it) }, onRemove = { onSave(DailyLog.Key(day, j.id, null), "") }) }
+            EstimateEntity.offJobs().forEach { place ->
+                offJob.filter { it.jobId == place.id }.takeIf { it.isNotEmpty() }?.let { lines -> OffJobCard(place.projectTitle, lines.map { it.text }) }
+            }
             if (jobs != null) AddJob(canAdd, onNewJob) { onSave(DailyLog.Key(day, it, null), "1") }
         }
         HorizontalDivider()
@@ -286,7 +295,7 @@ internal fun DailyLogContent(
                 }
             }
             OutlinedButton(
-                onClick = { onSend(false) }, enabled = list.isNotEmpty() && waiting.isEmpty(),
+                onClick = { onSend(false) }, enabled = jobs != null && DailyLog.canSend(day, list, saved, offJob),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("daily_log_send")
             ) { Text(if (waiting.isNotEmpty()) "Send (answer everything first)" else if (photoCount > 0) "Send without photos" else "Send") }
         }
@@ -295,6 +304,17 @@ internal fun DailyLogContent(
 
 @Composable
 private fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Office or yard time in a log: who, how long and what they were doing. */
+@Composable
+internal fun OffJobCard(title: String, lines: List<String>) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
 
 @Composable
 private fun JobCard(job: DailyLog.Job, day: String, saved: Map<DailyLog.Key, String>, onOpen: (Question) -> Unit, onRemove: () -> Unit) {
