@@ -36,6 +36,7 @@ import com.example.domain.LowesCandidate
 import com.example.domain.LowesFind
 import com.example.domain.LowesFirstLookup
 import com.example.domain.StagedScopeReviewItem
+import com.example.domain.UnitPrice
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,8 +56,9 @@ internal fun LowesFindDialog(
 ) {
     val uriHandler = LocalUriHandler.current
     AlertDialog(
-        // Tapping outside a running search would throw away a paid lookup
-        onDismissRequest = { if (result != null) onClose() },
+        // Back always closes it. Tapping outside a running search doesn't, as that would throw away a paid lookup
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = result != null),
         title = { Text(if (result == null) "Looking at Lowe's…" else itemName) },
         text = {
             if (result == null) {
@@ -96,7 +98,9 @@ internal fun LowesFindResult(
     ) {
         Text(result.why())
         val shown = result.candidates.take(4)
-        if (shown.isNotEmpty() && shown.all { it.price <= 0.0 }) Text("Lowe's hides its price until you pick a store, so the search can't see it. Tap See it, then type your store's price here.")
+        val byFoot = UnitPrice.measured(unit)
+        if (byFoot) Text("This line is priced by the $unit, so only the item number goes on. A whole can, sheet or box price would be charged for every $unit.")
+        else if (shown.isNotEmpty() && shown.all { it.price <= 0.0 }) Text("Lowe's hides its price until you pick a store, so the search can't see it. Tap See it, then type your store's price here.")
         shown.forEach { item ->
             LowesFindCard(item, unit, bookRows[item.itemNumber], onUse, onOpen)
         }
@@ -109,7 +113,7 @@ internal fun LowesFindResult(
 /** A product with no price from the search: shows what the Price Book last had, and takes the price seen at the store. */
 @Composable
 private fun LowesFindCard(item: LowesCandidate, unit: String, book: PriceBookItemEntity?, onUse: (LowesCandidate, Double?) -> Unit, onOpen: (String) -> Unit) {
-    if (item.price > 0.0) return LowesProductCard(item, { onUse(it, null) }, onOpen)
+    if (item.price > 0.0 || UnitPrice.measured(unit)) return LowesProductCard(item, { onUse(it, null) }, onOpen)
     var typed by rememberSaveable(item.itemNumber) { mutableStateOf("") }
     val price = typed.trim().removePrefix("$").replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 && it <= 100_000.0 }
     LowesProductCard(item, { onUse(it, price) }, onOpen, canUse = typed.isBlank() || price != null) {

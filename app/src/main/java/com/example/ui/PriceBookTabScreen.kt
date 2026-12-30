@@ -81,6 +81,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -262,6 +263,7 @@ fun PriceBookTabScreen(
     val now = remember(state.priceBook) { System.currentTimeMillis() }
     val staleBookCount = remember(state.priceBook, now) { state.priceBook.count { it.isStale(now) } }
     val oldOnQuote = state.priceBookSync.oldOnQuote
+    val numberMarks by viewModel.numberMarks.collectAsState()
 
     val categories = remember(state.priceBook) {
         listOf("All") + state.priceBook.map { it.category }.distinct().sorted()
@@ -728,6 +730,7 @@ fun PriceBookTabScreen(
             PriceBookItemCard(
                 item = item,
                 isStale = item.isStale(now),
+                checkNumber = com.example.domain.NumberCheck.unchecked(item, numberMarks),
                 isAdmin = isAdmin,
                 onEdit = { editingItem = item },
                 onDelete = { pendingDeleteItem = item }
@@ -860,6 +863,7 @@ private fun AiErrorStrip(message: String, onDismiss: () -> Unit) {
 private fun PriceBookItemCard(
     item: PriceBookItemEntity,
     isStale: Boolean,
+    checkNumber: Boolean,
     isAdmin: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -902,6 +906,11 @@ private fun PriceBookItemCard(
                         }
                     )
                     CopyItemNumber(item.lowes_item_number)
+                    if (checkNumber) StatusChip(
+                        text = "Check this number",
+                        container = MaterialTheme.colorScheme.errorContainer,
+                        content = MaterialTheme.colorScheme.onErrorContainer
+                    )
                     StatusChip(
                         text = item.category,
                         container = MaterialTheme.colorScheme.surfaceVariant,

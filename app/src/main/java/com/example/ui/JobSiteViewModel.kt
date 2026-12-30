@@ -7,6 +7,7 @@ import com.example.domain.CalendarPlanner
 import com.example.data.CalendarEventEntity
 import com.example.data.UniqueIds
 import com.example.domain.OldPrices
+import com.example.domain.NumberCheck
 import com.example.domain.QuoteLookup
 import com.example.domain.StoreNumbers
 import com.example.domain.TmInvoice
@@ -117,6 +118,7 @@ import kotlinx.coroutines.Dispatchers
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -410,6 +412,8 @@ data class OldPriceWarning(
     val missing: List<String>,
     val old: List<String>,
     val canRefresh: Boolean,
+    /** Items whose Lowe's number nobody has checked. */
+    val numbers: List<String> = emptyList(),
     val send: () -> Unit
 )
 
@@ -463,6 +467,8 @@ class JobSiteViewModel(
     data class QuoteLookupUi(
         val estimateId: Long,
         val total: Int,
+        /** How many items are being searched for again, one at a time. */
+        val secondLook: Int = 0,
         val rows: List<QuoteLookup.Row>? = null,
         /** Items nothing was found for, and why. */
         val missed: List<Pair<String, String>> = emptyList(),
@@ -475,6 +481,39 @@ class JobSiteViewModel(
 
     /** Which quote prices came from Google, and when. */
     val googlePriceMarks: StateFlow<Map<String, Long>> = repository.googlePrices.marks
+
+    /** Which item numbers a person checked, and which only came from a search. */
+    val numberMarks: StateFlow<Map<String, Boolean>> = repository.numberChecks.marks
+
+    /** "It's right": the number stops asking to be checked, on every quote. */
+    fun confirmItemNumber(line: EstimateLineItemEntity) {
+        repository.numberChecks.confirmFor(line.clientItemNumber, line.itemName)
+        _snackbarEvents.tryEmit("Item ${line.clientItemNumber} is marked as checked.")
+    }
+
+    /** "Still good": the price on this line was checked today. */
+    fun priceStillGood(line: EstimateLineItemEntity) {
+        if (!requireAdminPermission("edit scope line items") || isQuoteLocked(line.estimateId)) return
+        viewModelScope.launch {
+            val item = repository.priceStillGood(line, System.currentTimeMillis())
+            if (item == null) {
+                _snackbarEvents.tryEmit("Give this item its right number first, then its price can be saved.")
+                return@launch
+            }
+            _snackbarEvents.tryEmit("${EstimateCalculator.formatCurrency(item.unitCost)} is saved as checked today.")
+            runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(listOf(item)) }
+        }
+    }
+
+    /** "Wrong number": only ever from a tap. */
+    fun itemNumberIsWrong(line: EstimateLineItemEntity) {
+        if (!requireAdminPermission("edit scope line items") || isQuoteLocked(line.estimateId)) return
+        viewModelScope.launch {
+            val changes = repository.takeNumberOff(line)
+            _snackbarEvents.tryEmit("Item ${line.clientItemNumber} is off this line" + (if (changes != null) " and out of your Price Book" else "") + ". Tap Find at Lowe's, or type the right one under Details.")
+            if (changes != null) runCatching { cloudSyncCoordinator?.pushPriceBookItemsNow(changes.save) }
+        }
+    }
     private val _pendingReceipt = MutableStateFlow<ReceiptScanOutcome?>(null)
     private val _receiptSyncStatus = MutableStateFlow<ReceiptSyncStatus>(ReceiptSyncStatus.Ready)
     private val _pendingCsvImport = MutableStateFlow<PendingCsvImportState?>(null)
@@ -2931,6 +2970,7 @@ class JobSiteViewModel(
             skuHint = ext.matchedLowesItemNumber?.takeIf { hint -> PriceBookMatcher.findByNumber(hint, priceBook)?.let { DoorHand.mayMatch(ext.itemName, it) } ?: true },
             priceBook = priceBook
         )
+        val bookPrice = match?.unitCost?.takeIf { it > 0.0 && !com.example.domain.UnitPrice.clash(ext.unit.ifBlank { match.unit }, match.unit) }
         val checkHand = match != null && !match.isCustomItemId && !ext.isLaborOnly && DoorHand.isPrehung(ext.itemName) && DoorHand.of(ext.itemName) == null
         StagedScopeReviewItem(
             draftId = UUID.randomUUID().toString(),
@@ -2942,7 +2982,7 @@ class JobSiteViewModel(
             wastePct = ext.wastePct.coerceIn(0.0, 50.0),
             unitMaterialCost = when {
                 ext.isLaborOnly -> 0.0
-                match != null && match.unitCost > 0.0 -> match.unitCost
+                bookPrice != null -> bookPrice
                 else -> ext.estimatedUnitCost
             }.coerceAtLeast(0.0),
             laborHours = if (ext.laborHours > 0.0) {
@@ -2957,7 +2997,7 @@ class JobSiteViewModel(
             matchedPriceBookName = match?.itemName,
             priceSource = when {
                 ext.isLaborOnly -> ScopePriceSource.NONE
-                match != null && match.unitCost > 0.0 -> ScopePriceSource.PRICE_BOOK
+                bookPrice != null -> ScopePriceSource.PRICE_BOOK
                 ext.estimatedUnitCost > 0.0 -> ScopePriceSource.AI_ESTIMATE
                 else -> ScopePriceSource.NONE
             },
@@ -3071,7 +3111,7 @@ class JobSiteViewModel(
             skuHint = null,
             priceBook = uiState.value.priceBook
         )
-        val pbMatch = match?.takeIf { it.unitCost > 0.0 }
+        val pbMatch = match?.takeIf { it.unitCost > 0.0 && !com.example.domain.UnitPrice.clash(suggestion.unit, it.unit) }
         val staged = StagedScopeReviewItem(
             draftId = UUID.randomUUID().toString(),
             isIncluded = true,
@@ -3306,7 +3346,7 @@ class JobSiteViewModel(
                         // Supplier lists already have the quantities you plan to buy
                         wastePct = 0.0,
                         // Price from the PDF wins; fall back to the Price Book
-                        unitMaterialCost = scanned.unitCost.takeIf { it > 0.0 } ?: (match?.unitCost ?: 0.0),
+                        unitMaterialCost = scanned.unitCost.takeIf { it > 0.0 } ?: (match?.takeUnless { com.example.domain.UnitPrice.clash(scanned.unit.ifBlank { "each" }, it.unit) }?.unitCost ?: 0.0),
                         laborHours = ((match?.defaultLaborHrs?.takeIf { it > 0.0 } ?: scanned.laborHoursPerUnit) * scanned.qty)
                             .coerceAtLeast(0.0),
                         confidence = ConfidenceLevel.HIGH,
@@ -3478,7 +3518,7 @@ class JobSiteViewModel(
                     qty = qty.coerceAtLeast(0.0),
                     unit = unit.ifBlank { "each" },
                     wastePct = wastePct.coerceIn(0.0, 100.0),
-                    unitMaterialCost = if (unitCost > 0.0) unitCost else (match?.unitCost ?: 0.0),
+                    unitMaterialCost = if (unitCost > 0.0) unitCost else (match?.takeUnless { com.example.domain.UnitPrice.clash(unit.ifBlank { "each" }, it.unit) }?.unitCost ?: 0.0),
                     laborHours = laborHours.coerceAtLeast(0.0),
                     confidence = ConfidenceLevel.HIGH.wireValue,
                     needsVerification = needsVerification,
@@ -4320,10 +4360,12 @@ class JobSiteViewModel(
             if (before != null && before.qty == updated.qty && updated.laborHours > before.laborHours) keepHoursAsSet(updated.estimateId, updated.id, updated.laborHours)
             repository.touchEstimateAttribution(updated.estimateId, actorName, actorUid)
             val learned = before?.let { StoreNumbers.learnTyped(it, updated, repository.getPriceBookSnapshot(), System.currentTimeMillis()) }
+                ?: before?.let { NumberCheck.corrected(it, updated, repository.getPriceBookSnapshot(), repository.numberChecks.marks.value) }
             if (learned != null) {
                 repository.upsertPriceBookItems(learned.save)
                 repository.renumberPriceBookItems(learned.renumbered)
             }
+            if (before != null && updated.clientItemNumber != before.clientItemNumber) repository.numberChecks.confirmFor(updated.clientItemNumber, updated.itemName)
         }
     }
 
@@ -4389,6 +4431,8 @@ class JobSiteViewModel(
                 lowes_item_number = resolvedId,
                 lastUpdated = System.currentTimeMillis()
             )
+            // A number typed here was put in by a person. Changing only the price doesn't check a number from a search
+            if (normalizedPrev != resolvedId) repository.numberChecks.confirm(listOf(resolvedId)) else repository.noteSearchNumberKept(resolvedId)
             if (normalizedPrev != null && normalizedPrev != resolvedId) {
                 // Re-keyed item (e.g. upgraded CUSTOM-XXXX to a Lowe's Item #): clean up old local row and re-link active lines
                 repository.deletePriceBookItem(normalizedPrev)
@@ -4696,7 +4740,8 @@ class JobSiteViewModel(
                 val updatedEntities = changes.save
 
                 if (updatedEntities.isNotEmpty()) {
-                    repository.upsertPriceBookItems(updatedEntities)
+                    changes.renumbered.values.forEach { repository.noteSearchNumber(it) }
+                    repository.upsertLookedUp(updatedEntities)
                     repository.renumberPriceBookItems(changes.renumbered)
                     propagatePriceBookUpdatesToDrafts(updatedEntities)
                     runCatching {
@@ -5410,12 +5455,18 @@ class JobSiteViewModel(
                 if (labor == null || laborOkayed[estimateId] == key) send else ({ _laborWarning.value = LaborWarning(estimateId, title, labor, key, send) })
             val (missing, old) = flags.partition { it.missing }
             fun words(list: List<OldPrices.Flag>) = list.map { "${it.line.itemName}: ${it.why}" }
-            if (flags.isEmpty()) sendAfterLabor() else _oldPriceWarning.value = OldPriceWarning(
+            val numbers = if (estimate?.estimateStatus() != EstimateStatus.DRAFT) emptyList() else {
+                val lines = repository.getLineItemsSnapshot(estimateId)
+                val unchecked = NumberCheck.unchecked(lines, repository.getPriceBookSnapshot(), repository.numberChecks.marks.value)
+                lines.filter { it.id in unchecked }.map { "${it.itemName}: ${it.clientItemNumber}" }
+            }
+            if (flags.isEmpty() && numbers.isEmpty()) sendAfterLabor() else _oldPriceWarning.value = OldPriceWarning(
                 estimateId = estimateId,
                 quoteTitle = title,
                 missing = words(missing),
                 old = words(old),
                 canRefresh = estimate?.takesPriceBookUpdates == true && flags.any { it.canLookUp },
+                numbers = numbers,
                 send = sendAfterLabor
             )
         }
@@ -5676,11 +5727,13 @@ class JobSiteViewModel(
         _lowesFind.value = LowesFindUi(line, name, null)
         lowesFindJob = viewModelScope.launch {
             val settings = uiState.value.settings
-            val found = aiService.findAtLowes(name, line.unit, settings.cleanZipCode, settings.formattedCityStateZip)
+            val found = aiService.findAtLowes(name, line.unit, settings.cleanZipCode, settings.formattedCityStateZip).let { f ->
+                f.copy(candidates = com.example.domain.ProductKind.offered(line.itemName, f.candidates, numberMarks.value))
+            }
             val sure = found.sureFor(name)
             val priceBook = repository.getPriceBookSnapshot()
             // Without a price there's still something to fill in, so the box stays up
-            if (sure != null && (sure.price > 0.0 || StoreNumbers.currentPrice(sure.itemNumber, priceBook, System.currentTimeMillis()) != null)) {
+            if (sure != null && (sure.price > 0.0 || StoreNumbers.currentPrice(sure.itemNumber, line.unit, priceBook, System.currentTimeMillis()) != null)) {
                 useLowesItem(line, sure)
             } else {
                 val rows = found.candidates.mapNotNull { c -> PriceBookMatcher.findByNumber(c.itemNumber, priceBook)?.let { c.itemNumber to it } }.toMap()
@@ -5703,7 +5756,8 @@ class JobSiteViewModel(
                     val now = repository.getLineItemsSnapshot(line.estimateId).firstOrNull { it.id == line.id } ?: return@runInTransaction null
                     if (now.clientItemNumber != null || isQuoteLocked(line.estimateId)) return@runInTransaction null
                     val put = StoreNumbers.putOnLine(now, found, typedPrice, repository.getPriceBookSnapshot(), System.currentTimeMillis())
-                    repository.upsertPriceBookItems(put.save)
+                    repository.noteSearchNumber(put.line.matchedSkuCode)
+                    repository.upsertLookedUp(put.save)
                     repository.renumberPriceBookItems(put.renumbered)
                     propagatePriceBookUpdatesToDrafts(put.save)
                     repository.updateLineItem(put.line)
@@ -5717,7 +5771,8 @@ class JobSiteViewModel(
                     StoreNumbers.PriceFrom.TYPED -> "Lowe's #$number is on at $price."
                     StoreNumbers.PriceFrom.PRICE_BOOK -> "Lowe's #$number is on, with your Price Book's price."
                     StoreNumbers.PriceFrom.SEARCH -> "Lowe's #$number is on. Check the price against your store."
-                    StoreNumbers.PriceFrom.BEFORE -> "Lowe's #$number is on. Lowe's didn't show a price, so " +
+                    StoreNumbers.PriceFrom.BEFORE -> if (com.example.domain.UnitPrice.measured(put.line.unit)) "Lowe's #$number is on. This line is priced by the ${put.line.unit}, so its price stayed at $price."
+                    else "Lowe's #$number is on. Lowe's didn't show a price, so " +
                         if (put.line.unitMaterialCost > 0.0) "$price is not theirs. Check it." else "it still needs one."
                 }
             )
@@ -5750,12 +5805,13 @@ class JobSiteViewModel(
             var ask = QuoteLookup.Ask(emptyList(), emptyMap())
             suspend fun show(stopped: Boolean) {
                 val book = repository.getPriceBookSnapshot()
-                val rows = withContext(Dispatchers.Default) { QuoteLookup.rows(ask, results.toList(), book, System.currentTimeMillis()) }
+                val rows = withContext(Dispatchers.Default) { QuoteLookup.rows(ask, results.toList(), book, System.currentTimeMillis(), numberMarks.value) }
                 val shown = rows.map { it.id }.toSet()
                 val missed = ask.requests.filter { it.lowesItemNumber !in shown }.map {
-                    it.itemName to (skipped[it.lowesItemNumber] ?: if (stopped) "Stopped before it was looked up" else "Nothing found")
+                    val name = it.itemName + (ask.lines[it.lowesItemNumber]?.size?.takeIf { n -> n > 1 }?.let { n -> " ($n lines)" } ?: "")
+                    name to (skipped[it.lowesItemNumber] ?: if (stopped) "Stopped before it was looked up" else "Nothing found")
                 }
-                _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, rows, missed, searches.distinct())
+                _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, 0, rows, missed, searches.distinct())
             }
             try {
                 val wanted = QuoteLookup.wanted(repository.getLineItemsSnapshot(estimateId), repository.getPriceBookSnapshot(), googlePriceMarks.value, System.currentTimeMillis())
@@ -5780,6 +5836,24 @@ class JobSiteViewModel(
                     },
                     onSkipped = { skipped[it.lowesItemNumber] = it.reason }
                 )
+                val foundNothing = skipped.filterValues { it == com.example.data.NO_PRICE_FOUND }.keys
+                // One that already has its number still gets a price box
+                ask.requests.filter { it.lowesItemNumber in foundNothing && !PriceBookIdNormalizer.isCustomId(it.lowesItemNumber) }
+                    .forEach { results.add(PriceLookupResult(it.lowesItemNumber, it.itemName, 0.0, "", it.unit, null)) }
+                // The big search can come back empty for an item that "Find at Lowe's" does find
+                val again = QuoteLookup.secondLook(ask, results.toList(), foundNothing)
+                if (again.isNotEmpty()) {
+                    _quoteLookup.value = QuoteLookupUi(estimateId, ask.requests.size, again.size)
+                    coroutineScope {
+                        again.forEach { req ->
+                            launch {
+                                val find = aiService.findAtLowes(req.itemName, req.unit, settings.cleanZipCode, settings.formattedCityStateZip)
+                                searches.addAll(find.queries)
+                                QuoteLookup.fromFind(req, find)?.let { results.add(it) } ?: run { skipped[req.lowesItemNumber] = find.why() }
+                            }
+                        }
+                    }
+                }
                 show(stopped = false)
             } catch (ce: CancellationException) {
                 // Searches that already came back were used up, so they're still worth showing
@@ -5799,6 +5873,16 @@ class JobSiteViewModel(
 
     fun changeQuoteLookupRow(row: QuoteLookup.Row) {
         _quoteLookup.value = _quoteLookup.value?.let { ui -> ui.copy(rows = ui.rows?.map { if (it.id == row.id) row else it }) }
+    }
+
+    /** "Not at my store": it isn't offered again, now or later. */
+    fun notAtMyStore(number: String) {
+        repository.numberChecks.notSoldHere(number)
+        _quoteLookup.value = _quoteLookup.value?.let { ui ->
+            val left = ui.rows?.map { it to it.without(number) }
+            ui.copy(rows = left?.mapNotNull { it.second }, missed = ui.missed + left.orEmpty().filter { it.second == null }.map { it.first.name to "Nothing else found" })
+        }
+        _lowesFind.value = _lowesFind.value?.let { ui -> ui.copy(result = ui.result?.let { r -> r.copy(candidates = r.candidates.filterNot { it.itemNumber == number }) }) }
     }
 
     fun closeQuoteLookup() {

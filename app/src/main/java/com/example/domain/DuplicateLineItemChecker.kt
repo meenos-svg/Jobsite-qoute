@@ -23,7 +23,7 @@ object DuplicateLineItemChecker {
         val sku = PriceBookIdNormalizer.normalize(skuCode)
         if (sku.isNotEmpty()) {
             existing.firstOrNull {
-                PriceBookIdNormalizer.normalize(it.matchedSkuCode).equals(sku, ignoreCase = true)
+                PriceBookIdNormalizer.normalize(it.matchedSkuCode).equals(sku, ignoreCase = true) && !ProductKind.notTheSame(it.itemName, itemName)
             }?.let { return it }
         }
         val name = normalizeName(itemName)
@@ -56,6 +56,8 @@ object DuplicateLineItemChecker {
     data class Flag(val kind: Kind, val others: List<EstimateLineItemEntity>)
 
     fun compare(a: Candidate, b: Candidate): Kind? {
+        // One number on two different products is a wrong number, not a duplicate
+        if (ProductKind.notTheSame(a.name, b.name)) return null
         if (a.sku.isNotEmpty() && a.sku == b.sku) return Kind.SAME
         if (a.plainName.isEmpty() || b.plainName.isEmpty()) return null
         if (a.plainName == b.plainName) return if (a.plainUnit == b.plainUnit) Kind.SAME else Kind.CLOSE

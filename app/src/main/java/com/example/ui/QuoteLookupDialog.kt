@@ -18,6 +18,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -49,13 +53,14 @@ internal fun QuoteLookupHost(viewModel: JobSiteViewModel) {
     val rows = ui.rows
     if (rows == null) {
         AlertDialog(
-            // Tapping outside a running search would throw away searches already used
-            onDismissRequest = {},
+            // Back stops it. Tapping outside doesn't, as that would throw away searches already used
+            onDismissRequest = viewModel::stopQuoteLookup,
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text("Asking Google…") },
             text = {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(24.dp))
-                    Text(if (ui.total > 0) "Finding item numbers and prices for ${ui.total} item(s). This can take a minute." else "Getting the list ready.")
+                    Text(if (ui.secondLook > 0) "Looking again for ${ui.secondLook} item(s) the first search missed." else if (ui.total > 0) "Finding item numbers and prices for ${ui.total} item(s). This can take a minute." else "Getting the list ready.")
                 }
             },
             confirmButton = {},
@@ -63,12 +68,25 @@ internal fun QuoteLookupHost(viewModel: JobSiteViewModel) {
         )
         return
     }
+    QuoteLookupPage(rows, ui.missed, ui.searches, viewModel::changeQuoteLookupRow, viewModel::useQuoteLookup, viewModel::closeQuoteLookup, viewModel::notAtMyStore)
+}
+
+/** The whole page. Back and the X at the top both close it. */
+@Composable
+internal fun QuoteLookupPage(
+    rows: List<QuoteLookup.Row>,
+    missed: List<Pair<String, String>>,
+    searches: List<String>,
+    onChange: (QuoteLookup.Row) -> Unit,
+    onUse: () -> Unit,
+    onClose: () -> Unit,
+    onNotAtStore: (String) -> Unit = {}
+) {
     val uriHandler = LocalUriHandler.current
-    Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+    // Without decorFitsSystemWindows = false a full-height page runs off the bottom of the phone, buttons and all
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) {
-            QuoteLookupReview(rows, ui.missed, ui.searches, viewModel::changeQuoteLookupRow, viewModel::useQuoteLookup, viewModel::closeQuoteLookup) {
-                runCatching { uriHandler.openUri(it) }
-            }
+            QuoteLookupReview(rows, missed, searches, onChange, onUse, onClose, onNotAtStore) { runCatching { uriHandler.openUri(it) } }
         }
     }
 }
@@ -81,11 +99,15 @@ internal fun QuoteLookupReview(
     onChange: (QuoteLookup.Row) -> Unit,
     onUse: () -> Unit,
     onClose: () -> Unit,
+    onNotAtStore: (String) -> Unit = {},
     onOpen: (String) -> Unit
 ) {
     val ticked = rows.filter { it.use }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Check what Google found", style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Check what Google found", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose, modifier = Modifier.testTag("quote_lookup_close")) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        }
         LazyColumn(Modifier.weight(1f).testTag("quote_lookup_list"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "how") {
                 Text(
@@ -93,11 +115,14 @@ internal fun QuoteLookupReview(
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            items(rows, key = { it.id }) { QuoteLookupCard(it, onChange, onOpen) }
+            items(rows, key = { it.id }) { QuoteLookupCard(it, onChange, onNotAtStore, onOpen) }
             if (missed.isNotEmpty()) item(key = "missed") {
                 Column {
                     Text("Not found (${missed.size})", style = MaterialTheme.typography.titleSmall)
-                    missed.forEach { (name, why) -> Text("$name: $why", style = MaterialTheme.typography.bodySmall) }
+                    missed.forEach { (name, why) ->
+                        Text("$name: $why", style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { onOpen(QuoteLookup.googleUrl("Lowe's $name")) }) { Text("See on Google") }
+                    }
                 }
             }
             if (searches.isNotEmpty()) item(key = "searches") {
@@ -119,7 +144,7 @@ internal fun QuoteLookupReview(
 }
 
 @Composable
-private fun QuoteLookupCard(row: QuoteLookup.Row, onChange: (QuoteLookup.Row) -> Unit, onOpen: (String) -> Unit) {
+private fun QuoteLookupCard(row: QuoteLookup.Row, onChange: (QuoteLookup.Row) -> Unit, onNotAtStore: (String) -> Unit, onOpen: (String) -> Unit) {
     var showOthers by rememberSaveable(row.id) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -135,9 +160,12 @@ private fun QuoteLookupCard(row: QuoteLookup.Row, onChange: (QuoteLookup.Row) ->
                 CopyItemNumber(row.choice.itemNumber)
                 TextButton(onClick = { onOpen(QuoteLookup.googleUrl("Lowe's ${row.choice.itemNumber} ${row.choice.title.ifBlank { row.name }}")) }) { Text("See on Google") }
             }
-            OutlinedTextField(
+            if (row.byFoot && row.priceText.isBlank()) Text(
+                "Priced by the ${row.unit}, so only the item number goes on. The price stays at ${EstimateCalculator.formatCurrency(row.before)}.",
+                style = MaterialTheme.typography.bodySmall
+            ) else OutlinedTextField(
                 value = row.priceText,
-                onValueChange = { onChange(row.copy(priceText = it)) },
+                onValueChange = { onChange(row.type(it)) },
                 label = { Text("Price for one (${row.unit})") },
                 prefix = { Text("$") },
                 singleLine = true,
@@ -146,10 +174,12 @@ private fun QuoteLookupCard(row: QuoteLookup.Row, onChange: (QuoteLookup.Row) ->
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag("lookup_price_${row.id}")
             )
+            if (row.otherSize) Text("The size doesn't match the item on your quote.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (row.farOff) Text(
                 "Far from the ${EstimateCalculator.formatCurrency(row.before)} on the quote. It may be a pack price or another size.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
             )
+            if (row.choice.title.isNotBlank()) TextButton(onClick = { onNotAtStore(row.choice.itemNumber) }, modifier = Modifier.testTag("lookup_not_sold_${row.choice.itemNumber}")) { Text("Not at my store") }
             if (row.choices.size > 1) {
                 TextButton(onClick = { showOthers = !showOthers }, modifier = Modifier.testTag("lookup_others_${row.id}")) {
                     Text(if (showOthers) "Hide the others" else "Not it? See ${row.choices.size - 1} more")

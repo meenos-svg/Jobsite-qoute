@@ -18,7 +18,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ChangeOrderEntity
@@ -37,6 +40,8 @@ import com.example.ui.AppTab
 import com.example.ui.JobSiteApp
 import com.example.ui.JobSiteViewModel
 import com.example.ui.theme.JobSiteQuoteTheme
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -70,7 +75,16 @@ class EstimateScreenTest {
     }
 
     @After
-    fun close() = db.close()
+    fun close() {
+        // The view model may still be reading, and a read after the database closes fails whichever test runs next
+        if (::vm.isInitialized) {
+            val work = vm.viewModelScope.coroutineContext[Job]!!
+            work.cancel()
+            val giveUp = System.currentTimeMillis() + 10_000
+            while (!work.isCompleted && System.currentTimeMillis() < giveUp) { idle(); Thread.sleep(5) }
+        }
+        db.close()
+    }
 
     private fun line(id: Long, cat: String, name: String, qty: Double, unit: String, cost: Double, hours: Double) =
         EstimateLineItemEntity(id = id, estimateId = 1, category = cat, itemName = name, qty = qty, unit = unit, wastePct = 0.0, unitMaterialCost = cost, laborHours = hours, sortOrder = id.toInt())
@@ -147,6 +161,23 @@ class EstimateScreenTest {
         rule.waitUntil(15_000) { idle(); rule.onAllNodesWithTag("room_box_try_again").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("room_box_rooms").assertIsDisplayed()
         picture("quote-no-ai")
+    }
+
+    @Test
+    fun aWholeSheetsPriceIsStoppedOnALinePricedByTheFoot() {
+        start()
+        runBlocking { repo.updateLineItem(repo.getLineItemsSnapshot(1).first { it.id == 2L }.copy(unit = "sq ft", qty = 976.0, unitMaterialCost = 0.45)) }
+        rule.waitUntil(10_000) { idle(); vm.uiState.value.lineItems.any { it.unitMaterialCost == 0.45 } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Tear out drywall").performScrollTo().performClick()
+        val price = rule.onNode(hasSetTextAction() and hasText("Unit $"))
+        price.performScrollTo().performTextReplacement("38.98")
+        rule.onNodeWithTag("whole_price_2").assertTextContains("Not saved", substring = true)
+        rule.waitForIdle()
+        assertEquals(0.45, runBlocking { repo.getLineItemsSnapshot(1).first { it.id == 2L }.unitMaterialCost }, 0.0)
+        price.performTextReplacement("0.5")
+        rule.waitUntil(10_000) { idle(); runBlocking { repo.getLineItemsSnapshot(1).first { it.id == 2L }.unitMaterialCost } == 0.5 }
+        rule.onNodeWithTag("whole_price_2").assertDoesNotExist()
     }
 
     /** Menus and pages open in their own window, so they get their own picture. */

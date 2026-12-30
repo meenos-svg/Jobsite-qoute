@@ -148,4 +148,27 @@ class QuoteLookupTest {
         assertFalse("Home Depot" in prompt)
         assertTrue("Home Depot" in pricesTogetherPrompt(ask.requests, ""))
     }
+
+    @Test
+    fun anItemFoundWithoutAPriceIsStillListed() {
+        val lines = listOf(line(1, "Moisture-Resistant Drywall Panel", 18.0, "1531999"), line(2, "Corner bead", 2.78), line(3, "Shims"), line(4, "Shims"))
+        val ask = QuoteLookup.ask(lines)
+        val (panel, bead, shims) = ask.requests
+        val nothing = ask.requests.map { it.lowesItemNumber }.toSet()
+        val noPrice = PriceLookupResult(panel.lowesItemNumber, panel.itemName, 0.0, "", "each", null)
+        assertEquals("one with its number isn't searched for twice", listOf(bead, shims), QuoteLookup.secondLook(ask, listOf(noPrice), nothing))
+        assertTrue("a failed search isn't repeated", QuoteLookup.secondLook(ask, emptyList(), emptySet()).isEmpty())
+
+        assertNull(QuoteLookup.fromFind(shims, com.example.domain.LowesFind()))
+        val beadFound = QuoteLookup.fromFind(bead, com.example.domain.LowesFind(listOf(LowesCandidate("Metal Corner Bead", "11822", 0.0, "", true))))!!
+        val rows = QuoteLookup.rows(ask, listOf(noPrice, beadFound), emptyList(), now)
+        assertEquals(listOf("1531999", "11822"), rows.map { it.choice.itemNumber })
+        assertEquals(listOf(false, true), rows.map { it.use })
+        assertEquals(listOf("", ""), rows.map { it.priceText })
+        assertTrue("typing a price ticks it", rows[0].type("16.48").use)
+
+        val oldBook = listOf(book("11822", "Bead", 9.0, now - 60 * day))
+        assertEquals("left blank, the price stays", 2.78, QuoteLookup.apply(rows, lines, oldBook, now).lines.single().unitMaterialCost, 0.001)
+        assertEquals(16.48, QuoteLookup.apply(listOf(rows[0].type("16.48")), lines, emptyList(), now).lines.single().unitMaterialCost, 0.001)
+    }
 }

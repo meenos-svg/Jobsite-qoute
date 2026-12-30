@@ -229,6 +229,7 @@ fun JobSiteApp(
             missing = warning.missing,
             old = warning.old,
             canRefresh = warning.canRefresh,
+            numbers = warning.numbers,
             onRefresh = { viewModel.refreshOldPricesFirst() },
             onSendAnyway = { viewModel.sendWithOldPrices() },
             onDismiss = { viewModel.dismissOldPriceWarning() }
