@@ -4227,7 +4227,7 @@ class JobSiteViewModel(
             // Rooms from the walk-through it had to leave out, unless he typed the list himself
             val savedList = checked.roomPlan?.fromQuote == false || checked.floorPlan?.fromQuote == false
             val result = (if (savedList) checked else checked.copy(warnings = checked.warnings + com.example.domain.WalkSizes.missing(estimate.scopeNotes, kind)))
-                .copy(labor = laborCheck(estimate, lines))
+                .copy(labor = laborCheck(estimate, lines, checked.additions.map { it.itemName }))
             when {
                 auto && !result.hasFixes -> Unit
                 asKind == null && !auto && result.isClean && result.labor == null -> _snackbarEvents.tryEmit("${result.kind.title}: nothing to fix.")
@@ -5552,7 +5552,8 @@ class JobSiteViewModel(
     /** Quotes whose labor got a yes, with what was on them then, so printing and then sending doesn't ask twice. */
     private val laborOkayed = mutableMapOf<Long, Int>()
 
-    private suspend fun laborCheck(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>) = com.example.domain.QuoteLaborCheck.check(
+    /** [soon] = what the trade check on the same screen already wants to add. */
+    private suspend fun laborCheck(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>, soon: List<String> = emptyList()) = com.example.domain.QuoteLaborCheck.check(
         items = lines,
         rates = estimate.ratesFor(repository.settingsFlow.first()),
         priceBook = repository.getPriceBookSnapshot(),
@@ -5566,6 +5567,7 @@ class JobSiteViewModel(
         fit = com.example.domain.FitCheck.check(lines, estimate.projectTitle, estimate.scopeNotes, estimate.id, repository.keptLines.keys(), repository.notDuplicates.pairs.value),
         egress = com.example.domain.EgressChecker.gap(egressCheck(estimate, lines), estimate.id, repository.keptLines.keys()),
         supplies = suppliesCheck(estimate, lines),
+        gaps = gapsCheck(estimate, lines, soon),
         rateIsThisQuotes = rateIsThisQuotes(estimate),
         usualCushionPct = if (estimate.isTimeAndMaterials) null else repository.hoursCushionPctFlow.first(),
         past = com.example.domain.PastJobs.find(
@@ -5743,6 +5745,40 @@ class JobSiteViewModel(
             if (add.isNotEmpty()) repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
             lookOverAgain(estimateId)
         }
+    }
+
+    private suspend fun gapsCheck(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>, soon: List<String> = emptyList()): List<com.example.domain.JobGaps.Need> {
+        // A wall or roof list saved with nothing to tear off has answered that already
+        val answered = listOfNotNull(
+            "out-siding".takeIf { com.example.data.DeckPlanStore.loadSiding(estimate.id)?.tearOff == false },
+            "out-shingles".takeIf { com.example.data.DeckPlanStore.loadRoof(estimate.id)?.layersOff == 0 }
+        ).map { com.example.domain.JobGaps.key(estimate.id, it) }
+        return com.example.domain.JobGaps.check(
+            lines, estimate.projectTitle + "\n" + estimate.scopeNotes, repository.getPriceBookSnapshot(), estimate.id,
+            repository.keptLines.keys() + answered, soon, estimate.isTimeAndMaterials
+        )
+    }
+
+    /** Puts missing parts and work on the quote, leaving out any that got there since the check was made. */
+    fun addGaps(estimateId: Long, needs: List<com.example.domain.JobGaps.Need>) {
+        if (!requireAdminPermission("add scope line items")) return
+        if (isQuoteLocked(estimateId)) return
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            val wanted = needs.map { it.key }.toSet()
+            val add = gapsCheck(estimate, lines).filter { it.key in wanted }.mapNotNull { it.line }
+            val last = lines.maxOfOrNull { it.sortOrder } ?: -1
+            add.forEachIndexed { i, line -> repository.addLineItem(line.copy(sortOrder = last + 1 + i)) }
+            if (add.isNotEmpty()) repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            lookOverAgain(estimateId)
+        }
+    }
+
+    fun keepAllAsIs(estimateId: Long, keys: List<String>) {
+        if (!requireAdminPermission("edit scope line items")) return
+        keys.forEach { repository.keptLines.add(it) }
+        lookOver(estimateId)
     }
 
     /** Puts a cleaner on the quote, hours and supplies on one line. [typed] = he put the hours in himself, so they get no cushion. */

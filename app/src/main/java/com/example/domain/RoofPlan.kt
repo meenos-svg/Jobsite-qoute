@@ -24,6 +24,11 @@ data class RoofPlan(
     val pipeBoots: Int = 2,
     val layersOff: Int = 1,
     val ridgeVent: Boolean = true,
+    /** How many floors up the eaves are. */
+    val stories: Int = 1,
+    /** Where the roof runs along a wall, ft. */
+    val wallFlashingFt: Double = 0.0,
+    val chimneys: Int = 0,
     val fromQuote: Boolean = false
 ) {
     val isUsable: Boolean get() = (lengthFt > 0 && widthFt > 0) || statedSquares > 0
@@ -33,10 +38,13 @@ data class RoofPlan(
         if (lengthFt > 0) append("${if (hip) "Hip" else "Gable"} roof over ${DeckPlan.n(lengthFt)}x${DeckPlan.n(widthFt)} ft, ${DeckPlan.n(pitch)}/12, ${DeckPlan.n(overhangFt)} ft overhang. ")
         append("$pipeBoots pipe boots, ${if (layersOff == 0) "no tear-off" else "$layersOff layer${if (layersOff > 1) "s" else ""} off"}")
         if (valleysFt > 0) append(", ${DeckPlan.n(valleysFt)} ft of valleys")
+        if (stories > 1) append(", $stories stories up")
+        if (wallFlashingFt > 0) append(", ${DeckPlan.n(wallFlashingFt)} ft along a wall")
+        if (chimneys > 0) append(", $chimneys chimney${if (chimneys > 1) "s" else ""}")
         append(".")
     }
 
-    fun encode(): String = "roof|$lengthFt|$widthFt|$pitch|$hip|$overhangFt|$statedSquares|$valleysFt|$pipeBoots|$layersOff|$ridgeVent"
+    fun encode(): String = "roof|$lengthFt|$widthFt|$pitch|$hip|$overhangFt|$statedSquares|$valleysFt|$pipeBoots|$layersOff|$ridgeVent|$stories|$wallFlashingFt|$chimneys"
 
     companion object {
         fun parse(text: String): RoofPlan? {
@@ -44,7 +52,8 @@ data class RoofPlan(
             if (p.firstOrNull() != "roof") return null
             fun d(i: Int, def: Double) = p.getOrNull(i)?.toDoubleOrNull() ?: def
             return RoofPlan(d(1, 0.0), d(2, 0.0), d(3, 6.0), p.getOrNull(4) == "true", d(5, 1.0), d(6, 0.0), d(7, 0.0),
-                p.getOrNull(8)?.toIntOrNull() ?: 2, p.getOrNull(9)?.toIntOrNull() ?: 1, p.getOrNull(10) != "false").takeIf { it.isUsable }
+                p.getOrNull(8)?.toIntOrNull() ?: 2, p.getOrNull(9)?.toIntOrNull() ?: 1, p.getOrNull(10) != "false",
+                p.getOrNull(11)?.toIntOrNull() ?: 1, d(12, 0.0), p.getOrNull(13)?.toIntOrNull() ?: 0).takeIf { it.isUsable }
         }
     }
 }
@@ -61,15 +70,23 @@ object RoofPlanReader {
         val hip = Regex("""\bhip(?:ped)?\s+roof\b""").containsMatchIn(text)
         val layers = when {
             Regex("""\b(two|2)\s+layers?\b""").containsMatchIn(text) -> 2
+            Regex("""\b(no tear[- ]?off)\b""").containsMatchIn(text) -> 0
             Regex("""\b(tear[- ]?off|remove existing|strip)\b""").containsMatchIn(text) -> 1
-            Regex("""\b(overlay|roof over|layover)\b""").containsMatchIn(text) -> 0
+            Regex("""\b(overlay|roof over|layover)\b""").containsMatchIn(text) || JobGaps.nothingOldThere(text) -> 0
             else -> 1
         }
         val boots = Regex("""\b(\d)\s+(?:pipe\s+)?(?:boots?|vent pipes?|plumbing vents?|pipe flashings?)\b""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 2
         val valleys = Regex("""\b(\d{1,3})\s*(?:-?\s*(?:ft|lf|linear feet))\s+(?:of\s+)?valleys?\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val stories = when {
+            Regex("""\b(three|3)[- ]stor(?:y|ey|ies)\b""").containsMatchIn(text) -> 3
+            Regex("""\b(two|2)[- ]stor(?:y|ey|ies)\b""").containsMatchIn(text) -> 2
+            else -> 1
+        }
+        val along = Regex("""\b(\d{1,3})\s*(?:ft|feet|lf|')\s+(?:of\s+)?(?:wall|step|side ?wall)\s+flashing\b""").find(text)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val chimneys = Regex("""\b(?:(two|2)\s+chimneys|(no)\s+chimneys?|chimneys?)\b""").find(text)?.let { if (it.groupValues[2].isNotEmpty()) 0 else if (it.groupValues[1].isNotEmpty()) 2 else 1 } ?: 0
         return RoofPlan(
             foot?.groupValues?.get(1)?.toDouble() ?: 0.0, foot?.groupValues?.get(2)?.toDouble() ?: 0.0,
-            pitch, hip, 1.0, squares, valleys, boots, layers, fromQuote = true
+            pitch, hip, 1.0, squares, valleys, boots, layers, stories = stories, wallFlashingFt = along, chimneys = chimneys, fromQuote = true
         ).takeIf { it.isUsable }
     }
 }
@@ -87,7 +104,19 @@ object RoofTakeoff {
         const val RIDGE_CAP_LF_PER_BUNDLE = 33.0
         const val SQ_PER_NAIL_BOX = 15.0             // a 7,200-count coil box
         const val RIDGE_VENT_PIECE_FT = 4.0
+        // Craftsman's 2024 book has 1.33 hours a square for one layer and 2.00 for two; rounded up
+        const val TEAR_OFF_HOURS = 1.5
+        const val TEAR_OFF_NEXT_LAYER = 0.75
+        const val SHINGLE_HOURS_PER_BUNDLE = 0.5
+        const val CHIMNEY_HOURS = 4.0                // a starting number
     }
+
+    /** Hours to strip the old roof, before anything for steep or high. */
+    fun tearOffHours(squares: Double, layers: Int): Double = if (layers <= 0) 0.0 else squares * (Rules.TEAR_OFF_HOURS + (layers - 1) * Rules.TEAR_OFF_NEXT_LAYER)
+
+    /** How much longer a steep or high roof takes, as a share. Starting numbers: nobody publishes a firm one. */
+    fun slowerBy(plan: RoofPlan): Double = (when { plan.pitch < 8 -> 0.0; plan.pitch < 10 -> 0.25; plan.pitch <= 12 -> 0.50; else -> 0.75 }) +
+        (when (plan.stories) { 0, 1 -> 0.0; 2 -> 0.15; else -> 0.30 })
 
     data class Takeoff(
         val areaSqFt: Double,
@@ -168,7 +197,7 @@ object RoofChecker {
         val perBundle = { l: EstimateLineItemEntity -> if (Regex("""\b(square|sq)\b""").containsMatchIn((l.unit + " " + l.itemName).lowercase(Locale.US)) && !l.unit.lowercase(Locale.US).startsWith("bundle")) 3.0 else 1.0 }
         val where = if (plan.statedSquares > 0) "${n(plan.statedSquares)} squares stated" else
             "${n(plan.lengthFt)}x${n(plan.widthFt)} ft + ${n(plan.overhangFt)} ft overhang at ${n(plan.pitch)}/12 = ${n(t.areaSqFt)} sq ft"
-        ensure(isShingle, t.bundles, "Architectural Asphalt Shingles (bundle, 3 per square)", "bundle", 38.0, 0.5,
+        ensure(isShingle, t.bundles, "Architectural Asphalt Shingles (bundle, 3 per square)", "bundle", 38.0, RoofTakeoff.Rules.SHINGLE_HOURS_PER_BUNDLE,
             "$where + ${if (plan.hip) "15" else "10"}% waste = ${n(t.squares)} squares, 3 bundles each.", perUnit = perBundle)
         ensure({ l -> lc(l).contains("underlayment") || lc(l).contains("felt") }, t.underlaymentRolls, "Synthetic Roof Underlayment (10 sq roll)", "roll", 95.0, 0.5,
             "Underlayment over ${n(t.areaSqFt)} sq ft: ${t.underlaymentRolls} rolls.")
@@ -189,9 +218,24 @@ object RoofChecker {
         if (plan.pipeBoots > 0) ensure({ l -> lc(l).contains("boot") || lc(l).contains("pipe flashing") || lc(l).contains("vent flashing") }, plan.pipeBoots,
             "Pipe Boot / Vent Flashing", "each", 18.0, 0.5, "${plan.pipeBoots} plumbing vents.")
         if (plan.layersOff > 0) {
-            if (lines.none { Regex("""\b(tear|remov|strip)\w*""").containsMatchIn(lc(it)) }) warnings += "No tear-off line for ${plan.layersOff} layer${if (plan.layersOff > 1) "s" else ""}."
+            val off = lines.filter { JobGaps.isTearOff(it, "shingles") }
+            val old = t.areaSqFt / 100.0
+            if (off.isEmpty()) DeckChecker.ensure(additions, updates, emptyList(), 0.0, old, JobGaps.ROOF_TEAR_OFF, "Demo", "square", 0.0, RoofTakeoff.tearOffHours(1.0, plan.layersOff),
+                "${n(old)} squares, ${plan.layersOff} layer${if (plan.layersOff > 1) "s" else ""} to take off. Dump fees go on their own line.")
+            else JobGaps.shortTearOff(off, RoofTakeoff.tearOffHours(old, plan.layersOff))?.let { warnings += it }
             if (lines.none { lc(it).contains("dumpster") || lc(it).contains("disposal") || lc(it).contains("haul") }) warnings += "No dumpster or disposal line for the tear-off."
         }
+        val isChimney = { l: EstimateLineItemEntity -> lc(l).contains("chimney") }
+        val isWall = { l: EstimateLineItemEntity -> Regex("""\b(step|wall|apron|counter) ?flashing\b""").containsMatchIn(lc(l)) && !isChimney(l) }
+        if (plan.chimneys > 0) ensure(isChimney, plan.chimneys, "Chimney Flashing Kit", "each", 120.0, RoofTakeoff.Rules.CHIMNEY_HOURS, "New flashing around ${plan.chimneys} chimney${if (plan.chimneys > 1) "s" else ""}.")
+        if (plan.wallFlashingFt > 0) ensure(isWall, plan.wallFlashingFt, "Step Flashing along a wall (ln ft)", "ln ft", 3.5, 0.15, "${n(plan.wallFlashingFt)} ft where the roof runs along a wall.",
+            perUnit = { l -> if (l.unit.lowercase(Locale.US) in listOf("ft", "lf", "ln ft")) 1.0 else DeckChecker.stockLengthFt(l.itemName) ?: 10.0 })
+        if (plan.chimneys == 0 && plan.wallFlashingFt <= 0 && lines.none { isChimney(it) || isWall(it) })
+            warnings += "Does the roof meet a wall or a chimney? If so, tap Change the roof and put it in, so the flashing gets counted."
+        val slower = RoofTakeoff.slowerBy(plan)
+        val extra = Math.round((t.bundles * RoofTakeoff.Rules.SHINGLE_HOURS_PER_BUNDLE + RoofTakeoff.tearOffHours(t.areaSqFt / 100.0, plan.layersOff)) * slower * 2) / 2.0
+        if (extra >= 0.5) ensure({ l -> JobGaps.isHighWork(l.itemName) }, 1, "Labor: extra time for a steep or high roof", "each", 0.0, extra,
+            "At ${n(plan.pitch)}/12${if (plan.stories > 1) " and ${plan.stories} stories up" else ""} the tear-off and shingles take about ${Math.round(slower * 100)}% longer.")
         if (lines.none { lc(it).contains("sheathing") || lc(it).contains("osb") || lc(it).contains("plywood") || lc(it).contains("decking") }) {
             warnings += "No allowance for rotten sheathing. Add a per-sheet price or list it as extra."
         }

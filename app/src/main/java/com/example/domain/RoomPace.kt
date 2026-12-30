@@ -160,7 +160,7 @@ object RoomPace {
 
     /** The floor to ask about tear-out on; null when the quote already has demolition or a dump line. */
     fun tearOutFloor(lines: List<EstimateLineItemEntity>, picks: Map<Long, Pick>): EstimateLineItemEntity? {
-        if (lines.any { !JobSupplies.isSupply(it.itemName) && (low(it.category.trim()) == "demo" || TEAR_OUT_OR_DUMP.containsMatchIn(low(it.itemName))) }) return null
+        if (lines.any { !JobSupplies.isSupply(it.itemName) && !JobGaps.isOtherTearOut(it.itemName) && (low(it.category.trim()) == "demo" || TEAR_OUT_OR_DUMP.containsMatchIn(low(it.itemName))) }) return null
         val floors = lines.filter(::isNewFloor)
         return if (floors.any { picks[it.id]?.tearOutAnswered == true }) null else floors.maxByOrNull { it.qty }
     }

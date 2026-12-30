@@ -72,7 +72,9 @@ object QuoteLaborCheck {
         /** What the egress window still needs, null when nothing or no egress. */
         val egress: EgressChecker.Gap? = null,
         /** Blades and trash bags it's missing, and whether a cleaner is on it. */
-        val supplies: JobSupplies.Result = JobSupplies.Result()
+        val supplies: JobSupplies.Result = JobSupplies.Result(),
+        /** Parts and work that go with what's on it, plus setup, driving and a permit. */
+        val gaps: List<JobGaps.Need> = emptyList()
     ) {
         /** Two or more finished jobs beat the room and coat numbers, so those aren't shown next to them. */
         fun bookHours(line: Line): Double? = line.bookHours?.takeUnless { line.bookWhy != null && (past?.lines?.get(line.item.id)?.jobs?.size ?: 0) >= 2 }
@@ -118,6 +120,7 @@ object QuoteLaborCheck {
         /** [typed] = hours he put in himself, so no cushion goes on them. */
         fun totalWithCleaning(line: EstimateLineItemEntity, typed: Double?): BigDecimal =
             totalOf(items + line, if (typed == null) rates else rates.copy(hoursCushion = rates.hoursCushion.copy(handSet = rates.hoursCushion.handSet + (0L to typed))))
+        fun totalWithLines(lines: List<EstimateLineItemEntity>): BigDecimal = totalOf(items + lines)
         fun totalWithRate(rate: Double, markupPct: Double): BigDecimal = totalOf(items, rates.copy(hourlyLaborRate = rate, laborMarkupPct = markupPct))
         private fun totalOf(items: List<EstimateLineItemEntity>, rates: GlobalSettings = this.rates) = EstimateCalculator.calculate(items, rates).grandTotal
 
@@ -129,10 +132,10 @@ object QuoteLaborCheck {
         val chargedPerHour: Double get() = rate * (1.0 + markupPct / 100.0)
         /** What's left of the labor price once the crew is paid. Overhead and profit come out of this. */
         val left: BigDecimal get() = laborPrice.subtract(cost)
-        /** Blades or bags are all that's missing, so the labor itself is fine. */
-        val onlySupplies: Boolean get() = supplies.missing.isNotEmpty() && !copy(supplies = JobSupplies.Result()).needsALook
+        /** Things are missing, but the labor on what's here is fine. */
+        val onlyMissing: Boolean get() = (supplies.missing.isNotEmpty() || gaps.isNotEmpty()) && !copy(supplies = JobSupplies.Result(), gaps = emptyList()).needsALook
         val losesMoney: Boolean get() = knowsCost && left.signum() < 0
-        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || egress != null || supplies.missing.isNotEmpty() || losesMoney || lines.any(::ranLong)
+        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || egress != null || supplies.missing.isNotEmpty() || gaps.isNotEmpty() || losesMoney || lines.any(::ranLong)
         /** This work took longer than this on two or more finished jobs. */
         fun ranLong(line: Line): Boolean = !line.okayed && past?.lines?.get(line.item.id)?.provesShort(line.hours) == true
 
@@ -190,7 +193,7 @@ object QuoteLaborCheck {
         val calc = EstimateCalculator.calculate(items, rates)
         val book = priceBook.associateBy { it.lowes_item_number }
         // "Labor: framing, 12 hrs" pays for hanging the studs next to it, so those aren't missing labor
-        val laborLineFor = items.filter { it.laborHours > 0.0 && OldPrices.readsLikeLabor(it.itemName, it.unit) }.map { it.category.trim().lowercase(Locale.US) }.toSet()
+        val laborLineFor = items.filter { it.laborHours > 0.0 && OldPrices.readsLikeLabor(it.itemName, it.unit) && !JobSupplies.isDemo(it) && !JobGaps.isSideWork(it.itemName) }.map { it.category.trim().lowercase(Locale.US) }.toSet()
 
         val questions = mutableListOf<RoomPace.Question>()
         val lines = calc.lines.map { line ->
@@ -204,7 +207,10 @@ object QuoteLaborCheck {
             val base = if (typed) own?.let { RoomPace.Baseline(it, "", false) } else RoomPace.baseline(item, own, spot, pace)
             val usual = base?.hours
             val none = noLabor(item, priceBook, laborLineFor)
-            val short = usual?.takeIf { if (item.laborHours > 0.0) item.laborHours < it * SHORT else none != null }
+            // Nothing of the contractor's to go by, so a starting number to change
+            val start = if (none == null || usual != null) null else (StartingHours.perUnit(item.unit, item.itemName)
+                ?: LaborDefaults.suggest(item.category, item.unit, item.itemName, priceBook).hours).times(item.qty).takeIf { it > 0.0 }?.let { Math.round(it * 100) / 100.0 }
+            val short = start ?: usual?.takeIf { if (item.laborHours > 0.0) item.laborHours < it * SHORT else none != null }
             val flags = listOfNotNull(
                 none,
                 reasons[item.id]?.takeIf { item.laborHours > 0.0 }?.explain(item.laborHours, item.qty)?.takeIf { it.check }?.text
@@ -215,7 +221,7 @@ object QuoteLaborCheck {
                 if (!spot.coatsSure && changes(spot.copy(coats = 3))) questions += RoomPace.Question(RoomPace.Ask.COATS, item, RoomPace.trade(item))
             }
             if (okayKey(item) in okayed) Line(item, line.clientLaborTotal, emptyList(), okayed = true, spot = spot)
-            else Line(item, line.clientLaborTotal, flags, short, spot = spot, bookWhy = base?.why?.takeIf { short != null && base.adjusted },
+            else Line(item, line.clientLaborTotal, flags, short, spot = spot, bookWhy = if (start != null) StartingHours.WHY else base?.why?.takeIf { short != null && base.adjusted },
                 bookUnsure = short != null && own != null && booked != null && StoreNumbers.mayBeAppsOwn(booked))
         }
         RoomPace.tearOutFloor(items, picks)?.let { questions += RoomPace.Question(RoomPace.Ask.TEAR_OUT, it, CheckKind.FLOOR) }
@@ -224,7 +230,7 @@ object QuoteLaborCheck {
     }
 
     private fun noLabor(item: EstimateLineItemEntity, priceBook: List<PriceBookItemEntity>, laborLineFor: Set<String>): String? {
-        if (item.laborHours > 0.0 || TaxRules.isNonTaxable(item) || NeedsHours.isFee(item.itemName) || NeedsHours.isOthersTrade(item.category, item.itemName)) return null
+        if (item.laborHours > 0.0 || TaxRules.isNonTaxable(item) || NeedsHours.isFee(item.itemName) || NeedsHours.countedElsewhere(item.itemName) || NeedsHours.isOthersTrade(item.category, item.itemName)) return null
         if (OldPrices.readsLikeLabor(item.itemName, item.unit)) return if (item.unitMaterialCost > 0.0) null else "No man-hours on it"
         if (item.category.trim().lowercase(Locale.US) in laborLineFor) return null
         return if (NeedsHours.takesTime(item.category, item.unit, item.itemName) || LaborDefaults.suggest(item.category, item.unit, item.itemName, priceBook).hours > 0.0) "No man-hours to install it" else null
