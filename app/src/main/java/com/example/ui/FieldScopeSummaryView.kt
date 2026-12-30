@@ -336,11 +336,13 @@ fun FieldScopeSummaryView(
     val priceBookByItemId = remember(priceBook) {
         priceBook.associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
     }
+    // The cleaner buys the cleaning supplies and turns the receipt in, so they aren't on the list to buy
+    val (cleanerBuys, linesToBuy) = remember(calculation.lines) { calculation.lines.partition { com.example.domain.HouseCleaning.cleanerBuys(it.item.itemName) } }
     val groupedLines = remember(calculation.lines) {
-        calculation.lines.groupBy { it.item.category.ifBlank { "General" } }
+        linesToBuy.groupBy { it.item.category.ifBlank { "General" } }
     }
     val approvedCoItems = changeOrdersSummary.approvedShoppingItems
-    val totalShoppingItemsCount = calculation.lines.size + approvedCoItems.size
+    val totalShoppingItemsCount = linesToBuy.size + approvedCoItems.size
     val totalLaborHoursWithCos = calculation.baseLaborHours + changeOrdersSummary.approvedLaborHoursDelta
     val verificationItems = remember(calculation.lines) {
         calculation.lines.filter { it.item.needsVerification }
@@ -348,7 +350,7 @@ fun FieldScopeSummaryView(
     val pulledItemStates = remember(estimate?.id) {
         mutableStateMapOf<String, Boolean>()
     }
-    val pulledCount = calculation.lines.count { pulledItemStates["base_${it.item.id}"] == true } +
+    val pulledCount = linesToBuy.count { pulledItemStates["base_${it.item.id}"] == true } +
         approvedCoItems.count { pulledItemStates[it.key] == true }
 
     Column(
@@ -741,6 +743,11 @@ fun FieldScopeSummaryView(
                             }
                         }
                     }
+
+                    if (cleanerBuys.isNotEmpty()) Text(
+                        "Not on this list: the cleaning at the end. The cleaner buys the supplies and turns the receipt in to the office.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("cleaner_buys")
+                    )
 
                     // Approved Change Order Materials Section (Read-Only, Zero Pricing/Markup Clutter)
                     if (approvedCoItems.isNotEmpty()) {

@@ -5565,6 +5565,7 @@ class JobSiteViewModel(
     )?.copy(
         fit = com.example.domain.FitCheck.check(lines, estimate.projectTitle, estimate.scopeNotes, estimate.id, repository.keptLines.keys(), repository.notDuplicates.pairs.value),
         egress = com.example.domain.EgressChecker.gap(egressCheck(estimate, lines), estimate.id, repository.keptLines.keys()),
+        supplies = suppliesCheck(estimate, lines),
         rateIsThisQuotes = rateIsThisQuotes(estimate),
         usualCushionPct = if (estimate.isTimeAndMaterials) null else repository.hoursCushionPctFlow.first(),
         past = com.example.domain.PastJobs.find(
@@ -5720,6 +5721,42 @@ class JobSiteViewModel(
             // A typed 0 is an answer: the hauling is in the tear-out hours
             if (line.laborHours <= 0.0) repository.hoursOkayed.add(line.copy(id = id))
             repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            lookOverAgain(estimateId)
+        }
+    }
+
+    private suspend fun suppliesCheck(estimate: EstimateEntity, lines: List<EstimateLineItemEntity>) = com.example.domain.JobSupplies.check(
+        lines, estimate.projectTitle + "\n" + estimate.scopeNotes, repository.getPriceBookSnapshot(), estimate.id, repository.keptLines.keys()
+    )
+
+    /** Puts the blades or trash bags on the quote, leaving out any that got there since the check was made. */
+    fun addSupplies(estimateId: Long, needs: List<com.example.domain.JobSupplies.Need>) {
+        if (!requireAdminPermission("add scope line items")) return
+        if (isQuoteLocked(estimateId)) return
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            val wanted = needs.map { it.kind }.toSet()
+            val add = suppliesCheck(estimate, lines).missing.filter { it.kind in wanted }
+            val last = lines.maxOfOrNull { it.sortOrder } ?: -1
+            add.forEachIndexed { i, need -> repository.addLineItem(need.line.copy(sortOrder = last + 1 + i)) }
+            if (add.isNotEmpty()) repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            lookOverAgain(estimateId)
+        }
+    }
+
+    /** Puts a cleaner on the quote, hours and supplies on one line. [typed] = he put the hours in himself, so they get no cushion. */
+    fun addCleaning(estimateId: Long, cleaning: EstimateLineItemEntity, typed: Boolean) {
+        if (!requireAdminPermission("add scope line items")) return
+        if (isQuoteLocked(estimateId)) return
+        viewModelScope.launch {
+            val estimate = repository.getEstimateById(estimateId) ?: return@launch
+            val lines = repository.getLineItemsSnapshot(estimateId)
+            if (!suppliesCheck(estimate, lines).hasCleaner) {
+                val id = repository.addLineItem(cleaning.copy(id = 0, estimateId = estimateId, sortOrder = (lines.maxOfOrNull { it.sortOrder } ?: -1) + 1))
+                if (typed) keepHoursAsSet(estimateId, id, cleaning.laborHours)
+                repository.touchEstimateAttribution(estimateId, resolveCurrentUserDisplayLabel(), resolveCurrentActorUid())
+            }
             lookOverAgain(estimateId)
         }
     }

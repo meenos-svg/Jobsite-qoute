@@ -249,6 +249,7 @@ fun JobSiteApp(
             onAskAi = { viewModel.askAiAboutHours(warning.estimateId) },
             rooms = roomActions(viewModel, warning.estimateId),
             fit = fitActions(viewModel, warning.estimateId),
+            supplies = supplyActions(viewModel, warning.estimateId),
             onSeeEgress = { viewModel.seeEgress(warning.estimateId) },
             onSetCushion = { pct, forNewQuotes -> viewModel.setHoursCushion(warning.estimateId, pct, forNewQuotes) },
             onOkayHours = { viewModel.okayHours(it) },

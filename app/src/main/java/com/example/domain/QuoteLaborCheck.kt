@@ -70,7 +70,9 @@ object QuoteLaborCheck {
         /** Lines that may not belong on this quote. */
         val fit: FitCheck.Result = FitCheck.Result(),
         /** What the egress window still needs, null when nothing or no egress. */
-        val egress: EgressChecker.Gap? = null
+        val egress: EgressChecker.Gap? = null,
+        /** Blades and trash bags it's missing, and whether a cleaner is on it. */
+        val supplies: JobSupplies.Result = JobSupplies.Result()
     ) {
         /** Two or more finished jobs beat the room and coat numbers, so those aren't shown next to them. */
         fun bookHours(line: Line): Double? = line.bookHours?.takeUnless { line.bookWhy != null && (past?.lines?.get(line.item.id)?.jobs?.size ?: 0) >= 2 }
@@ -113,6 +115,9 @@ object QuoteLaborCheck {
         fun totalWithTearOut(hours: Double): BigDecimal = totalOf(
             items + RoomPace.tearOutLine(items, 0, hours), rates.copy(hoursCushion = rates.hoursCushion.copy(handSet = rates.hoursCushion.handSet + (0L to hours)))
         )
+        /** [typed] = hours he put in himself, so no cushion goes on them. */
+        fun totalWithCleaning(line: EstimateLineItemEntity, typed: Double?): BigDecimal =
+            totalOf(items + line, if (typed == null) rates else rates.copy(hoursCushion = rates.hoursCushion.copy(handSet = rates.hoursCushion.handSet + (0L to typed))))
         fun totalWithRate(rate: Double, markupPct: Double): BigDecimal = totalOf(items, rates.copy(hourlyLaborRate = rate, laborMarkupPct = markupPct))
         private fun totalOf(items: List<EstimateLineItemEntity>, rates: GlobalSettings = this.rates) = EstimateCalculator.calculate(items, rates).grandTotal
 
@@ -124,8 +129,10 @@ object QuoteLaborCheck {
         val chargedPerHour: Double get() = rate * (1.0 + markupPct / 100.0)
         /** What's left of the labor price once the crew is paid. Overhead and profit come out of this. */
         val left: BigDecimal get() = laborPrice.subtract(cost)
+        /** Blades or bags are all that's missing, so the labor itself is fine. */
+        val onlySupplies: Boolean get() = supplies.missing.isNotEmpty() && !copy(supplies = JobSupplies.Result()).needsALook
         val losesMoney: Boolean get() = knowsCost && left.signum() < 0
-        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || egress != null || losesMoney || lines.any(::ranLong)
+        val needsALook: Boolean get() = flagged.isNotEmpty() || dump != null || egress != null || supplies.missing.isNotEmpty() || losesMoney || lines.any(::ranLong)
         /** This work took longer than this on two or more finished jobs. */
         fun ranLong(line: Line): Boolean = !line.okayed && past?.lines?.get(line.item.id)?.provesShort(line.hours) == true
 
@@ -230,7 +237,7 @@ object QuoteLaborCheck {
     }
 
     private fun dump(items: List<EstimateLineItemEntity>, okayed: Set<String>): Dump? {
-        val named = items.filter { it.qty > 0.0 }.map { it to KITCHEN_DISPOSAL.replace(it.itemName, "") }
+        val named = items.filter { it.qty > 0.0 && !JobSupplies.isSupply(it.itemName) }.map { it to KITCHEN_DISPOSAL.replace(it.itemName, "") }
         val (own, rest) = named.filter { (_, name) -> DUMP.containsMatchIn(name) }.partition { (_, name) -> !TEAR_OUT.containsMatchIn(name) }
         val tearOut = named.filter { (item, name) -> TEAR_OUT.containsMatchIn(name) || (item.category.trim().equals("Demo", ignoreCase = true) && own.none { it.first.id == item.id }) }
         if (own.isEmpty() && tearOut.isEmpty()) return null

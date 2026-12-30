@@ -1008,6 +1008,7 @@ fun EstimateTabScreen(
                 onAskAi = { viewModel.askAiAboutHours(activeEstimate!!.id) }.takeIf { canFix },
                 rooms = if (canFix) roomActions(viewModel, activeEstimate!!.id) else null,
                 fit = if (canFix) fitActions(viewModel, activeEstimate!!.id) else null,
+                supplies = if (canFix) supplyActions(viewModel, activeEstimate!!.id) else null,
                 onSetCushion = { pct: Double, forNewQuotes: Boolean -> viewModel.setHoursCushion(activeEstimate!!.id, pct, forNewQuotes) }.takeIf { canFix },
                 onOkayHours = { line: com.example.data.EstimateLineItemEntity -> viewModel.okayHours(line) }.takeIf { canFix },
                 onAddDump = { dump: com.example.domain.QuoteLaborCheck.Dump, fee: Double, hours: Double -> viewModel.addDump(activeEstimate!!.id, dump, fee, hours) }.takeIf { canFix },

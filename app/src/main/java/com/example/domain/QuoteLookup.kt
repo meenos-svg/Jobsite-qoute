@@ -18,7 +18,7 @@ object QuoteLookup {
     fun wanted(lines: List<EstimateLineItemEntity>, priceBook: List<PriceBookItemEntity>, marks: Map<String, Long>, nowMs: Long): List<EstimateLineItemEntity> {
         val badPrice = OldPrices.find(lines, priceBook, nowMs, marks).filter { it.canLookUp }.map { it.line.id }.toSet()
         return lines.filter { line ->
-            !StoreNumbers.isMadeToOrder(line.itemName) && !NOT_A_PRODUCT.containsMatchIn(line.itemName) &&
+            !StoreNumbers.isMadeToOrder(line.itemName) && !HouseCleaning.cleanerBuys(line.itemName) && !NOT_A_PRODUCT.containsMatchIn(line.itemName) &&
                 // By the foot, only a missing number is worth a search: the store's price can't go on it
                 ((line.id in badPrice && !(UnitPrice.measured(line.unit) && line.clientItemNumber != null)) || StoreNumbers.noNumberLabel(line) == StoreNumbers.NO_NUMBER)
         }

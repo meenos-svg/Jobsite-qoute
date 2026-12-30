@@ -152,6 +152,7 @@ test('no sales tax on permits and dumpsters, same as TaxRulesTest', () => {
     { itemName: '2x8x12 PT lumber', qty: 1, unitMaterialCost: 1000 },
     { itemName: 'Building permit and inspection fees', qty: 1, unitMaterialCost: 600 },
     { itemName: 'Roll-off dumpster 15-yard', qty: 1, unitMaterialCost: 533.5 },
+    { itemName: 'Excavator with operator and laborer (egress dig and backfill)', qty: 2, unitMaterialCost: 1500 },
   ];
   assert.equal(money(calculateEstimate(items, s).taxAmount), '60.00');
   assert.equal(money(calculateEstimate(items, { ...s, taxMaterialsOnly: false }).taxAmount), '60.00');

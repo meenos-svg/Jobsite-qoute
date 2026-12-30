@@ -36,6 +36,7 @@ object EstimatingRules {
         "qty must equal the NET number your own math gives in verification_note. Waste goes only in waste_pct, never baked into qty, and qty is never below the net number.",
         "item_name must name the product for its actual use. Never name a material after a different use (e.g. decking boards are 'deck boards', not 'bottom plate').",
         "Fees and services (permits, plan review, inspections, engineering, dumpster, landfill) are separate lines with 'permit', 'inspection fee', 'dumpster', or 'landfill' in item_name so the app leaves them out of sales tax.",
+        "Blades and bags are their own lines: saw blades on any job that cuts wood, sawzall blades on any job with demolition or tear-out, and contractor trash bags on almost every job. No labor hours on them.",
         "Every number used in more than one line (heights, lengths, counts) must be the same everywhere. Never use two different values for the same thing."
     )
 

@@ -541,7 +541,7 @@ data class CloudActiveJob(
         ): List<Map<String, Any>> {
             val pbById = priceBook.associateBy { PriceBookIdNormalizer.normalize(it.lowes_item_number) }
             val baseList: List<Map<String, Any>> = if (currentLineItems.isNotEmpty()) {
-                currentLineItems.take(400).map { item ->
+                currentLineItems.filterNot { com.example.domain.HouseCleaning.cleanerBuys(it.itemName) }.take(400).map { item ->
                     val wasteMult = 1.0 + (item.wastePct.coerceAtLeast(0.0) / 100.0)
                     val orderQty = kotlin.math.ceil(item.qty.coerceAtLeast(0.0) * wasteMult)
                     val normalizedRef = PriceBookIdNormalizer.normalize(item.matchedSkuCode)
@@ -562,7 +562,7 @@ data class CloudActiveJob(
                     row.filterValues { it != null } as Map<String, Any>
                 }
             } else {
-                snapshot.items.take(400).map { item ->
+                snapshot.items.filterNot { com.example.domain.HouseCleaning.cleanerBuys(it.itemName) }.take(400).map { item ->
                     val resolvedLowes = PriceBookIdNormalizer.normalize(item.lowesItemNumber)
                         .ifBlank { PriceBookIdNormalizer.normalize(item.matchedSkuCode) }
                     val row = mutableMapOf<String, Any?>(
