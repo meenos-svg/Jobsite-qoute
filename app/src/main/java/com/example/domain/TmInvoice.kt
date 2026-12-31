@@ -110,7 +110,7 @@ object TmInvoiceCalculator {
                 TmMaterialLine(
                     dateLabel = r.receiptDate.ifBlank { dayLabel.format(Date(r.createdAt)) },
                     vendor = r.vendorName.ifBlank { "Materials" },
-                    description = r.itemsSummary.ifBlank { r.notes }.ifBlank { "${r.itemCount} item(s)" },
+                    description = ReceiptWords.withoutMeanings(r.itemsSummary).ifBlank { r.notes }.ifBlank { "${r.itemCount} item(s)" },
                     cost = cost,
                     amount = cost.multiply(markup).setScale(2, RoundingMode.HALF_UP)
                 )

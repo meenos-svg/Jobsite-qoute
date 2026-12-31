@@ -614,6 +614,7 @@ class GeminiAiService {
             "vendor_name" to Schema.string(description = "Hardware store, lumberyard, or supplier name"),
             "receipt_date" to Schema.string(description = "Date shown on the receipt or quote, or empty string if unreadable"),
             "total_paid" to Schema.double(description = "Final total paid for the whole purchase in USD, after every discount and including tax; 0 if not shown"),
+            "summary" to Schema.string(description = "One plain sentence on what was bought, 20 words or fewer, no prices"),
             "items" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
@@ -623,14 +624,15 @@ class GeminiAiService {
                         "qty" to Schema.double(description = "Quantity purchased or quoted"),
                         "unit" to Schema.string(description = "Unit of measure (board, sheet, box, bag, bucket, ln ft, sq ft, each)"),
                         "unit_cost" to Schema.double(description = "Exact unit price in USD for one unit"),
-                        "labor_hours_per_unit" to Schema.double(description = "Typical professional install labor hours for ONE unit of this item; 0 for consumables or supplies used within another item's install")
+                        "labor_hours_per_unit" to Schema.double(description = "Typical professional install labor hours for ONE unit of this item; 0 for consumables or supplies used within another item's install"),
+                        "plain_words" to Schema.string(description = "What the item is and what it's for, in everyday words, 10 words or fewer")
                     ),
-                    optionalProperties = listOf("lowes_item_number", "labor_hours_per_unit")
+                    optionalProperties = listOf("lowes_item_number", "labor_hours_per_unit", "plain_words")
                 ),
                 description = "Line items extracted from the store receipt or pro desk quote"
             )
         ),
-        optionalProperties = listOf("total_paid")
+        optionalProperties = listOf("total_paid", "summary")
     )
 
     private val proposalScopeResponseSchema = Schema.obj(
@@ -843,7 +845,7 @@ class GeminiAiService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = receiptResponseSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = 8192
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -1527,6 +1529,10 @@ class GeminiAiService {
                 - labor_hours_per_unit (typical residential contractor install labor hours for ONE unit, e.g. 0.25 for a sheet of drywall hung, 6 for a bathtub set; use 0 for fasteners, adhesives, caulk and other supplies used within another item's install)
                 Do not list sales tax, discounts, subtotals, change due, or payment lines as items.
                 Also read total_paid: the final total for the whole purchase, after every discount and including tax. Not the amount of cash handed over, not the subtotal, and not "you saved". Use 0 if it isn't shown.
+            """.trimIndent() + if (mimeType == "application/pdf") "" else "\n" + """
+                The office reads this too, and they don't know building materials. For them, also give:
+                - plain_words for each item: what it is and what it's normally used for, in everyday words, 10 words or fewer, with no abbreviations or brand names (e.g. "treated boards for building outdoor decks"). If you can't tell what an item is, write "not sure what this is" instead of guessing.
+                - summary: one plain sentence on what was bought overall, 20 words or fewer. Don't mention prices, and don't guess which job it was for.
             """.trimIndent()
 
             val customApiKey = requestApiKeyIfReachable()
@@ -1540,7 +1546,7 @@ class GeminiAiService {
                             GeminiRestPart(text = promptText)
                         ),
                         responseSchema = GeminiByokRestClient.receiptResponseSchemaJson(),
-                        maxOutputTokens = 4096,
+                        maxOutputTokens = 8192,
                         useGoogleSearch = false,
                         thinkingLevel = "LOW",
                         timeoutMs = AI_TIMEOUT_MS
@@ -1594,7 +1600,8 @@ class GeminiAiService {
                                 qty = qty,
                                 unit = unit,
                                 unitCost = unitCost,
-                                laborHoursPerUnit = laborPerUnit
+                                laborHoursPerUnit = laborPerUnit,
+                                plainWords = obj.optString("plain_words", "").trim().take(120)
                             )
                         )
                     }
@@ -1604,7 +1611,8 @@ class GeminiAiService {
                     vendorName = vendor,
                     receiptDate = date,
                     items = scannedItems,
-                    paidTotal = root.optDouble("total_paid", 0.0).let { if (it.isFinite() && it > 0.0) it else 0.0 }
+                    paidTotal = root.optDouble("total_paid", 0.0).let { if (it.isFinite() && it > 0.0) it else 0.0 },
+                    summary = root.optString("summary", "").trim().take(300)
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Receipt scan timed out", e)

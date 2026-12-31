@@ -7,7 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** The weekly log: the seven daily logs, Sunday to Saturday like the hours page, put together by job. Nothing to fill in, and no prices. */
+/** The weekly log: the seven daily logs, Sunday to Saturday like the hours page, put together by job. Nothing to fill in, and the only prices are receipt totals. */
 object WeeklyLog {
 
     /** The days of the week holding [day], as yyyy-MM-dd. */
@@ -28,13 +28,18 @@ object WeeklyLog {
     fun unfinished(week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>): List<Pair<String, Int>> =
         week.toSortedMap().map { (day, jobs) -> day to DailyLog.unanswered(day, jobs, saved).size }.filter { it.second > 0 }
 
-    fun canSend(week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>, offJob: Map<String, List<DailyLog.OffJob>> = emptyMap()) =
-        (week.values.any { it.isNotEmpty() } || offJob.values.any { it.isNotEmpty() }) && unfinished(week, saved).isEmpty()
+    fun canSend(week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>, offJob: Map<String, List<DailyLog.OffJob>> = emptyMap(), overhead: List<OverheadReceipt> = emptyList()) =
+        (week.values.any { it.isNotEmpty() } || overhead.isNotEmpty() || offJob.values.any { it.isNotEmpty() }) && unfinished(week, saved).isEmpty()
 
     /** The week's office time, then yard time: what it's called, its hours, and a line for each person each day. */
     fun offJobLines(offJob: Map<String, List<DailyLog.OffJob>>): List<Triple<String, Double, List<String>>> = EstimateEntity.offJobs().mapNotNull { place ->
         val all = offJob.toSortedMap().flatMap { (day, list) -> list.filter { it.jobId == place.id }.map { day to it } }
         if (all.isEmpty()) null else Triple(place.projectTitle, all.sumOf { it.second.who.hours }, all.map { (day, o) -> "${shortDay(day)}: ${o.text}" })
+    }
+
+    /** The week's receipts that aren't for a job, oldest first. Two spaces in front marks a line under the one above it. */
+    fun overheadLines(overhead: List<OverheadReceipt>): List<String> = overhead.sortedBy { it.id }.flatMap { r ->
+        ReceiptWords.logLines(r).map { if (it.startsWith("  ")) it else "${shortDay(r.date)}: $it" }
     }
 
     fun crew(week: Map<String, List<DailyLog.Job>>, offJob: Map<String, List<DailyLog.OffJob>>) =
@@ -70,7 +75,7 @@ object WeeklyLog {
         job.days.sumOf { it.second.photos.size }.takeIf { it > 0 }?.let { add("Photos taken: $it") }
     }
 
-    fun report(companyName: String, days: List<String>, week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>, offJob: Map<String, List<DailyLog.OffJob>> = emptyMap()): String = buildString {
+    fun report(companyName: String, days: List<String>, week: Map<String, List<DailyLog.Job>>, saved: Map<Key, String>, offJob: Map<String, List<DailyLog.OffJob>> = emptyMap(), overhead: List<OverheadReceipt> = emptyList()): String = buildString {
         val jobs = jobs(week)
         val crew = crew(week, offJob)
         appendLine("Weekly log: ${title(days)}")
@@ -90,6 +95,11 @@ object WeeklyLog {
             appendLine()
             appendLine("${title.uppercase(Locale.US)}: ${DailyLog.hrs(hours)} hours")
             lines.forEach { appendLine("- $it") }
+        }
+        if (overhead.isNotEmpty()) {
+            appendLine()
+            appendLine(DailyLog.OVERHEAD_TITLE.uppercase(Locale.US))
+            overheadLines(overhead).forEach { appendLine(if (it.startsWith("  ")) "  - ${it.trim()}" else "- $it") }
         }
     }.trim()
 }

@@ -1028,7 +1028,9 @@ data class ScannedReceiptItem(
     val matchedExistingItemId: String? = null,
     val selected: Boolean = true,
     /** AI estimate of professional install labor hours for ONE unit (0 for consumables/unknown). */
-    val laborHoursPerUnit: Double = 0.0
+    val laborHoursPerUnit: Double = 0.0,
+    /** What it is and what it's for, for somebody who doesn't know materials. */
+    val plainWords: String = ""
 )
 
 data class ReceiptScanOutcome(
@@ -1039,7 +1041,9 @@ data class ReceiptScanOutcome(
     /** True for a supplier price list / quote PDF: items go to the Price Book only, never a job expense. */
     val isPriceList: Boolean = false,
     /** What was really paid, read off the receipt: after discounts, with tax. 0 when it couldn't be read. */
-    val paidTotal: Double = 0.0
+    val paidTotal: Double = 0.0,
+    /** One plain sentence on what the whole receipt was for. */
+    val summary: String = ""
 ) {
     val selectedTotalAmount: Double
         get() = items.filter { it.selected }.sumOf { (it.qty.coerceAtLeast(0.0) * it.unitCost.coerceAtLeast(0.0)) }

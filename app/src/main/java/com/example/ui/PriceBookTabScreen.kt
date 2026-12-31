@@ -820,7 +820,9 @@ internal fun ReceiptScanReviewDialog(
     }
     var forOverhead by remember(scanKey) { mutableStateOf(false) }
     var jobPickerExpanded by remember { mutableStateOf(false) }
-    var expenseNotes by remember(scanKey) { mutableStateOf("") }
+    // Starts as the scan's own sentence, which is about the whole receipt, so it's dropped once an item is unticked
+    var typedNotes by remember(scanKey) { mutableStateOf<String?>(null) }
+    val expenseNotes = typedNotes ?: if (selectedCount == outcome.items.size) outcome.summary else ""
     var paidText by remember(outcome) { mutableStateOf(String.format(Locale.US, "%.2f", outcome.selectedPaidAmount)) }
     val paidAmount = paidText.toDoubleOrNull()
 
@@ -1025,10 +1027,11 @@ internal fun ReceiptScanReviewDialog(
 
                             OutlinedTextField(
                                 value = expenseNotes,
-                                onValueChange = { expenseNotes = it },
-                                label = { Text("Expense Note (Optional)") },
-                                placeholder = { Text("e.g. Phase 1 framing pickup — internal only") },
-                                singleLine = true,
+                                onValueChange = { typedNotes = it },
+                                label = { Text("What it was for") },
+                                placeholder = { Text("Lumber and screws for the deck frame") },
+                                supportingText = { Text("Goes in the daily log so the office knows. Fix it if it's wrong.") },
+                                maxLines = 4,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("receipt_expense_notes_input")
@@ -1065,6 +1068,7 @@ internal fun ReceiptScanReviewDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (item.plainWords.isNotBlank()) Text(item.plainWords, style = MaterialTheme.typography.bodySmall)
                                 }
                                 Text(
                                     text = EstimateCalculator.formatCurrency(item.unitCost),

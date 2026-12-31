@@ -70,6 +70,9 @@ import com.example.data.VoiceMemoEntity
 import com.example.domain.DailyLog
 import com.example.domain.DailyLog.Question
 import com.example.domain.MaterialUse
+import com.example.domain.OverheadReceipt
+import com.example.domain.OverheadReceipts
+import com.example.domain.ReceiptWords
 import com.example.domain.WeeklyLog
 import kotlinx.coroutines.delay
 import java.io.File
@@ -104,6 +107,9 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
     }
     val jobs = remember(day, estimates, labor, changeOrders, quotedHours, sources, saved, now) { jobsOn(day) }
     val offJob = remember(day, labor, now) { DailyLog.offJob(day, labor, now) }
+    // Only admins have these. A crew phone gets none
+    val overhead = remember(state.cloudSyncState.financialRecords) { OverheadReceipts.list(state.cloudSyncState.financialRecords) }
+    val dayOverhead = overhead.filter { it.date == day }
     val clients by viewModel.clientsList.collectAsState()
     var newJob by rememberSaveable { mutableStateOf(false) }
     var showWeek by rememberSaveable { mutableStateOf(false) }
@@ -111,6 +117,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
     val week = remember(showWeek, weekDays, estimates, labor, changeOrders, quotedHours, sources, saved, now) {
         if (showWeek && sources != null) weekDays.associateWith { jobsOn(it).orEmpty() } else null
     }
+    val weekOverhead = overhead.filter { it.date in weekDays }
     val weekOffJob = remember(showWeek, weekDays, labor, now) { if (showWeek) weekDays.associateWith { DailyLog.offJob(it, labor, now) } else emptyMap() }
     val jobIds = jobs.orEmpty().map { it.id }
     LaunchedEffect(day, jobIds, state.priceBookSync.isOnline) { viewModel.lookUpDailyLogWeather(day, jobIds) }
@@ -134,12 +141,12 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                     onOpenDay = { day = it; showWeek = false },
                     onShowDaily = { showWeek = false },
                     onSend = {
-                        week?.takeIf { WeeklyLog.canSend(it, saved, weekOffJob) }?.let { ready ->
-                            sendLog(context, "Weekly log: ${WeeklyLog.title(weekDays)}", WeeklyLog.report(state.settings.contractorCompany, weekDays, ready, saved, weekOffJob))
+                        week?.takeIf { WeeklyLog.canSend(it, saved, weekOffJob, weekOverhead) }?.let { ready ->
+                            sendLog(context, "Weekly log: ${WeeklyLog.title(weekDays)}", WeeklyLog.report(state.settings.contractorCompany, weekDays, ready, saved, weekOffJob, weekOverhead))
                                 .onFailure { viewModel.notifyMessage("No app available to send the log.") }
                         }
                     },
-                    onClose = onDismiss, modifier = Modifier.systemBarsPadding(), offJob = weekOffJob
+                    onClose = onDismiss, modifier = Modifier.systemBarsPadding(), offJob = weekOffJob, overhead = weekOverhead
                 )
             } else DailyLogContent(
                 day = day,
@@ -148,6 +155,7 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                 onDay = { day = it },
                 jobs = jobs,
                 offJob = offJob,
+                overhead = dayOverhead,
                 canAdd = estimates.filter { e -> !e.isArchived && e.estimateStatus() == EstimateStatus.WON_IN_PROGRESS && e.id !in jobIds },
                 saved = saved,
                 onNewJob = { newJob = true },
@@ -173,8 +181,8 @@ internal fun DailyLogHost(state: JobSiteUiState, viewModel: JobSiteViewModel, on
                     viewModel.createChangeOrder(id, title = text.trim().lines().first().take(80), reasonNote = text.trim(), items = emptyList())
                 },
                 onSend = { withPhotos ->
-                    jobs?.takeIf { DailyLog.canSend(day, it, saved, offJob) }?.let { ready ->
-                        sendLog(context, "Daily log: ${DailyLog.longDate(day)}", DailyLog.report(state.settings.contractorCompany, day, ready, saved, offJob), if (withPhotos) photoFiles(ready) else emptyList())
+                    jobs?.takeIf { DailyLog.canSend(day, it, saved, offJob, dayOverhead) }?.let { ready ->
+                        sendLog(context, "Daily log: ${DailyLog.longDate(day)}", DailyLog.report(state.settings.contractorCompany, day, ready, saved, offJob, dayOverhead), if (withPhotos) photoFiles(ready) else emptyList())
                             .onFailure { viewModel.notifyMessage("No app available to send the log.") }
                     }
                 },
@@ -233,7 +241,9 @@ internal fun DailyLogContent(
     modifier: Modifier = Modifier,
     onNewJob: () -> Unit = {},
     /** Office and yard time that day. It shows, but there's nothing to answer about it. */
-    offJob: List<DailyLog.OffJob> = emptyList()
+    offJob: List<DailyLog.OffJob> = emptyList(),
+    /** Receipts that day that aren't for a job. */
+    overhead: List<OverheadReceipt> = emptyList()
 ) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val list = jobs.orEmpty()
@@ -273,13 +283,14 @@ internal fun DailyLogContent(
         HorizontalDivider()
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DailyLog.peopleText(list.flatMap { it.crew } + offJob.map { it.who }).takeIf { it.isNotBlank() }?.let { Quiet(it) }
-            if (jobs != null && list.isEmpty() && offJob.isEmpty()) {
+            if (jobs != null && list.isEmpty() && offJob.isEmpty() && overhead.isEmpty()) {
                 Text("No hours, receipts or photos on any job this day.", style = MaterialTheme.typography.bodyMedium)
             }
             list.forEach { j -> JobCard(j, day, saved, onOpen = { ask(j to it) }, onRemove = { onSave(DailyLog.Key(day, j.id, null), "") }) }
             EstimateEntity.offJobs().forEach { place ->
                 offJob.filter { it.jobId == place.id }.takeIf { it.isNotEmpty() }?.let { lines -> OffJobCard(place.projectTitle, lines.map { it.text }) }
             }
+            if (overhead.isNotEmpty()) OffJobCard(DailyLog.OVERHEAD_TITLE, overhead.flatMap(ReceiptWords::logLines))
             if (jobs != null) AddJob(canAdd, onNewJob) { onSave(DailyLog.Key(day, it, null), "1") }
         }
         HorizontalDivider()
@@ -295,7 +306,7 @@ internal fun DailyLogContent(
                 }
             }
             OutlinedButton(
-                onClick = { onSend(false) }, enabled = jobs != null && DailyLog.canSend(day, list, saved, offJob),
+                onClick = { onSend(false) }, enabled = jobs != null && DailyLog.canSend(day, list, saved, offJob, overhead),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("daily_log_send")
             ) { Text(if (waiting.isNotEmpty()) "Send (answer everything first)" else if (photoCount > 0) "Send without photos" else "Send") }
         }
@@ -326,7 +337,7 @@ private fun JobCard(job: DailyLog.Job, day: String, saved: Map<DailyLog.Key, Str
                 Quiet("Hours so far: ${DailyLog.hoursText(job)}")
             }
             job.crewNotes.forEach { Quiet(it) }
-            job.receipts.forEach { Quiet("Receipt: ${it.vendorName.ifBlank { "Store" }}") }
+            job.receipts.forEach { Quiet(ReceiptWords.title(it)) }
             if (job.photos.isNotEmpty()) Quiet("Photos: ${job.photos.size}")
             job.questions.forEach { q ->
                 val answer = DailyLog.answer(day, job.id, q, saved)
@@ -402,7 +413,7 @@ private fun QuestionPage(
                 job.changeOrders.forEach { Quiet(DailyLog.extraText(it)) }
             }
             if (q == Question.DELIVERED) {
-                job.receipts.forEach { r -> Quiet((listOf("Receipt from ${r.vendorName.ifBlank { "a store" }}") + DailyLog.withoutPrices(r.itemsSummary)).joinToString("\n")) }
+                job.receipts.forEach { r -> Quiet(ReceiptWords.logLines(r).joinToString("\n")) }
                 otherDayReceipts.forEach { Quiet("The ${it.vendorName.ifBlank { "store" }} receipt is saved on the job. It's dated ${it.receiptDate}, so it goes in that day's log.") }
                 if (onScan != null) {
                     OutlinedButton(onClick = { onScan(job.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("daily_log_scan")) { Text("Scan a receipt") }

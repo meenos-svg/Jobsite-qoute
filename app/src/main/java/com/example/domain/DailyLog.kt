@@ -17,7 +17,7 @@ import java.util.Locale
 /**
  * The daily log: one report for the office covering every job worked that day. Crew, hours, receipts, photos and notes
  * fill in on their own; the rest is a few questions per job, and it can't be sent until each one has an answer.
- * No prices anywhere in it.
+ * The only prices in it are receipt totals.
  */
 object DailyLog {
 
@@ -226,7 +226,8 @@ object DailyLog {
     fun unanswered(day: String, jobs: List<Job>, saved: Map<Key, String>): List<Pair<Job, Question>> =
         jobs.flatMap { j -> j.questions.filter { !isAnswered(day, j, it, saved) }.map { j to it } }
 
-    fun canSend(day: String, jobs: List<Job>, saved: Map<Key, String>, offJob: List<OffJob> = emptyList()) = (jobs.isNotEmpty() || offJob.isNotEmpty()) && unanswered(day, jobs, saved).isEmpty()
+    fun canSend(day: String, jobs: List<Job>, saved: Map<Key, String>, offJob: List<OffJob> = emptyList(), overhead: List<OverheadReceipt> = emptyList()) =
+        (jobs.isNotEmpty() || offJob.isNotEmpty() || overhead.isNotEmpty()) && unanswered(day, jobs, saved).isEmpty()
 
     /** What the materials answers up to and including [day] add up to, for the items used on [day]. */
     fun usedAgainstQuote(day: String, job: Job, saved: Map<Key, String>): List<MaterialUse.Used> {
@@ -262,9 +263,7 @@ object DailyLog {
         val typed = if (answer == NONE) emptyList() else answer.lines().map { it.trim() }.filter { it.isNotBlank() }
         return when (q) {
             Question.WORK -> job.crewNotes + job.checklistDone.map { "Finished: $it" }
-            Question.DELIVERED -> job.receipts.flatMap { r ->
-                listOf("Receipt from ${r.vendorName.ifBlank { "a store" }}") + withoutPrices(r.itemsSummary).map { "  $it" }
-            }
+            Question.DELIVERED -> job.receipts.flatMap(ReceiptWords::logLines)
             Question.EXTRA -> job.changeOrders.map(::extraLine)
             else -> emptyList()
         } + typed
@@ -273,7 +272,14 @@ object DailyLog {
     fun extraLine(co: ChangeOrderEntity) =
         extraText(co) + co.reasonNote.trim().takeIf { it.isNotBlank() && it != co.title.trim() }?.let { " ($it)" }.orEmpty()
 
-    fun report(companyName: String, day: String, jobs: List<Job>, saved: Map<Key, String>, offJob: List<OffJob> = emptyList()): String = buildString {
+    /** What the receipts that aren't for a job go under. */
+    const val OVERHEAD_TITLE = "Not for a job"
+
+    fun report(
+        companyName: String, day: String, jobs: List<Job>, saved: Map<Key, String>, offJob: List<OffJob> = emptyList(),
+        /** Receipts bought that day for the business and not a job. */
+        overhead: List<OverheadReceipt> = emptyList()
+    ): String = buildString {
         appendLine("Daily log: ${longDate(day)}")
         if (companyName.isNotBlank()) appendLine(companyName.trim())
         val crew = jobs.flatMap { it.crew } + offJob.map { it.who }
@@ -293,7 +299,7 @@ object DailyLog {
                 else if (all.isEmpty()) appendLine("${q.heading}: ${job.noneLabel(q)}")
                 else {
                     appendLine("${q.heading}:")
-                    all.forEach { appendLine(if (it.startsWith("  ")) "  - ${it.trim()}" else "- $it") }
+                    all.forEach { appendLine(bullet(it)) }
                 }
                 if (q == Question.MATERIALS) {
                     usedAgainstQuote(day, job, saved).forEach { appendLine("- Against the quote: ${it.text()}") }
@@ -316,5 +322,12 @@ object DailyLog {
                 lines.forEach { appendLine("- ${it.text}") }
             }
         }
+        if (overhead.isNotEmpty()) {
+            appendLine()
+            appendLine(OVERHEAD_TITLE.uppercase(Locale.US))
+            overhead.flatMap(ReceiptWords::logLines).forEach { appendLine(bullet(it)) }
+        }
     }.trim()
+
+    private fun bullet(line: String) = if (line.startsWith("  ")) "  - ${line.trim()}" else "- $line"
 }
