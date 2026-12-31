@@ -24,11 +24,15 @@ object ReceiptWords {
     /** The items the way they go on a customer's invoice, without the office's explanations. */
     fun withoutMeanings(itemsSummary: String): String = itemsSummary.lines().joinToString("\n") { it.replace(AFTER_PRICE, "$1") }
 
-    /** A receipt in the logs: the store and what it was for, then a line for each item with two spaces in front. No prices. */
+    /** A receipt in the logs: the store and what it was for, then a line for each item with two spaces in front. The total is the only price, so the office can match it to the paper receipt. */
     fun logLines(r: JobReceiptEntity): List<String> = listOf(title(r)) + DailyLog.withoutPrices(r.itemsSummary).map { "  $it" }
 
     fun title(r: JobReceiptEntity): String =
-        "Receipt from ${r.vendorName.ifBlank { "a store" }}" + DailyLog.withoutPrices(r.notes).joinToString(" ").let { if (it.isBlank()) "" else ": $it" }
+        from(r.vendorName, r.totalAmount) + DailyLog.withoutPrices(r.notes).joinToString(" ").let { if (it.isBlank()) "" else ": $it" }
 
-    fun logLines(r: OverheadReceipt): List<String> = listOf("Receipt from ${r.vendor.ifBlank { "a store" }}") + DailyLog.withoutPrices(r.notes).map { "  $it" }
+    /** The total is left off when nobody put one in. */
+    private fun from(store: String, total: Double) =
+        "Receipt from ${store.ifBlank { "a store" }}" + if (total > 0.0) ", ${EstimateCalculator.formatCurrency(total)} total" else ""
+
+    fun logLines(r: OverheadReceipt): List<String> = listOf(from(r.vendor, r.amount.toDouble())) + DailyLog.withoutPrices(r.notes).map { "  $it" }
 }

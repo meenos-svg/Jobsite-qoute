@@ -7,7 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** The weekly log: the seven daily logs, Sunday to Saturday like the hours page, put together by job. Nothing to fill in, and no prices. */
+/** The weekly log: the seven daily logs, Sunday to Saturday like the hours page, put together by job. Nothing to fill in, and the only prices are receipt totals. */
 object WeeklyLog {
 
     /** The days of the week holding [day], as yyyy-MM-dd. */

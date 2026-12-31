@@ -17,7 +17,7 @@ import java.util.Locale
 /**
  * The daily log: one report for the office covering every job worked that day. Crew, hours, receipts, photos and notes
  * fill in on their own; the rest is a few questions per job, and it can't be sent until each one has an answer.
- * No prices anywhere in it.
+ * The only prices in it are receipt totals.
  */
 object DailyLog {
 

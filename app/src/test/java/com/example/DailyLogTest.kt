@@ -77,7 +77,7 @@ class DailyLogTest {
     }
 
     @Test
-    fun reportHasTheAnswersAndNoPrices() {
+    fun reportHasTheAnswersAndOnlyTheReceiptTotal() {
         val receipt = JobReceiptEntity(estimateId = 1, vendorName = "Lowe's", receiptDate = day, totalAmount = 1234.5, itemsSummary = "20 sheet × Drywall 1/2 4x8 ($15.00)\n2 box × Screws ($1,009.98)")
         val punches = listOf(punch("Mike", 1, 8.0, 12.0, note = "Drywall — hung the ceiling"), punch("Mike", 2, 13.0, 15.0, note = "Added manually"))
         val saved = mapOf(
@@ -89,9 +89,9 @@ class DailyLogTest {
         listOf(
             "Daily log: Tue, Dec 29, 2026", "2 jobs, 1 on the clock, 6.00 hours", "BACK DECK\n7 Sample Rd\nWeather: Rain, high 41, low 33\nCrew: Mike 4.00",
             "Work done: Mike: Drywall — hung the ceiling", "- Against the quote: Drywall 1/2 4x8: 21 of 20 sheet used so far, 1 over",
-            "- Receipt from Lowe's\n  - 20 sheet × Drywall 1/2 4x8\n  - 2 box × Screws", "Problems or delays: Soft subfloor", "Work done: No work done"
+            "- Receipt from Lowe's, $1,234.50 total\n  - 20 sheet × Drywall 1/2 4x8\n  - 2 box × Screws", "Problems or delays: Soft subfloor", "Work done: No work done"
         ).forEach { assertTrue("Missing \"$it\" in:\n$text", text.contains(it)) }
-        assertFalse(text.contains("$"))
+        assertEquals(1, text.count { it == '$' })
         assertFalse(text.contains("[none]") || text.contains("[auto]") || text.contains("Added manually"))
     }
 
@@ -105,11 +105,11 @@ class DailyLogTest {
         val receipt = JobReceiptEntity(estimateId = 1, vendorName = "Lowe's", receiptDate = day, totalAmount = 90.0, itemsSummary = items, notes = "Screws and lumber for the deck frame, $90.00")
         val blades = OverheadReceipts.list(listOf(OverheadReceipts.record("Harbor Freight", day, 20.0, "Saw blades\n" + ReceiptWords.overheadLine(item("Diablo D0760", "ea", 10.0, "blade for cutting wood")), 5L)))
         val text = DailyLog.report("PPM", day, jobs(receipts = listOf(receipt)), emptyMap(), overhead = blades)
-        assertTrue(text, text.contains("- Receipt from Lowe's: Screws and lumber for the deck frame,\n  - 2 box × GRK R4 9x3-1/8 = screws for wood framing\n  - 2 ea × Tarp\n  - 2 board × 2x6x8 PT\n"))
-        assertTrue(text, text.endsWith("NOT FOR A JOB\n- Receipt from Harbor Freight\n  - Saw blades\n  - 2 × Diablo D0760 = blade for cutting wood"))
-        assertFalse(text.contains("$"))
+        assertTrue(text, text.contains("- Receipt from Lowe's, $90.00 total: Screws and lumber for the deck frame,\n  - 2 box × GRK R4 9x3-1/8 = screws for wood framing\n  - 2 ea × Tarp\n  - 2 board × 2x6x8 PT\n"))
+        assertTrue(text, text.endsWith("NOT FOR A JOB\n- Receipt from Harbor Freight, $20.00 total\n  - Saw blades\n  - 2 × Diablo D0760 = blade for cutting wood"))
+        assertEquals(2, text.count { it == '$' })
         val week = WeeklyLog.report("PPM", WeeklyLog.days(day), emptyMap(), emptyMap(), overhead = blades)
-        assertTrue(week, week.contains("NOT FOR A JOB\n- Tue: Receipt from Harbor Freight\n  - Saw blades"))
+        assertTrue(week, week.contains("NOT FOR A JOB\n- Tue: Receipt from Harbor Freight, $20.00 total\n  - Saw blades"))
         // A day with nothing but a receipt for the shop can still go out
         assertTrue(DailyLog.canSend(day, emptyList(), emptyMap(), overhead = blades))
         assertFalse(DailyLog.canSend(day, emptyList(), emptyMap()))
