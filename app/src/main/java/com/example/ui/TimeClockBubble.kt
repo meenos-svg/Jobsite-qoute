@@ -139,7 +139,12 @@ fun TimeClockDialog(
     onStartLunch: () -> Unit = {},
     onBackFromLunch: () -> Unit = {},
     /** Opens the quick box for office or yard time. */
-    onAddOffJobTime: (Long) -> Unit = {}
+    onAddOffJobTime: (Long) -> Unit = {},
+    /** Puts pictures on the job they're on the clock at. The file is the camera's own copy, to delete once it's saved. */
+    onAddPictures: ((List<Uri>, File?) -> Unit)? = null,
+    /** How many they've added to this job since clocking in. */
+    pictureCount: Int = 0,
+    onNotify: (String) -> Unit = {}
 ) {
     var filingChangeOrder by rememberSaveable { mutableStateOf(false) }
     val runningHere = myRunning?.takeIf { r -> jobEntries.any { it.id == r.id } }
@@ -244,6 +249,14 @@ fun TimeClockDialog(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = { onEditPunch(runningHere) }) { Text("Fix start time") }
+                    }
+                    // Office and yard time have no job for a picture to go on
+                    if (onAddPictures != null && !EstimateEntity.isOffJob(runningHere.estimateId)) {
+                        JobPictureButtons(onShot = { uri, file -> onAddPictures(listOf(uri), file) }, onPicked = { onAddPictures(it, null) }, onNotify = onNotify)
+                        if (pictureCount > 0) Text(
+                            if (pictureCount == 1) "1 picture added to this job since you clocked in." else "$pictureCount pictures added to this job since you clocked in.",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("clock_picture_count")
+                        )
                     }
                 }
 
@@ -586,6 +599,55 @@ internal fun FileChangeOrderDialog(
     )
 }
 
+/** Take a photo or pick some from the phone. Used while on the clock and when clocking out. */
+@Composable
+private fun JobPictureButtons(onShot: (Uri, File) -> Unit, onPicked: (List<Uri>) -> Unit, onNotify: (String) -> Unit) {
+    val context = LocalContext.current
+    // Saved by path, so the picture isn't lost if Android closes the app while the camera is open
+    var shotPath by rememberSaveable { mutableStateOf<String?>(null) }
+    fun uriOf(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = shotPath?.let(::File)
+        shotPath = null
+        if (ok && file != null) onShot(uriOf(file), file) else runCatching { file?.delete() }
+    }
+    fun launchCamera() {
+        runCatching {
+            val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+            val file = File(dir, "clock_${UUID.randomUUID()}.jpg")
+            shotPath = file.absolutePath
+            takePicture.launch(uriOf(file))
+        }.onFailure { onNotify("Unable to open the camera right now.") }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else onNotify("Camera permission is needed to take job photos.")
+    }
+    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        if (uris.isNotEmpty()) onPicked(uris)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+                else cameraPermission.launch(Manifest.permission.CAMERA)
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("clock_take_photo")
+        ) {
+            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp)); Text("Take photo")
+        }
+        OutlinedButton(
+            onClick = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("clock_pick_photos")
+        ) {
+            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp)); Text("From gallery")
+        }
+    }
+}
+
 /**
  * Shown when someone clocks out: asks what they did, what they used, and for photos. Saving stops
  * the clock, keeps the notes on the time entry, and adds the photos to the job's gallery.
@@ -602,32 +664,10 @@ fun ClockOutWrapUpDialog(
     var used by rememberSaveable { mutableStateOf("") }
     var cameraShots by remember { mutableStateOf(listOf<Pair<Uri, File>>()) }
     var galleryPicks by remember { mutableStateOf(listOf<Uri>()) }
-    var pendingShot by remember { mutableStateOf<Pair<Uri, File>?>(null) }
     var askSkip by remember { mutableStateOf(false) }
     val now = rememberNow(true)
     var breakMin by remember { mutableStateOf(entry.breakMinutes) }
     var editStart by remember { mutableStateOf(false) }
-
-    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val shot = pendingShot
-        pendingShot = null
-        if (ok && shot != null) cameraShots = cameraShots + shot else runCatching { shot?.second?.delete() }
-    }
-    fun launchCamera() {
-        runCatching {
-            val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
-            val file = File(dir, "clockout_${UUID.randomUUID()}.jpg")
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            pendingShot = uri to file
-            takePicture.launch(uri)
-        }.onFailure { viewModel.notifyMessage("Unable to open the camera right now.") }
-    }
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchCamera() else viewModel.notifyMessage("Camera permission is needed to take job photos.")
-    }
-    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-        if (uris.isNotEmpty()) galleryPicks = (galleryPicks + uris).distinct()
-    }
 
     fun finish(save: Boolean) {
         val detail = if (save) {
@@ -704,25 +744,11 @@ fun ClockOutWrapUpDialog(
                         minLines = 2, modifier = Modifier.fillMaxWidth()
                     )
                     Text("Photos of the work", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
-                                else cameraPermission.launch(Manifest.permission.CAMERA)
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp)); Text("Take photo")
-                        }
-                        OutlinedButton(
-                            onClick = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp)); Text("From gallery")
-                        }
-                    }
+                    JobPictureButtons(
+                        onShot = { uri, file -> cameraShots = cameraShots + (uri to file) },
+                        onPicked = { uris -> galleryPicks = (galleryPicks + uris).distinct() },
+                        onNotify = { viewModel.notifyMessage(it) }
+                    )
                     Text(
                         if (photoCount == 0) "No photos added yet." else "$photoCount photo(s) ready — they'll be added to this job's gallery.",
                         style = MaterialTheme.typography.bodySmall,

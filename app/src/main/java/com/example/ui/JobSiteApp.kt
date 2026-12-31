@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.data.ProjectPhotoCategory
 import com.example.data.EstimateStatus
 import com.example.data.EstimateEntity
 import com.example.data.LaborEntryEntity
@@ -606,6 +607,7 @@ fun JobSiteApp(
                             }
                             if (showTimeClock && clockTarget != null) {
                                 val newTm = clockTarget as? ClockTarget.NewTm
+                                val clockPhotos by viewModel.jobPhotos.collectAsState(initial = emptyList())
                                 val jobCategories = if (clockJobId != null && clockJobId == state.activeEstimate?.id) {
                                     state.lineItems.map { it.category.trim() }.filter { it.isNotBlank() }
                                 } else emptyList()
@@ -675,7 +677,19 @@ fun JobSiteApp(
                                     } else null,
                                     onDismiss = { showTimeClock = false; if (myRunningClock != null) pickedClockTarget = null },
                                     onShowHours = { showTimeClock = false; showWorkerHours = true },
-                                    seesEveryone = state.cloudSyncState.isAdmin
+                                    seesEveryone = state.cloudSyncState.isAdmin,
+                                    onAddPictures = myRunningClock?.let { punch ->
+                                        { uris, file ->
+                                            viewModel.addProjectGalleryPhotos(
+                                                uris = uris, category = ProjectPhotoCategory.DURING, caption = laborTaskOf(punch),
+                                                tempFileToDelete = file, targetEstimateId = punch.estimateId
+                                            )
+                                        }
+                                    },
+                                    pictureCount = clockPhotos.count { p ->
+                                        myRunningClock != null && p.estimateId == myRunningClock.estimateId && p.uploadedByUid == myUid && p.takenAt >= myRunningClock.startedAt
+                                    },
+                                    onNotify = { viewModel.notifyMessage(it) }
                                 )
                             }
                             if (showBackup && state.cloudSyncState.isAdmin) BackupPage(viewModel) { showBackup = false }

@@ -2,6 +2,9 @@ package com.example
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -71,7 +74,8 @@ class OfficeAndLunchTest {
         myRunning = entry.takeIf { it.isRunning }, myRunningJobTitle = null, taskOptions = listOf("Framing"), estimatedHours = 0.0,
         onClockIn = { tapped += "in" }, onClockOut = { tapped += "out" }, onSetTask = { _, _ -> }, onAddManual = { _, _ -> }, onEditPunch = {},
         onAddPunch = null, onOpenJob = null, onDismiss = {}, onShowHours = {}, seesEveryone = false,
-        lunch = entry.takeIf { onLunch }, lunchJobTitle = "Back deck", onStartLunch = { tapped += "lunch" }, onBackFromLunch = { tapped += "back" }
+        lunch = entry.takeIf { onLunch }, lunchJobTitle = "Back deck", onStartLunch = { tapped += "lunch" }, onBackFromLunch = { tapped += "back" },
+        onAddPictures = { _, _ -> }, pictureCount = 2
     )
 
     @Test
@@ -81,6 +85,24 @@ class OfficeAndLunchTest {
         compose.onNodeWithTag("clock_back_from_lunch").assertDoesNotExist()
         compose.onNodeWithTag("clock_start_lunch").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("lunch"), tapped) }
+    }
+
+    @Test
+    fun picturesCanBeAddedWhileOnTheClockAtAJob() {
+        val running = LaborEntryEntity(id = 5, estimateId = 1, workerUid = "a", workerName = "Mike", startedAt = now - 60_000L)
+        compose.setContent { Clock(running, onLunch = false) }
+        compose.onNodeWithTag("clock_take_photo").performScrollTo().assertExists()
+        compose.onNodeWithTag("clock_pick_photos").assertExists()
+        compose.onNodeWithText("2 pictures added to this job since you clocked in.").assertExists()
+    }
+
+    @Test
+    fun noPicturesOnOfficeTimeOrOffTheClock() {
+        var entry by mutableStateOf(LaborEntryEntity(id = 5, estimateId = EstimateEntity.OFFICE_ID, workerUid = "a", workerName = "Mike", startedAt = now - 60_000L))
+        compose.setContent { Clock(entry, onLunch = false) }
+        compose.onNodeWithTag("clock_take_photo").assertDoesNotExist()
+        entry = entry.copy(estimateId = 1, endedAt = now)
+        compose.onNodeWithTag("clock_take_photo").assertDoesNotExist()
     }
 
     @Test

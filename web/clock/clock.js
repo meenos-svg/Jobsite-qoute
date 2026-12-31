@@ -37,6 +37,16 @@ const OFFICE_SINCE = 1767225600000;
 const LUNCH = 'Lunch';
 const S = { user: null, ready: false, profile: undefined, company: null, jobs: null, offJobsSaved: [], entries: null, unsent: false, busy: '', error: '', pickedJob: null, picking: false, search: '', switching: false, newLogin: false };
 let stops = [];
+// Loaded on its own: a phone with weak signal can get this file without that one, and clocking in still has to work
+let photos = null;
+import('./photos.js').then((m) => {
+  photos = m.makePhotos({
+    app, db, me: () => S.user?.uid, onChange: () => render(),
+    onRefused: (err) => toast(`A picture didn't save. ${problemText(err)}`),
+  });
+  if (S.user) photos.load();
+  render();
+}).catch((err) => console.warn(err));
 // Holding down the app's icon offers Clock in, Start lunch and Clock out (manifest.webmanifest), which open the page with
 // ?do=. Taken out of the address right away, so reloading the page doesn't punch again.
 let shortcut = new URLSearchParams(location.search).get('do') || '';
@@ -91,6 +101,7 @@ function listen(user) {
   Object.assign(S, { user, ready: true, profile: undefined, company: null, jobs: null, offJobsSaved: [], entries: null, unsent: false, error: '', pickedJob: null, picking: false, search: '', switching: false });
   render();
   if (!user) return;
+  photos?.load();
   let companyId = null;
   const fail = (err) => { S.error = problemText(err); render(); };
   stops.push(onSnapshot(doc(db, 'users', user.uid), { includeMetadataChanges: true }, (snap) => {
@@ -354,6 +365,36 @@ async function switchJob(entry, job, task) {
   } finally { S.busy = ''; render(); }
 }
 
+// The boxes that open the camera and the phone's pictures. Outside the page's own area, so they last while the camera is open.
+const shotBox = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', id: 'shotBox', hidden: true });
+shotBox.setAttribute('capture', 'environment');
+const pickBox = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, id: 'pickBox', hidden: true });
+let pictureFor = null;
+[shotBox, pickBox].forEach((box) => {
+  document.body.append(box);
+  box.addEventListener('change', async () => {
+    const files = [...box.files];
+    box.value = '';
+    // The job they were on when they tapped, even if the office moved them while the camera was open
+    const entry = pictureFor || running();
+    if (!files.length || !entry || !photos) return;
+    toast(files.length === 1 ? 'Adding your picture…' : `Adding ${files.length} pictures…`);
+    const added = await photos.add(files, { companyId: S.profile.companyId, uid: S.user.uid, name: workerName(), jobId: entry.estimateLocalId, caption: taskOf(entry) });
+    const missed = files.length - added;
+    toast([added ? `${added === 1 ? 'Picture' : `${added} pictures`} added to ${jobTitle(jobOf(entry))}.` : '',
+      missed ? `${missed === 1 ? 'One picture' : `${missed} pictures`} couldn't be opened. Try taking it with the camera.` : ''].filter(Boolean).join(' '));
+  });
+});
+
+/** Office and yard time have no job for a picture to go on. */
+function picturesHtml(entry) {
+  if (!photos || offJob(entry.estimateLocalId)) return '';
+  const list = photos.today(entry.estimateLocalId);
+  return `<div class="pictures"><button class="plain" id="shot">Take a picture</button><button class="plain" id="pickPictures">Add from phone</button></div>
+    ${list.length ? `<div class="shots">${list.map((p, i) => `<img src="data:image/jpeg;base64,${esc(p.small)}" alt="Picture ${i + 1}">`).join('')}</div>
+    <p class="muted">${list.length === 1 ? '1 picture' : `${list.length} pictures`} added to this job today.${list.some((p) => !p.sent) ? ' Not all sent to the office yet.' : ''}</p>` : ''}`;
+}
+
 const SHORTCUT_WAIT = 6000;
 /**
  * Does what was picked by holding down the app's icon, once their punches are here. The copy on the phone can be behind (the
@@ -420,6 +461,7 @@ function onClockHtml(entry) {
   return `<p class="muted">On the clock since ${day(entry.startedAtMs)}, ${time(entry.startedAtMs)}</p>
     <h1>${esc(jobTitle(job))}</h1>${job?.jobAddress ? `<p class="muted">${esc(job.jobAddress)}</p>` : ''}
     <div class="timer" id="timer" role="timer"></div>
+    ${picturesHtml(entry)}
     <label class="field">Details: what did you get done?<textarea id="details" rows="4" maxlength="400">${esc(d.details || '')}</textarea></label>
     ${picked ? `<p style="margin-top:12px">You already picked ${picked} minutes of lunch. It comes out when you clock out. <button class="link" id="dropLunch">Take it off</button></p>` : ''}
     <button class="big" id="lunch" ${S.busy ? 'disabled' : ''}>Start lunch</button>
@@ -550,6 +592,7 @@ $app.addEventListener('click', async (ev) => {
     if (job) clockIn(job, document.getElementById('task').value);
   } else if (id === 'out') { const entry = running(); if (entry) clockOut(entry); }
   else if (id === 'lunch') { const entry = running(); if (entry) clockOut(entry, true); }
+  else if (id === 'shot' || id === 'pickPictures') { pictureFor = running(); (id === 'shot' ? shotBox : pickBox).click(); }
   else if (id === 'dropLunch') { saveDraft({ lunch: 0 }); render(); }
   else if (id === 'lunchBack') { const from = atLunch(); if (from && jobOf(from)) clockIn(jobOf(from), draft().lunchTask || ''); }
   else if (id === 'lunchOther') { saveDraft({ lunchId: 0 }); S.pickedJob = null; S.picking = false; render(); window.scrollTo(0, 0); }
@@ -597,7 +640,7 @@ $app.addEventListener('submit', async (ev) => {
   }
 });
 document.getElementById('signOutBtn').addEventListener('click', () => {
-  if (S.unsent && !confirm('Some hours haven\'t been sent to the office yet. Sign out anyway?')) return;
+  if ((S.unsent || photos?.unsent()) && !confirm('Some hours or pictures haven\'t been sent to the office yet. Sign out anyway?')) return;
   signOut(auth);
 });
 window.addEventListener('online', render);

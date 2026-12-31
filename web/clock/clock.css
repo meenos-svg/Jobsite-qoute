@@ -34,6 +34,10 @@ button:disabled { opacity: .55; cursor: default; }
 .quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .quick button { flex: 1 1 auto; text-align: center; }
 [data-job][aria-pressed=true] { border: 2px solid var(--amber); }
+.pictures { display: flex; gap: 8px; margin-top: 16px; }
+.pictures button { flex: 1; min-height: 60px; text-align: center; border: 2px solid var(--slate); }
+.shots { display: flex; gap: 8px; overflow-x: auto; margin: 12px 0 8px; }
+.shots img { flex: none; width: 84px; height: 84px; object-fit: cover; border-radius: 8px; }
 #newJob label.field { margin-top: 8px; }
 label.field { display: block; font-weight: 600; margin-top: 16px; }
 textarea, select, input[type=text], input[type=email], input[type=password] { display: block; width: 100%; font: inherit; font-weight: 400; color: inherit; margin-top: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
