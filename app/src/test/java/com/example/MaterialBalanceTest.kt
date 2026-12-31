@@ -3,6 +3,9 @@ package com.example
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
@@ -163,6 +166,29 @@ class MaterialBalanceTest {
         rule.onNodeWithTag("receipt_paid_input").performScrollTo().performTextReplacement("171.25")
         rule.onNodeWithTag("receipt_log_job_expense_button").performClick()
         assertEquals(7L to 171.25, got)
+    }
+
+    @Test
+    fun theScansSentenceIsSavedUnlessAnItemIsUnticked() {
+        var notes = ""
+        var outcome by mutableStateOf(scan.copy(summary = "Plywood and a saw blade."))
+        rule.setContent {
+            ReceiptScanReviewDialog(
+                outcome = outcome,
+                availableEstimates = listOf(EstimateListSummary(EstimateEntity(id = 7, clientName = "Pat", projectTitle = "Deck"), 1, BigDecimal.TEN)),
+                activeEstimateId = 7, syncStatus = ReceiptSyncStatus.Ready, cloudSyncState = CloudSyncUiState(currentUserRole = CompanyRoles.ADMIN),
+                isOnline = true, onToggleItem = {}, onLogAsJobExpense = { _, said, _ -> notes = said }, onLogAsOverhead = { _, _ -> },
+                onApplyPriceBookOnly = {}, onApplyToEstimateAndPriceBook = {}, onRetryCloudSync = {}, onDismiss = {}
+            )
+        }
+        rule.onNodeWithTag("receipt_log_job_expense_button").performClick()
+        assertEquals("Plywood and a saw blade.", notes)
+        rule.runOnIdle { outcome = outcome.copy(items = listOf(outcome.items[0], outcome.items[1].copy(selected = false))) }
+        rule.onNodeWithTag("receipt_log_job_expense_button").performClick()
+        assertEquals("", notes)
+        rule.onNodeWithTag("receipt_expense_notes_input").performScrollTo().performTextReplacement("Plywood for the porch")
+        rule.onNodeWithTag("receipt_log_job_expense_button").performClick()
+        assertEquals("Plywood for the porch", notes)
     }
 
     @Test

@@ -30,7 +30,7 @@ class TmInvoiceTest {
             LaborEntryEntity(estimateId = 1, workerUid = "x", workerName = "Running", startedAt = day) // running: excluded
         )
         val receipts = listOf(
-            JobReceiptEntity(estimateId = 1, vendorName = "Lowe's", totalAmount = 200.0, itemsSummary = "Tub, valve", createdAt = day + hour),
+            JobReceiptEntity(estimateId = 1, vendorName = "Lowe's", totalAmount = 200.0, itemsSummary = "1 ea × Valve ($40.00) = part that turns the water on", createdAt = day + hour),
             JobReceiptEntity(estimateId = 1, vendorName = "Zero", totalAmount = 0.0, createdAt = day)
         )
         val inv = TmInvoiceCalculator.build(
@@ -48,6 +48,7 @@ class TmInvoiceTest {
         assertEquals(BigDecimal("13.80"), inv.tax)                   // 6% of materials
         assertEquals(BigDecimal("903.80"), inv.total)
         assertEquals(BigDecimal("403.80"), inv.balanceDue)
+        assertEquals("1 ea × Valve ($40.00)", inv.materialLines.single().description)
     }
 
     @Test

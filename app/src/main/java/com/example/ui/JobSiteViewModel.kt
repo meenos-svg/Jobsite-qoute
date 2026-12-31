@@ -93,6 +93,7 @@ import com.example.domain.ExteriorWeatherRiskAnalyzer
 import com.example.domain.JobChangeOrdersSummary
 import com.example.domain.MaterialBalance
 import com.example.domain.OverheadReceipts
+import com.example.domain.ReceiptWords
 import com.example.domain.MarginHealthBand
 import com.example.domain.PendingScopeModification
 import com.example.domain.PendingScopeReviewSession
@@ -5165,12 +5166,7 @@ class JobSiteViewModel(
             repository.upsertPriceBookItems(toUpsert)
             propagatePriceBookUpdatesToDrafts(toUpsert)
 
-            val itemsSummary = selected.joinToString("\n") { item ->
-                val qtyStr = EstimateCalculator.formatDecimal(item.qty.coerceAtLeast(0.0))
-                val unitStr = item.unit.ifBlank { "ea" }
-                val priceStr = EstimateCalculator.formatCurrency(item.unitCost.coerceAtLeast(0.0))
-                "$qtyStr $unitStr × ${item.itemName} ($priceStr)"
-            }
+            val itemsSummary = selected.joinToString("\n", transform = ReceiptWords::line)
             val effectiveDate = outcome.receiptDate.trim().ifBlank { todayIsoDate() }
             val loggedBy = resolveCurrentUserDisplayLabel()
 
@@ -5394,7 +5390,7 @@ class JobSiteViewModel(
     fun logScannedReceiptAsOverhead(notes: String, paidAmount: Double) {
         if (_receiptSyncStatus.value !is ReceiptSyncStatus.Ready) return
         val outcome = _pendingReceipt.value ?: return
-        val items = outcome.items.filter { it.selected }.joinToString("\n") { "${EstimateCalculator.formatDecimal(it.qty)} × ${it.itemName}" }
+        val items = outcome.items.filter { it.selected }.joinToString("\n", transform = ReceiptWords::overheadLine)
         val note = listOf(notes.trim(), items).filter { it.isNotBlank() }.joinToString("\n")
         logOverheadReceipt(outcome.vendorName, outcome.receiptDate, paidAmount, note) { dismissReceiptReview() }
     }

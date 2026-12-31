@@ -587,6 +587,7 @@ internal object GeminiByokRestClient {
             "vendor_name" to stringSchema("Hardware store, lumberyard, or supplier name"),
             "receipt_date" to stringSchema("Date shown on the receipt or quote, or empty string if unreadable"),
             "total_paid" to numberSchema("Final total paid for the whole purchase in USD, after every discount and including tax; 0 if not shown"),
+            "summary" to stringSchema("One plain sentence on what was bought, 20 words or fewer, no prices"),
             "items" to arraySchema(
                 items = objSchema(
                     properties = mapOf(
@@ -596,7 +597,8 @@ internal object GeminiByokRestClient {
                         "qty" to numberSchema("Quantity purchased or quoted"),
                         "unit" to stringSchema("Unit of measure"),
                         "unit_cost" to numberSchema("Exact unit price in USD for one unit"),
-                        "labor_hours_per_unit" to numberSchema("Typical professional install labor hours for ONE unit; 0 for consumables")
+                        "labor_hours_per_unit" to numberSchema("Typical professional install labor hours for ONE unit; 0 for consumables"),
+                        "plain_words" to stringSchema("What the item is and what it's for, in everyday words, 10 words or fewer")
                     ),
                     required = listOf("item_name", "category", "qty", "unit", "unit_cost")
                 ),
