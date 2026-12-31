@@ -1,10 +1,10 @@
 // Keeps the clock-in page on the phone so it opens with no signal. The newest copy is used whenever there's signal.
 const CACHE = 'jobsite-clock-2';
 const FIREBASE = 'https://www.gstatic.com/firebasejs/10.14.1/';
-const PAGE = ['./', 'clock.css', 'clock.js', 'places.js', 'install.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png',
+const PAGE = ['./', 'clock.css', 'clock.js', 'places.js', 'photos.js', 'install.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png',
   '../js/config.js', '../js/edit.js', '../js/calc.js', '../js/hours.js'].map((f) => new URL(f, self.registration.scope).href);
 // These never change: the version is in the address
-const LIBRARY = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map((f) => FIREBASE + f);
+const LIBRARY = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js', 'firebase-storage.js'].map((f) => FIREBASE + f);
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
